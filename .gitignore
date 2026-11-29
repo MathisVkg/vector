@@ -2,6 +2,7 @@
 .local/
 /docs
 CLAUDE.md
+docker-compose.override.yml
 .env
 .env.*
 !.env.example

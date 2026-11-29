@@ -22,9 +22,11 @@ COPY backend/alembic.ini ./
 COPY backend/migrations ./migrations
 COPY backend/app ./app
 
-# Training rules (loaded and validated at startup).
+# Training rules and exercise catalogue (loaded and validated at startup).
 COPY rules ./rules
-ENV RULES_DIR=/app/rules
+COPY catalogue ./catalogue
+ENV RULES_DIR=/app/rules \
+    CATALOGUE_DIR=/app/catalogue
 
 RUN useradd --create-home --uid 1000 vector && chown -R vector:vector /app
 USER vector

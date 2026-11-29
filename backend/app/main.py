@@ -5,17 +5,56 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from sqlalchemy.orm import Session
 
-from app.api import health, rules
+from app.api import catalogue, health, rules
 from app.config import get_settings
+from app.db import get_engine
+from app.exercises import Catalogue, CatalogueError, get_catalogue
+from app.exercises.sync import sync_catalogue
 from app.rules import RulesError, get_rules
 
 logger = logging.getLogger(__name__)
 
 
+def _log_coverage(cat: Catalogue) -> None:
+    for pattern, cov in cat.coverage.patterns.items():
+        logger.info(
+            "Catalogue %-13s %3d exercises (%d curated, %d draft)",
+            pattern,
+            cov.total,
+            cov.curated,
+            cov.draft,
+        )
+    for warning in cat.coverage.warnings:
+        logger.warning("Catalogue coverage: %s", warning)
+
+
+def _sync(cat: Catalogue) -> str:
+    """Sync the catalogue into the database. Returns "synced", "unchanged" or "error"."""
+    try:
+        with Session(get_engine()) as session, session.begin():
+            result = sync_catalogue(session, cat)
+    except Exception:
+        # The app keeps running (like /health with db: error); the API serves the YAML catalogue.
+        logger.exception("Catalogue sync into the database failed")
+        return "error"
+    if not result.changed:
+        logger.info("Catalogue unchanged in the database (sha256 %s)", cat.content_hash)
+        return "unchanged"
+    logger.info(
+        "Catalogue synced: %d inserted, %d updated, %d deactivated",
+        result.inserted,
+        result.updated,
+        result.deactivated,
+    )
+    return "synced"
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-    # Invalid rules stop the app: uvicorn exits non-zero, so a broken deploy is visible.
+    # Invalid rules or catalogue stop the app: uvicorn exits non-zero, so a broken deploy
+    # is visible.
     try:
         loaded = get_rules()
     except RulesError as exc:
@@ -23,6 +62,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         raise
     logger.info("Loaded training rules %s (sha256 %s)", loaded.version, loaded.content_hash)
     app.state.rules = loaded
+
+    try:
+        cat = get_catalogue()
+    except CatalogueError as exc:
+        logger.critical("%s", exc)
+        raise
+    logger.info(
+        "Loaded exercise catalogue %s: %d exercises (sha256 %s)",
+        cat.version,
+        len(cat.exercises),
+        cat.content_hash,
+    )
+    _log_coverage(cat)
+    app.state.catalogue = cat
+    app.state.catalogue_sync = _sync(cat)
     yield
 
 
@@ -37,8 +91,10 @@ def create_app() -> FastAPI:
         redoc_url=None,
         lifespan=lifespan,
     )
+    app.state.catalogue_sync = "skipped"
     app.include_router(health.router)
     app.include_router(rules.router)
+    app.include_router(catalogue.router)
     return app
 
 

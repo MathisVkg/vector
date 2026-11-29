@@ -28,7 +28,7 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       APP_ENV: ${APP_ENV:-dev}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      RULES_VERSION: ${RULES_VERSION:-0.1.0}   # RULES_DIR is set in the image (/app/rules)
+      RULES_VERSION: ${RULES_VERSION:-0.1.0}   # RULES_DIR and CATALOGUE_DIR are set in the image
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
     ports:

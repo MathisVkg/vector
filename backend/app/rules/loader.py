@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -53,7 +54,7 @@ class RulesError(Exception):
         super().__init__(f"Invalid training rules ({len(issues)} problem(s)):\n{lines}")
 
 
-class _UniqueKeyLoader(yaml.SafeLoader):
+class UniqueKeyLoader(yaml.SafeLoader):
     """SafeLoader that rejects duplicate mapping keys instead of silently overwriting."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> dict[Any, Any]:
@@ -76,16 +77,21 @@ def folder_for(version: str) -> str:
     return f"v{m[1]}.{m[2]}"
 
 
-def content_hash(directory: Path) -> str:
-    """SHA-256 over the rule files sorted by name (name + content, line endings normalised)."""
+def hash_files(directory: Path, names: Iterable[str]) -> str:
+    """SHA-256 over files sorted by relative name (name + content, line endings normalised)."""
     h = hashlib.sha256()
-    for name in sorted(RULE_FILES):
+    for name in sorted(names):
         data = (directory / name).read_bytes().replace(b"\r\n", b"\n")
         h.update(name.encode())
         h.update(b"\0")
         h.update(data)
         h.update(b"\0")
     return h.hexdigest()
+
+
+def content_hash(directory: Path) -> str:
+    """SHA-256 over the rule files sorted by name."""
+    return hash_files(directory, RULE_FILES)
 
 
 def _loc(loc: tuple[int | str, ...]) -> str:
@@ -98,7 +104,7 @@ def _loc(loc: tuple[int | str, ...]) -> str:
     return out
 
 
-def _pydantic_issues(file: str, err: ValidationError) -> list[Issue]:
+def pydantic_issues(file: str, err: ValidationError) -> list[Issue]:
     issues = []
     for e in err.errors():
         # Drop pydantic's internal union / validator tags from the location.
@@ -110,11 +116,11 @@ def _pydantic_issues(file: str, err: ValidationError) -> list[Issue]:
     return issues
 
 
-def _read_yaml(directory: Path, name: str, issues: list[Issue]) -> Any:
+def read_yaml(directory: Path, name: str, issues: list[Issue]) -> Any:
     path = directory / name
     try:
         with path.open(encoding="utf-8") as fh:
-            data = yaml.load(fh, Loader=_UniqueKeyLoader)  # noqa: S506 – SafeLoader subclass
+            data = yaml.load(fh, Loader=UniqueKeyLoader)  # noqa: S506 – SafeLoader subclass
     except yaml.YAMLError as exc:
         issues.append(Issue(name, "", f"invalid YAML: {exc}"))
         return None
@@ -145,7 +151,7 @@ def load_rules(rules_dir: Path | str, version: str) -> RuleSet:
 
     parsed: dict[str, BaseModel] = {}
     for name, (field, model) in RULE_FILES.items():
-        data = _read_yaml(directory, name, issues)
+        data = read_yaml(directory, name, issues)
         if data is None:
             continue
         file_version = data.get("version")
@@ -161,7 +167,7 @@ def load_rules(rules_dir: Path | str, version: str) -> RuleSet:
         try:
             parsed[field] = model.model_validate(data)
         except ValidationError as exc:
-            issues.extend(_pydantic_issues(name, exc))
+            issues.extend(pydantic_issues(name, exc))
     if issues:
         raise RulesError(issues)
 

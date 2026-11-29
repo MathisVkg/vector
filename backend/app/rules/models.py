@@ -463,6 +463,7 @@ class ClimbingDay(Frozen):
     sport: str
     days_around: StrictInt = Field(ge=0)
     avoid: AvoidSlot
+    alternative_session: str  # templates.yaml session without the avoided slot (§7)
     actions: tuple[Literal["swap_session_variant", "move_session"], ...]
     reason_code: str | None = None
 
@@ -524,12 +525,31 @@ class Tempo(Frozen):
     pause: StrictInt = Field(ge=0)
 
 
+class RepRangeExtension(Frozen):
+    """§8.2: new range = [old_max, max(max_floor, old_max + max_offset)]."""
+
+    new_min: Literal["old_max"]
+    max_floor: StrictInt = Field(ge=1)
+    max_offset: StrictInt = Field(ge=1)
+
+    def apply(self, old: Range) -> Range:
+        """Raises ValueError if the result is not a valid range."""
+        return Range(min=old.max, max=max(self.max_floor, old.max + self.max_offset))
+
+
 class Rung(Frozen):
     id: RungId
     once: bool = False
     example: str | None = None
+    extension: RepRangeExtension | None = None
     tempo: Tempo | None = None
     restart: Literal["bottom_of_range"] | None = None
+
+    @model_validator(mode="after")
+    def _extension_only_for_extend(self) -> "Rung":
+        if (self.id == "extend_rep_range") != (self.extension is not None):
+            raise ValueError("extend_rep_range needs `extension`; other rungs must not have one")
+        return self
 
 
 class LoadCapLadder(Frozen):

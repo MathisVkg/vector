@@ -22,17 +22,18 @@ general_fitness:
     all: { sets: [2, 3], reps: [8, 15], seconds: [20, 45], rir: 2, rest: 45 }
 
 # §5.2 – climbing_complement
-# The spec lists differences only. Everything not listed there is copied from §5.1.
+# The spec lists differences only, for intermediate. Beginners use the §5.1 beginner main
+# dose for push and pull mains (pull capped at 2 sets). Everything else is copied from §5.1.
 # Rest is not given in §5.2, so it is taken from the matching §5.1 role and level.
 climbing_complement:
   main:              # §3.3 legs keep full volume -> same as §5.1 main
     beginner:     { sets: [2, 3], reps: [8, 12], rir: 3,      rest: 90 }
     intermediate: { sets: 3,      reps: [6, 12], rir: [1, 2], rest: [90, 120] }
-  main_push:         # §5.2 push mains
-    beginner:     { sets: 3, reps: [6, 10], rir: [1, 2], rest: 90 }
+  main_push:         # §5.2 push mains – beginner keeps the §5.1 beginner main dose
+    beginner:     { sets: [2, 3], reps: [8, 12], rir: 3,      rest: 90 }
     intermediate: { sets: 3, reps: [6, 10], rir: [1, 2], rest: [90, 120] }
-  main_pull:         # §5.2 pull (if kept)
-    beginner:     { sets: 2, reps: [6, 10], rir: [2, 3], rest: 90 }
+  main_pull:         # §5.2 pull (if kept) – beginner: §5.1 beginner main dose, capped at 2 sets
+    beginner:     { sets: 2,      reps: [8, 12], rir: 3,      rest: 90 }
     intermediate: { sets: 2, reps: [6, 10], rir: [2, 3], rest: [90, 120] }
   secondary:         # same as §5.1
     all: { sets: [2, 3], reps: [8, 15], rir: 2, rest: 75 }

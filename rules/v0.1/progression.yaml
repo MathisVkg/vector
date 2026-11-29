@@ -32,7 +32,8 @@ load_cap_ladder:
   rungs:
     - id: extend_rep_range
       once: true
-      example: "8-12 -> 12-20"
+      # new range = [old_max, max(20, old_max + 5)]: 8-12 -> 12-20, 10-15 -> 15-20, 12-20 -> 20-25
+      extension: { new_min: old_max, max_floor: 20, max_offset: 5 }
     - id: tempo_or_pause
       tempo: { eccentric: 3, pause: 1 }   # e.g. 3 s down, 1 s pause
     - id: harder_variant                  # next exercise in the catalogue ladder

@@ -29,6 +29,8 @@ The database port is not published. To reach it temporarily with a local DB tool
 
 Training rules live in `rules/v<major>.<minor>/` (YAML). They are validated at startup; if they are invalid, the backend logs every problem and refuses to start.
 
+The exercise catalogue lives in `catalogue/` (see `catalogue/README.md`). It is checked against the rules at startup (invalid → the backend refuses to start) and synced into PostgreSQL when its hash changes. Browse it at <http://127.0.0.1:8000/catalogue>, `/exercises?pattern=squat&equipment=dumbbell` and `/exercises/goblet_squat`.
+
 Lint and tests (from `backend/`):
 
 ```powershell

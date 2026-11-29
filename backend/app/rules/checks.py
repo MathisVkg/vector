@@ -289,6 +289,24 @@ def check_recovery(r: RuleSet, out: list[Issue]) -> None:
     if s.when_mode == s.suggest_mode:
         out.append(Issue("recovery.yaml", "climbing_suggestion", "suggests the same mode"))
 
+    # §7 – the alternative session must exist and must not contain the avoided slot.
+    day = rec.climbing_day
+    key = "climbing_day.alternative_session"
+    if day.alternative_session not in r.templates.sessions:
+        out.append(Issue("recovery.yaml", key, f"unknown session {day.alternative_session!r}"))
+    else:
+        for mode in GoalMode:
+            slots = r.templates.resolved(mode)[day.alternative_session]
+            if any(s.pattern is day.avoid.pattern and s.role is day.avoid.role for s in slots):
+                out.append(
+                    Issue(
+                        "recovery.yaml",
+                        key,
+                        f"session {day.alternative_session} has a {day.avoid.pattern.value} "
+                        f"{day.avoid.role.value} slot in {mode.value}",
+                    )
+                )
+
 
 # --- progression.yaml / deload.yaml -----------------------------------------
 
@@ -304,6 +322,29 @@ def check_progression(r: RuleSet, out: list[Issue]) -> None:
     ids = [s.id for s in r.progression.stalls]
     if len(set(ids)) != len(ids):
         out.append(Issue(f, "stalls", "duplicate stall ids"))
+
+    # §8.2 – the rep-range extension must give a valid, longer range for every dosing range.
+    for i, rung in enumerate(r.progression.load_cap_ladder.rungs):
+        if rung.extension is None:
+            continue
+        key = f"load_cap_ladder.rungs[{i}].extension"
+        for mode in GoalMode:
+            for name, profile in r.dosing.profiles(mode).items():
+                for level, dose in profile.items():
+                    if dose.reps is None:
+                        continue
+                    where = f"dosing.yaml {mode.value}.{name}.{level}.reps"
+                    try:
+                        new = rung.extension.apply(dose.reps)
+                    except ValueError as exc:
+                        out.append(Issue(f, key, f"invalid range for {where}: {exc}"))
+                        continue
+                    if new.max <= dose.reps.max:
+                        out.append(
+                            Issue(
+                                f, key, f"does not extend {where} ({dose.reps.min}-{dose.reps.max})"
+                            )
+                        )
 
 
 def check_deload(r: RuleSet, out: list[Issue]) -> None:

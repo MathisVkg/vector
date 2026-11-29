@@ -22,11 +22,14 @@ climbing_suggestion:
   suggest_mode: climbing_complement
   automatic_switch: false
 
-# §7 – climbing day (logged or planned): no v_pull main the day before or after
+# §7 – climbing day (logged or planned): no v_pull main the day before or after.
+# Use Session B (no v_pull) that day, or move the session. In climbing_complement
+# Session A has no v_pull either.
 climbing_day:
   sport: climbing
   days_around: 1
   avoid: { pattern: v_pull, role: main }
+  alternative_session: B
   actions: [swap_session_variant, move_session]
   reason_code: climbing_recovery
 

@@ -1,0 +1,42 @@
+# vocab.yaml – controlled vocabularies for the exercise catalogue
+# Every value used in catalogue/exercises/*.yaml must come from these lists.
+# Stability levels must match rules selection.yaml §10.4.
+
+version: 0.1.0
+
+muscles:
+  - chest
+  - front_delts
+  - side_delts
+  - rear_delts
+  - lats
+  - upper_back      # mid/upper back incl. traps and rhomboids
+  - biceps
+  - triceps
+  - forearms
+  - abs
+  - obliques
+  - lower_back
+  - glutes
+  - quads
+  - hamstrings
+  - calves
+  - hip_adductors
+  - hip_abductors
+
+joints: [knee, hip, lower_back, shoulder, elbow, wrist]
+
+equipment:
+  dumbbell: Loadable dumbbell handle (handle + plates)
+  kettlebell: Kettlebell
+  barbell: Barbell with plates
+  pull_up_bar: Pull-up bar
+  ab_wheel: Ab wheel
+  mat: Exercise mat
+  support: Anything to rest a body part on (sofa, chair, box, bench); see `support` stability
+  bench: Training bench to lie or sit on (flat or adjustable)
+  resistance_band: Resistance band
+  cable: Cable station
+  machine: Weight machine
+
+stability: [low, medium, high]
