@@ -1,0 +1,44 @@
+# Caddy for vector: static SPA + reverse proxy to the backend.
+# HTTP only on the LAN for now; HTTPS comes with the deploy task.
+{
+	auto_https off
+	admin off
+}
+
+:80 {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+		X-Frame-Options DENY
+		-Server
+	}
+
+	# API: strip /api and pass to the backend (it knows its prefix from ROOT_PATH=/api).
+	handle_path /api/* {
+		reverse_proxy backend:8000
+	}
+
+	# Hashed build output never changes under the same name: cache for a year.
+	# No SPA fallback here, so a missing chunk is a real 404 and never a cached index.html.
+	handle /_app/immutable/* {
+		root * /srv
+		header Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+
+	# Everything else: the file if it exists, else index.html (SPA fallback).
+	# no-cache = the browser revalidates every time, so a redeploy is picked up at once.
+	handle {
+		root * /srv
+		header Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

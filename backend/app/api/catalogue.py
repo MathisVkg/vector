@@ -37,6 +37,29 @@ class ExerciseSummary(BaseModel):
     difficulty: int
     load: Load
     status: Status
+    primary_muscles: tuple[str, ...]
+    equipment: tuple[tuple[str, ...], ...]  # every group required, any item inside a group
+    support: Stability | None
+    has_review_check: bool  # review_notes contains "Check:"
+    easier: str | None  # ladder links, so the client can draw a ladder from the list alone
+    harder: str | None
+
+    @classmethod
+    def of(cls, e: Exercise) -> "ExerciseSummary":
+        return cls(
+            id=e.id,
+            name=e.name,
+            pattern=e.pattern,
+            difficulty=e.difficulty,
+            load=e.load,
+            status=e.status,
+            primary_muscles=e.muscles.primary,
+            equipment=e.equipment,
+            support=e.support,
+            has_review_check="Check:" in (e.review_notes or ""),
+            easier=e.easier,
+            harder=e.harder,
+        )
 
 
 @router.get("/catalogue", response_model=CatalogueInfo)
@@ -73,14 +96,7 @@ def list_exercises(
         raise HTTPException(status_code=422, detail=f"unknown equipment {sorted(unknown)}")
     available = set(equipment) if equipment is not None else None
     return [
-        ExerciseSummary(
-            id=e.id,
-            name=e.name,
-            pattern=e.pattern,
-            difficulty=e.difficulty,
-            load=e.load,
-            status=e.status,
-        )
+        ExerciseSummary.of(e)
         for e in cat.exercises
         if (pattern is None or e.pattern == pattern)
         and (status is None or e.status == status)

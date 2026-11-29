@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from sqlalchemy.orm import Session
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.api import catalogue, health, rules
 from app.config import get_settings
@@ -15,6 +16,23 @@ from app.exercises.sync import sync_catalogue
 from app.rules import RulesError, get_rules
 
 logger = logging.getLogger(__name__)
+
+
+class RootPathMiddleware:
+    """Serve the app under a proxy prefix (ROOT_PATH, e.g. /api) that the proxy strips.
+
+    Sets the ASGI `root_path`, so `/docs` and `/openapi.json` point to `/api/...`. Used instead of
+    FastAPI's deprecated `root_path=` argument; works the same as `uvicorn --root-path`.
+    """
+
+    def __init__(self, app: ASGIApp, root_path: str) -> None:
+        self.app = app
+        self.root_path = root_path
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            scope = {**scope, "root_path": self.root_path}
+        await self.app(scope, receive, send)
 
 
 def _log_coverage(cat: Catalogue) -> None:
@@ -91,6 +109,8 @@ def create_app() -> FastAPI:
         redoc_url=None,
         lifespan=lifespan,
     )
+    if root_path := settings.ROOT_PATH.rstrip("/"):
+        app.add_middleware(RootPathMiddleware, root_path=root_path)
     app.state.catalogue_sync = "skipped"
     app.include_router(health.router)
     app.include_router(rules.router)

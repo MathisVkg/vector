@@ -13,25 +13,53 @@ Code name: `vector`
 
 ## Development
 
-Prerequisites: [Docker Desktop](https://www.docker.com/products/docker-desktop/) and [uv](https://docs.astral.sh/uv/) (uv installs Python 3.12 itself).
+Prerequisites: [Docker Desktop](https://www.docker.com/products/docker-desktop/), [uv](https://docs.astral.sh/uv/) (uv installs Python 3.12 itself), and for frontend work Node 24 with pnpm (`corepack pnpm …` works without installing pnpm globally).
 
-Start the stack (PostgreSQL + backend, migrations run on startup):
+Start the stack (PostgreSQL + backend + web; migrations run on startup):
 
 ```powershell
 copy .env.example .env
 docker compose up -d
 ```
 
-Check it: open <http://127.0.0.1:8000/health> → `{"status":"ok","db":"ok","rules":"0.1.0"}`, and <http://127.0.0.1:8000/rules> for the loaded rule version and hash.
+Open <http://127.0.0.1:8080/> (`WEB_PORT`). The `web` service (Caddy) serves the frontend and proxies `/api/*` to the backend with the `/api` prefix stripped:
+
+- <http://127.0.0.1:8080/api/health> → `{"status":"ok","db":"ok","rules":"0.1.0"}`
+- <http://127.0.0.1:8080/api/rules>, `/api/rules/content`, `/api/catalogue`, `/api/exercises`
+- <http://127.0.0.1:8080/api/docs> – OpenAPI docs (only with `APP_ENV=dev`)
+
 Stop it with `docker compose down` (add `-v` to also delete the database volume).
 
-The database port is not published. To reach it temporarily with a local DB tool, add `ports: ["127.0.0.1:5432:5432"]` under `db` in a local `docker-compose.override.yml` (not committed) and run `docker compose up -d` again.
+The backend and database ports are not published. For debugging, publish them in a local `docker-compose.override.yml` (not committed) and run `docker compose up -d` again:
+
+```yaml
+services:
+  backend:
+    ports: ["127.0.0.1:8000:8000"]   # backend directly: http://127.0.0.1:8000/health
+  db:
+    ports: ["127.0.0.1:5432:5432"]   # for a local DB tool
+```
+
+### Frontend
+
+The frontend (`frontend/`) is a SvelteKit single-page app (static build, data from the API at runtime). Run it locally against a backend:
+
+```powershell
+cd frontend
+corepack pnpm install
+$env:VECTOR_API_URL = "http://127.0.0.1:8000"   # backend the dev server proxies /api to (this is the default)
+corepack pnpm dev
+```
+
+Then open <http://127.0.0.1:5173/>. The Vite dev server proxies `/api/*` to `VECTOR_API_URL` and strips `/api`, like Caddy. `VECTOR_API_URL` can also be set in `frontend/.env` (not committed).
+
+Checks (from `frontend/`): `corepack pnpm check`, `corepack pnpm lint`, `corepack pnpm test`, `corepack pnpm build`. UI text lives in `frontend/messages/en.json` (Paraglide message keys).
 
 Training rules live in `rules/v<major>.<minor>/` (YAML). They are validated at startup; if they are invalid, the backend logs every problem and refuses to start.
 
-The exercise catalogue lives in `catalogue/` (see `catalogue/README.md`). It is checked against the rules at startup (invalid → the backend refuses to start) and synced into PostgreSQL when its hash changes. Browse it at <http://127.0.0.1:8000/catalogue>, `/exercises?pattern=squat&equipment=dumbbell` and `/exercises/goblet_squat`.
+The exercise catalogue lives in `catalogue/` (see `catalogue/README.md`). It is checked against the rules at startup (invalid → the backend refuses to start) and synced into PostgreSQL when its hash changes. Browse it in the web interface (Exercises page) or the API: <http://127.0.0.1:8080/api/catalogue>, `/api/exercises?pattern=squat&equipment=dumbbell` and `/api/exercises/goblet_squat`.
 
-Lint and tests (from `backend/`):
+Backend lint and tests (from `backend/`):
 
 ```powershell
 cd backend

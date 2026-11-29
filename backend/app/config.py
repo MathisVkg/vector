@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "postgresql+psycopg://vector:vector@127.0.0.1:5432/vector"
     APP_ENV: Literal["dev", "prod"] = "dev"
     LOG_LEVEL: str = "INFO"
+    # Path prefix the app is served under by a reverse proxy (Caddy: /api). Empty = none.
+    ROOT_PATH: str = ""
 
     # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
     RULES_DIR: Path = default_rules_dir()

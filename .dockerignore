@@ -1,4 +1,4 @@
-# Build context is the repository root; only backend/ and rules/ are needed.
+# Build context is the repository root for the backend and web images.
 .git
 .gitignore
 .local
@@ -14,3 +14,10 @@ docs
 **/.mypy_cache
 .vscode
 .idea
+
+# Frontend (build context is the repo root for both images)
+frontend/node_modules
+frontend/.svelte-kit
+frontend/build
+frontend/src/lib/paraglide
+frontend/project.inlang/cache

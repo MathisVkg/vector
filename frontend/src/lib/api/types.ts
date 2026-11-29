@@ -1,0 +1,266 @@
+// Response types of the backend API (backend/app/api/*). Keep in sync with the Pydantic models.
+
+export type Stability = 'low' | 'medium' | 'high';
+export type Status = 'draft' | 'curated';
+export type Load =
+	| 'bodyweight'
+	| 'dumbbell_pair'
+	| 'dumbbell_single'
+	| 'kettlebell'
+	| 'barbell'
+	| 'machine'
+	| 'none';
+export type Measure = 'reps' | 'seconds';
+export type GoalMode = 'general_fitness' | 'climbing_complement';
+export type Level = 'beginner' | 'intermediate';
+export type Role = 'main' | 'secondary' | 'accessory' | 'finisher';
+
+/** Every inner list is one requirement: at least one of its items is needed. */
+export type EquipmentGroups = string[][];
+
+// --- /health, /rules, /catalogue -------------------------------------------
+
+export interface Health {
+	status: 'ok';
+	db: 'ok' | 'error';
+	rules: string;
+}
+
+export interface RulesInfo {
+	version: string;
+	content_hash: string;
+	files: string[];
+}
+
+export type DbSync = 'synced' | 'unchanged' | 'error' | 'skipped';
+
+export interface PatternCoverage {
+	total: number;
+	curated: number;
+	draft: number;
+	bodyweight_low_stress: string[];
+	bodyweight_low_stress_curated: string[];
+}
+
+export interface CatalogueInfo {
+	version: string;
+	content_hash: string;
+	exercise_count: number;
+	db_sync: DbSync;
+	coverage: { patterns: Record<string, PatternCoverage>; warnings: string[] };
+}
+
+// --- /exercises -------------------------------------------------------------
+
+export interface ExerciseSummary {
+	id: string;
+	name: string;
+	pattern: string;
+	difficulty: number;
+	load: Load;
+	status: Status;
+	primary_muscles: string[];
+	equipment: EquipmentGroups;
+	support: Stability | null;
+	has_review_check: boolean;
+	easier: string | null;
+	harder: string | null;
+}
+
+export interface Exercise {
+	id: string;
+	name: string;
+	pattern: string;
+	difficulty: number;
+	unilateral: boolean;
+	measure: Measure;
+	sec_per_rep: number | null;
+	load: Load;
+	equipment: EquipmentGroups;
+	support: Stability | null;
+	muscles: { primary: string[]; secondary: string[] };
+	joint_stress: Record<string, number>;
+	easier: string | null;
+	harder: string | null;
+	substitutes: string[];
+	instructions: string[];
+	source: { dataset: string; source_id: string | null; license: string; url: string | null };
+	status: Status;
+	review_notes: string | null;
+}
+
+// --- /rules/content ---------------------------------------------------------
+// Only the parts the Rules page shows are typed in detail.
+
+export interface Range {
+	min: number;
+	max: number;
+}
+
+export interface Slot {
+	id: string;
+	pattern: string;
+	role: Role;
+	dosing: string | null;
+	optional: boolean;
+}
+
+export interface WeeklyLayout {
+	weeks: string[][];
+	min_rest_days_between: number;
+	example_days: string[];
+}
+
+export interface SlotChange {
+	slot: string;
+	replace_pattern: string | null;
+	set_dosing: string | null;
+	reason_code: string | null;
+}
+
+export interface Dose {
+	sets: Range;
+	reps: Range | null;
+	seconds: Range | null;
+	rir: Range;
+	rest: Range;
+	note: string | null;
+}
+
+/** Keys are `all`, or `beginner` / `intermediate`. */
+export type DoseProfile = Record<string, Dose>;
+
+export interface Block {
+	name: string;
+	duration: 'computed' | Range;
+	roles: Role[];
+	parts: Record<string, number> | null;
+	optional: boolean;
+}
+
+export interface ReductionStep {
+	step: number;
+	action: 'remove' | 'rest_to_min' | 'sets_delta' | 'reject';
+	role: Role | null;
+	pattern: string | null;
+	delta: number | null;
+	not_in_modes: GoalMode[];
+	message_key: string | null;
+	reason_code: string | null;
+}
+
+export interface Rung {
+	id: string;
+	once: boolean;
+	example: string | null;
+	extension: { new_min: string; max_floor: number; max_offset: number } | null;
+	tempo: { eccentric: number; pause: number } | null;
+	restart: string | null;
+}
+
+export interface Stall {
+	id: string;
+	trigger: Record<string, number | boolean | null>;
+	actions: string[];
+	choose: 'all' | 'one';
+	applies: string;
+	duration_weeks: number | null;
+}
+
+export interface BreakBand {
+	min_days: number;
+	max_days: number | null;
+	weeks: { sets_factor: number; rir_delta: number; load_increment_delta: number }[];
+}
+
+export interface ReasonCode {
+	code: string;
+	key: string;
+	meaning: string;
+	params: string[];
+	sentence: string;
+}
+
+export interface RulesContent {
+	version: string;
+	content_hash: string;
+	files: string[];
+	templates: {
+		sessions: Record<string, { slots: Slot[] }>;
+		weekly_layouts: Record<string, WeeklyLayout>;
+		climbing_complement: {
+			slot_changes: SlotChange[];
+			added_slots: { after: string; slot: Slot; reason_code: string | null }[];
+			[key: string]: unknown;
+		};
+	};
+	resolved_sessions: Record<GoalMode, Record<string, Slot[]>>;
+	session: {
+		blocks: Block[];
+		set_time: {
+			formula: string;
+			default_sec_per_rep: number;
+			unilateral_counts_each_side: boolean;
+		};
+		budget: { max_total: string; hard: boolean };
+		reduction_order: ReductionStep[];
+		main_min_sets: number;
+		finisher: {
+			settings: string[];
+			default_by_mode: Record<GoalMode, string>;
+			auto_min_remaining: number;
+			duration: Range;
+			formats: { intervals: { work: number; rest: number }; emom: { interval: number } };
+			examples: string[];
+		};
+	};
+	dosing: Record<GoalMode, Record<string, DoseProfile>> & { units: Record<string, string> };
+	volume: {
+		counting: { primary: number; secondary: number };
+		levels: Record<Level, { minimum: number; target: Range; maximum: number }>;
+		below_minimum: string;
+		above_maximum: string;
+		mode_caps: Partial<
+			Record<
+				GoalMode,
+				{ muscles: string[]; max_sets: number; applies: string; reason_code: string | null }[]
+			>
+		>;
+	};
+	recovery: Record<string, unknown>;
+	progression: {
+		double_progression: Record<string, string>;
+		achievable_loads: Record<string, unknown>;
+		load_cap_ladder: { applies_when: string; rungs: Rung[] };
+		bodyweight: { rungs: string[] };
+		stalls: Stall[];
+		blocks: { main_exercise_weeks: Range; accessories_rotate: string };
+	};
+	deload: {
+		scheduled: {
+			every_n_weeks: number;
+			sets_factor: number;
+			same_exercises: boolean;
+			rir: number;
+			reason_code: string | null;
+		};
+		reactive: { trigger: string; same_as: string; reason_code: string | null };
+		return_after_break: { reason_code: string | null; bands: BreakBand[] };
+	};
+	selection: {
+		filters: string[];
+		difficulty: { scale: Range; cap_by_level: Record<Level, number> };
+		joint_stress: { scale: Range; allowed_by_severity: Record<string, number> };
+		pain_flag_days: number;
+		scoring: {
+			weights: Record<string, number>;
+			variety_lookback_weeks: number;
+			candidates_per_slot: number;
+			candidates_when_llm_off: number;
+		};
+		substitution: Record<string, unknown>;
+		support_stability: { levels: { id: Stability; description: string }[] };
+	};
+	reason_codes: { codes: ReasonCode[] };
+	[section: string]: unknown;
+}
