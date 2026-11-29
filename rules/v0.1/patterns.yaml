@@ -1,0 +1,48 @@
+# patterns.yaml – movement-pattern vocabulary (slot types)
+# Source: docs/training-rules-v0.1.md §2
+# Examples are documentation only; the real exercises live in the exercise catalogue.
+
+version: 0.1.0
+
+# §2 – every exercise has exactly one primary pattern.
+# §2 [HARD] – every pattern needs at least one bodyweight exercise with joint stress <= 1
+# in the catalogue (checked against the catalogue in a later task).
+catalogue_requirement:
+  min_exercises_per_pattern: 1
+  bodyweight: true
+  max_joint_stress: 1
+
+patterns:
+  squat:
+    description: Knee-dominant squatting, bilateral or split stance.
+    examples: [goblet squat, split squat, Bulgarian split squat]
+  hinge:
+    description: Hip-dominant hinging.
+    examples: [DB Romanian deadlift, single-leg RDL, hip thrust]
+  lunge:
+    description: Stepping and lunging patterns, single leg.
+    examples: [reverse lunge, step-up, lateral lunge]
+  h_push:
+    description: Horizontal pushing.
+    examples: [push-up variants, DB floor press]
+  v_push:
+    description: Vertical (overhead) pushing.
+    examples: [DB overhead press, pike push-up]
+  h_pull:
+    description: Horizontal pulling (rows).
+    examples: [one-arm DB row, chest-supported row]
+  v_pull:
+    description: Vertical pulling.
+    examples: [pull-up, chin-up, negatives]
+  core_ext:
+    description: Anti-extension core work.
+    examples: [ab wheel rollout, plank, dead bug]
+  core_rot:
+    description: Anti-rotation and lateral core work.
+    examples: [side plank, suitcase hold, Pallof-type press]
+  shoulder:
+    description: Shoulder health work (rotator cuff, rear delts, scapula).
+    examples: [DB external rotation, rear-delt fly, Y-T-W raises, scap push-up]
+  conditioning:
+    description: Short intervals to raise the heart rate.
+    examples: [burpees, jumping jacks, DB complexes]

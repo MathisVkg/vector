@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.db import get_engine
+from app.rules import RulesError, get_rules
 
 logger = logging.getLogger(__name__)
 
@@ -17,6 +18,7 @@ router = APIRouter(tags=["health"])
 class HealthResponse(BaseModel):
     status: Literal["ok"]
     db: Literal["ok", "error"]
+    rules: str  # loaded rule set version, or "error"
 
 
 def check_db() -> bool:
@@ -30,7 +32,18 @@ def check_db() -> bool:
     return True
 
 
+def rules_version() -> str:
+    """Version of the loaded rule set, or "error"."""
+    try:
+        return get_rules().version
+    except RulesError:
+        return "error"
+
+
 @router.get("/health", response_model=HealthResponse)
-def health(db_ok: Annotated[bool, Depends(check_db)]) -> HealthResponse:
-    """Always HTTP 200; `db` reports whether the database answered."""
-    return HealthResponse(status="ok", db="ok" if db_ok else "error")
+def health(
+    db_ok: Annotated[bool, Depends(check_db)],
+    rules: Annotated[str, Depends(rules_version)],
+) -> HealthResponse:
+    """Always HTTP 200; `db` and `rules` report the state of each dependency."""
+    return HealthResponse(status="ok", db="ok" if db_ok else "error", rules=rules)

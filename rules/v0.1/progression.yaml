@@ -1,0 +1,72 @@
+# progression.yaml – progression mechanisms
+# Source: docs/training-rules-v0.1.md §8
+# Exercise ladders (goblet squat -> split squat ...) belong to the exercise catalogue,
+# not here. This file only defines the mechanisms.
+
+version: 0.1.0
+
+# §8.1 – double progression (loaded exercises)
+double_progression:
+  applies_to: loaded
+  start: bottom_of_range_at_target_rir
+  add: reps                                   # add reps session to session
+  increase_when: all_sets_top_of_range_at_target_rir
+  load_step: next_achievable_load             # smallest available increment
+  after_increase: bottom_of_range
+
+# §8.1 – achievable loads come from the plate inventory, not a fixed increment
+achievable_loads:
+  dumbbell: handle_plus_plates
+  plates: symmetric                    # same plates on both sides
+  pair:                                # 2 dumbbells
+    same_load_both: true
+    shared_plates: true
+  single:                              # one dumbbell (goblet squat, one-arm row, ...)
+    whole_inventory: true
+    limit: max_plates_per_side         # sleeve length, if set
+  next_step: next_achievable_value
+
+# §8.2 – load cap reached (top of range at max load): climb these rungs in order
+load_cap_ladder:
+  applies_when: top_of_range_at_max_load
+  rungs:
+    - id: extend_rep_range
+      once: true
+      example: "8-12 -> 12-20"
+    - id: tempo_or_pause
+      tempo: { eccentric: 3, pause: 1 }   # e.g. 3 s down, 1 s pause
+    - id: harder_variant                  # next exercise in the catalogue ladder
+      restart: bottom_of_range
+
+# §8.3 – bodyweight: same as §8.2 without the load step (reps -> tempo -> harder variant)
+bodyweight:
+  rungs: [extend_rep_range, tempo_or_pause, harder_variant]
+
+# §8.4 – stalls and regressions
+stalls:
+  - id: no_progress_2
+    trigger: { no_progress_sessions: 2 }
+    actions: [keep_load, reps_plus_one]
+    choose: all
+    applies: next_session
+  - id: no_progress_3
+    trigger: { no_progress_sessions: 3 }
+    actions: [sets_minus_one, swap_same_pattern_variant]
+    choose: one
+    applies: next_week
+    duration_weeks: 1
+  - id: reps_missed
+    trigger: { reps_below_range: true, at_rir: 0 }
+    actions: [load_minus_one_increment, easier_variant]
+    choose: one
+    applies: next_session
+  - id: high_effort
+    trigger: { effort_at_least: 9, sessions_in_week: 2 }   # effort on a 1–10 scale
+    actions: [deload_next_week]
+    choose: all
+    applies: next_week
+
+# §8.5 – exercise stability
+blocks:
+  main_exercise_weeks: [4, 6]      # main exercises stay the same for 4–6 weeks
+  accessories_rotate: weekly       # variety score, §10.2

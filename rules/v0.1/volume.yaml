@@ -1,0 +1,24 @@
+# volume.yaml – weekly volume limits
+# Source: docs/training-rules-v0.1.md §6
+# Counted as hard sets per muscle group per week.
+
+version: 0.1.0
+
+counting:
+  primary: 1.0     # a set counts 1 for its primary muscles
+  secondary: 0.5   # and 0.5 for its secondary muscles
+
+levels:
+  beginner:     { minimum: 4, target: [6, 10], maximum: 12 }
+  intermediate: { minimum: 6, target: [8, 14], maximum: 18 }
+
+below_minimum: warning   # §6 – 2 short sessions may not reach it
+above_maximum: error     # §6 [HARD]
+
+# §6 – per-mode caps on planned sets per week (climbing adds the rest)
+mode_caps:
+  climbing_complement:
+    - muscles: [lats, biceps]
+      max_sets: 6
+      applies: each          # each listed muscle group <= 6 planned sets / week
+      reason_code: climbing_recovery

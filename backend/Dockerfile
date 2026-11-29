@@ -1,4 +1,5 @@
 # syntax=docker/dockerfile:1
+# Build context: repository root (see docker-compose.yml).
 FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /uvx /bin/
@@ -14,12 +15,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 # Install dependencies first (cached layer), without dev tools.
-COPY pyproject.toml uv.lock ./
+COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
-COPY alembic.ini ./
-COPY migrations ./migrations
-COPY app ./app
+COPY backend/alembic.ini ./
+COPY backend/migrations ./migrations
+COPY backend/app ./app
+
+# Training rules (loaded and validated at startup).
+COPY rules ./rules
+ENV RULES_DIR=/app/rules
 
 RUN useradd --create-home --uid 1000 vector && chown -R vector:vector /app
 USER vector

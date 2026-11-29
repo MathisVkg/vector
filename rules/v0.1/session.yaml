@@ -1,0 +1,59 @@
+# session.yaml – session structure, time budget and finisher
+# Source: docs/training-rules-v0.1.md §4, §4.1
+
+version: 0.1.0
+units: { duration: seconds, rest: seconds }
+
+# §4 – blocks in session order
+blocks:
+  - name: warmup
+    duration: 480                         # 8 min
+    parts: { general: 180, ramp_up: 300 } # 3 min general + 5 min pattern-specific ramp-up
+  - name: main
+    roles: [main, secondary]
+    duration: computed
+  - name: accessory
+    roles: [accessory]
+    duration: computed
+  - name: finisher
+    roles: [finisher]
+    duration: [300, 480]                  # 5–8 min, see finisher below
+    optional: true
+  - name: cooldown
+    duration: 180                         # 3 min
+
+# §4 – set time estimate: reps × sec_per_rep + rest
+set_time:
+  formula: reps * sec_per_rep + rest
+  default_sec_per_rep: 3
+  unilateral_counts_each_side: true
+
+# §4 [HARD] – estimated total <= max_session_min
+budget:
+  max_total: max_session_min
+  hard: true
+
+# §4 – reduction order when over budget (stop as soon as it fits)
+reduction_order:
+  - { step: 1, action: remove,      role: finisher,  reason_code: time_budget_trim }
+  - { step: 2, action: rest_to_min, role: accessory, reason_code: time_budget_trim }
+  - { step: 3, action: sets_delta,  role: accessory, delta: -1, reason_code: time_budget_trim }
+  - { step: 4, action: remove,      pattern: shoulder, not_in_modes: [climbing_complement], reason_code: time_budget_trim }
+  - { step: 5, action: sets_delta,  role: secondary, delta: -1, reason_code: time_budget_trim }
+  - { step: 6, action: reject,      message_key: error.time_budget_too_short }
+
+# §4 – main slots are never reduced below 2 sets
+main_min_sets: 2
+
+# §4.1 – conditioning finisher
+finisher:
+  settings: [auto, always, "off"]   # profile setting `finisher` (quoted: YAML reads bare off as false)
+  default_by_mode:
+    general_fitness: auto
+    climbing_complement: "off"      # climbing already provides intensity
+  auto_min_remaining: 360           # auto: only when >= 6 min remain after all other blocks
+  duration: [300, 480]              # 5–8 min
+  formats:
+    intervals: { work: 30, rest: 30 }
+    emom: { interval: 60 }          # a set every minute on the minute
+  examples: [burpees, mountain climbers, jumping jacks, light DB complex]

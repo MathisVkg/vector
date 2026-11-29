@@ -1,0 +1,16 @@
+# Build context is the repository root; only backend/ and rules/ are needed.
+.git
+.gitignore
+.local
+docs
+.env
+.env.*
+!.env.example
+**/__pycache__
+**/*.py[cod]
+**/.venv
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+.vscode
+.idea

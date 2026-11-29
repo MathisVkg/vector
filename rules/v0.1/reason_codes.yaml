@@ -1,0 +1,53 @@
+# reason_codes.yaml – reason codes for explanations
+# Source: docs/training-rules-v0.1.md §11
+# `sentence` is the approved English template fallback; `key` is its translation key.
+# Sentences contain no numbers (explanation checks, architecture §3).
+
+version: 0.1.0
+
+codes:
+  - code: fits_equipment
+    key: reason.fits_equipment
+    meaning: uses only available equipment
+    sentence: Uses only equipment from your current setup.
+  - code: joint_friendly          # spec: joint_friendly_<joint>
+    key: reason.joint_friendly
+    params: [joint]
+    meaning: low stress on a protected joint
+    sentence: Chosen for low stress on your {joint}.
+  - code: continuity_block
+    key: reason.continuity_block
+    meaning: kept from the current block for progression
+    sentence: Kept from your current block so you can keep progressing on it.
+  - code: progression_load_up
+    key: reason.progression_load_up
+    meaning: load increased (top of range reached)
+    sentence: Load increased because you reached the top of the rep range.
+  - code: progression_ladder
+    key: reason.progression_ladder
+    meaning: switched to harder variant (load cap)
+    sentence: Switched to a harder variant because your equipment's maximum load was reached.
+  - code: variety_rotation
+    key: reason.variety_rotation
+    meaning: rotated accessory
+    sentence: Rotated for variety.
+  - code: climbing_antagonist
+    key: reason.climbing_antagonist
+    meaning: added to balance climbing
+    sentence: Added to balance the muscles climbing trains.
+  - code: climbing_recovery
+    key: reason.climbing_recovery
+    meaning: pull volume reduced near a climbing day
+    sentence: Pulling volume reduced to leave room for climbing.
+  - code: deload_week
+    key: reason.deload_week
+    meaning: reduced volume week
+    sentence: Lighter week to help you recover.
+  - code: return_from_break
+    key: reason.return_from_break
+    meaning: reduced volume after a break
+    sentence: Volume reduced to ease you back in after a break.
+  - code: time_budget_trim
+    key: reason.time_budget_trim
+    meaning: something was cut to fit the time
+    sentence: Shortened to fit your available time.

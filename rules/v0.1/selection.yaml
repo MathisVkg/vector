@@ -1,0 +1,52 @@
+# selection.yaml – exercise selection
+# Source: docs/training-rules-v0.1.md §10
+
+version: 0.1.0
+
+# §10.1 – filters, all [HARD]
+filters:
+  - equipment_available     # "any of" requirement groups in the active setup
+  - difficulty_cap
+  - joint_stress_allowed
+  - pattern_matches_slot
+  - not_pain_flagged
+
+difficulty:
+  scale: [1, 5]
+  cap_by_level: { beginner: 2, intermediate: 4 }
+
+joint_stress:
+  scale: [0, 3]
+  allowed_by_severity: { none: 3, mild: 1, severe: 0 }   # per limited joint
+
+pain_flag_days: 7
+
+# §10.2 – scoring, weights sum to 1
+scoring:
+  weights:
+    load_fit: 0.30      # can the setup's max load give the target reps at target RIR?
+    continuity: 0.25    # main slots: prefer the current block's exercise
+    variety: 0.20       # accessories: penalise if used in the last 2 weeks
+    preference: 0.15    # liked / disliked flags
+    time_cost: 0.10     # prefer bilateral when the budget is tight
+  variety_lookback_weeks: 2
+  candidates_per_slot: 3        # top 3 go to LLM #2
+  candidates_when_llm_off: 1    # top 1 is used directly
+
+# §10.3 – substitution
+substitution:
+  same_pattern: true
+  max_difficulty_delta: 1
+  joint_stress: not_higher
+  prefer_explicit_links: true   # exercise_substitutes before computed matches
+
+# §10.4 – support surfaces, ordered from least to most stable.
+# The minimum stability per exercise is catalogue data (later task).
+support_stability:
+  levels:
+    - id: low
+      description: Soft or movable (e.g. sofa extension). Holds part of the body still.
+    - id: medium
+      description: Sturdy chair.
+    - id: high
+      description: Training bench or plyo box. Takes full body weight landing or pushing.

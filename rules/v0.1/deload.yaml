@@ -1,0 +1,33 @@
+# deload.yaml – deloads and returning from breaks
+# Source: docs/training-rules-v0.1.md §9
+# sets_factor: multiply planned sets (volume -40 % = 0.6). rir / rir_delta: effort target.
+
+version: 0.1.0
+
+# §9 – scheduled deload: every 6th week
+scheduled:
+  every_n_weeks: 6
+  sets_factor: 0.6
+  same_exercises: true
+  rir: 4
+  reason_code: deload_week
+
+# §9 – reactive deload, triggered by §8.4 (progression.yaml stalls)
+reactive:
+  trigger: high_effort
+  same_as: scheduled
+  reason_code: deload_week
+
+# §9 – return after a break, by days_since_last_session.
+# Bands are inclusive and must be contiguous; the last one is open-ended.
+# `weeks` lists the adjusted weeks in order; every following week is normal.
+return_after_break:
+  reason_code: return_from_break
+  bands:
+    - { min_days: 0,  max_days: 9,  weeks: [] }                       # < 10 days: normal
+    - { min_days: 10, max_days: 20, weeks: [{ sets_factor: 0.7, rir_delta: 1 }] }
+    - min_days: 21                                                     # > 20 days
+      weeks:
+        - { sets_factor: 0.6, rir_delta: 2, load_increment_delta: -1 } # week 1
+        - { sets_factor: 0.8 }                                         # week 2 at -20 %
+                                                                       # week 3 normal

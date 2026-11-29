@@ -1,0 +1,758 @@
+"""Typed models for the training rule files (`rules/v<major>.<minor>/*.yaml`).
+
+Every model forbids unknown keys and is immutable. Section numbers refer to
+`docs/training-rules-v0.1.md`.
+"""
+
+import string
+from datetime import date
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+
+# --- Vocabularies -----------------------------------------------------------
+
+
+class GoalMode(StrEnum):
+    general_fitness = "general_fitness"
+    climbing_complement = "climbing_complement"
+
+
+class Level(StrEnum):
+    beginner = "beginner"
+    intermediate = "intermediate"
+
+
+class Pattern(StrEnum):
+    squat = "squat"
+    hinge = "hinge"
+    lunge = "lunge"
+    h_push = "h_push"
+    v_push = "v_push"
+    h_pull = "h_pull"
+    v_pull = "v_pull"
+    core_ext = "core_ext"
+    core_rot = "core_rot"
+    shoulder = "shoulder"
+    conditioning = "conditioning"
+
+
+class Role(StrEnum):
+    main = "main"
+    secondary = "secondary"
+    accessory = "accessory"
+    finisher = "finisher"
+
+
+class BlockName(StrEnum):
+    warmup = "warmup"
+    main = "main"
+    accessory = "accessory"
+    finisher = "finisher"
+    cooldown = "cooldown"
+
+
+class Severity(StrEnum):
+    none = "none"
+    mild = "mild"
+    severe = "severe"
+
+
+class FinisherSetting(StrEnum):
+    auto = "auto"
+    always = "always"
+    off = "off"
+
+
+class Stability(StrEnum):
+    low = "low"
+    medium = "medium"
+    high = "high"
+
+
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+Name = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*$")]
+
+
+class Frozen(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+
+# --- Range ------------------------------------------------------------------
+
+
+class Range(Frozen):
+    """Inclusive integer range. YAML accepts a single number or a `[min, max]` pair."""
+
+    min: StrictInt
+    max: StrictInt
+
+    @model_validator(mode="before")
+    @classmethod
+    def _coerce(cls, value: Any) -> Any:
+        if isinstance(value, bool):
+            raise ValueError("expected a number or a [min, max] pair")
+        if isinstance(value, int):
+            return {"min": value, "max": value}
+        if isinstance(value, list | tuple):
+            if len(value) != 2:
+                raise ValueError("expected a number or a [min, max] pair")
+            return {"min": value[0], "max": value[1]}
+        return value
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "Range":
+        if self.min > self.max:
+            raise ValueError(f"min ({self.min}) must be <= max ({self.max})")
+        return self
+
+    def __contains__(self, value: int) -> bool:
+        return self.min <= value <= self.max
+
+
+class SecondsUnits(Frozen):
+    duration: Literal["seconds"]
+    rest: Literal["seconds"]
+
+
+# --- rule_set.yaml (§1) -----------------------------------------------------
+
+
+class Inputs(Frozen):
+    sessions_per_week: Range
+    max_session_min: Range
+    history_weeks: StrictInt = Field(gt=0)
+
+
+class Units(Frozen):
+    load: Literal["kg"]
+    time: Literal["seconds"]
+    note: str
+
+
+class Later(Frozen):
+    goal_modes: tuple[str, ...]
+    levels: tuple[str, ...]
+
+
+class RuleSetFile(Frozen):
+    version: str
+    status: Literal["draft", "reviewed"]
+    reviewed_on: date
+    goal_modes: tuple[GoalMode, ...]
+    levels: tuple[Level, ...]
+    limitation_severities: tuple[Severity, ...]
+    inputs: Inputs
+    units: Units
+    later: Later
+
+
+# --- patterns.yaml (§2) -----------------------------------------------------
+
+
+class CatalogueRequirement(Frozen):
+    min_exercises_per_pattern: StrictInt = Field(ge=1)
+    bodyweight: bool
+    max_joint_stress: StrictInt = Field(ge=0)
+
+
+class PatternInfo(Frozen):
+    description: str = Field(min_length=1)
+    examples: tuple[str, ...] = ()
+
+
+class PatternsFile(Frozen):
+    version: str
+    catalogue_requirement: CatalogueRequirement
+    patterns: dict[Pattern, PatternInfo]
+
+
+# --- templates.yaml (§3) ----------------------------------------------------
+
+
+class Slot(Frozen):
+    id: str = Field(pattern=r"^[A-Za-z0-9_]+$")
+    pattern: Pattern
+    role: Role
+    dosing: str | None = None
+    optional: bool = False
+
+
+class SessionTemplate(Frozen):
+    slots: tuple[Slot, ...] = Field(min_length=1)
+
+
+class WeeklyLayout(Frozen):
+    weeks: tuple[tuple[str, ...], ...] = Field(min_length=1)
+    min_rest_days_between: StrictInt = Field(ge=0)
+    example_days: tuple[Weekday, ...] = ()
+
+
+class SlotChange(Frozen):
+    slot: str
+    replace_pattern: Pattern | None = None
+    set_dosing: str | None = None
+    reason_code: str | None = None
+
+    @model_validator(mode="after")
+    def _does_something(self) -> "SlotChange":
+        if self.replace_pattern is None and self.set_dosing is None:
+            raise ValueError("a slot change needs replace_pattern and/or set_dosing")
+        return self
+
+
+class AddedSlot(Frozen):
+    after: str
+    slot: Slot
+    reason_code: str | None = None
+
+
+class ShoulderSlotRule(Frozen):
+    mandatory: bool
+    prefer: tuple[str, ...] = ()
+
+
+class OptionalAccessory(Frozen):
+    id: Name
+    example: str
+    dosing: str
+    when: Literal["time_allows"]
+    reason_code: str | None = None
+
+
+class ClimbingModifications(Frozen):
+    slot_changes: tuple[SlotChange, ...] = ()
+    added_slots: tuple[AddedSlot, ...] = ()
+    min_push_slots_per_session: StrictInt = Field(ge=0)
+    push_patterns: tuple[Pattern, ...]
+    shoulder_slot: ShoulderSlotRule
+    full_volume_patterns: tuple[Pattern, ...] = ()
+    preferred_core_pattern: Pattern
+    optional_accessories: tuple[OptionalAccessory, ...] = ()
+
+
+class TemplatesFile(Frozen):
+    version: str
+    sessions: dict[str, SessionTemplate]
+    weekly_layouts: dict[StrictInt, WeeklyLayout]
+    climbing_complement: ClimbingModifications
+
+    def resolved(self, mode: GoalMode) -> dict[str, tuple[Slot, ...]]:
+        """Sessions for a goal mode, with the §3.3 modifications applied.
+
+        Assumes the references were checked (see `checks.py`).
+        """
+        sessions = {name: list(t.slots) for name, t in self.sessions.items()}
+        if mode is GoalMode.climbing_complement:
+            mods = self.climbing_complement
+            for change in mods.slot_changes:
+                for slots in sessions.values():
+                    for i, slot in enumerate(slots):
+                        if slot.id == change.slot:
+                            update: dict[str, Any] = {}
+                            if change.replace_pattern is not None:
+                                update["pattern"] = change.replace_pattern
+                            if change.set_dosing is not None:
+                                update["dosing"] = change.set_dosing
+                            slots[i] = slot.model_copy(update=update)
+            for added in mods.added_slots:
+                for slots in sessions.values():
+                    ids = [s.id for s in slots]
+                    if added.after in ids:
+                        slots.insert(ids.index(added.after) + 1, added.slot)
+        return {name: tuple(slots) for name, slots in sessions.items()}
+
+
+# --- session.yaml (§4, §4.1) ------------------------------------------------
+
+
+class Block(Frozen):
+    name: BlockName
+    duration: Literal["computed"] | Range
+    roles: tuple[Role, ...] = ()
+    parts: dict[str, StrictInt] | None = None
+    optional: bool = False
+
+
+class SetTime(Frozen):
+    formula: str
+    default_sec_per_rep: StrictInt = Field(gt=0)
+    unilateral_counts_each_side: bool
+
+
+class Budget(Frozen):
+    max_total: Literal["max_session_min"]
+    hard: bool
+
+
+class ReductionStep(Frozen):
+    step: StrictInt = Field(ge=1)
+    action: Literal["remove", "rest_to_min", "sets_delta", "reject"]
+    role: Role | None = None
+    pattern: Pattern | None = None
+    delta: StrictInt | None = None
+    not_in_modes: tuple[GoalMode, ...] = ()
+    message_key: str | None = None
+    reason_code: str | None = None
+
+    @model_validator(mode="after")
+    def _shape(self) -> "ReductionStep":
+        target = (self.role is not None) + (self.pattern is not None)
+        if self.action == "reject":
+            if target or not self.message_key:
+                raise ValueError("reject needs message_key and no role/pattern")
+        elif self.action == "remove":
+            if target != 1:
+                raise ValueError("remove needs exactly one of role or pattern")
+        elif self.role is None or self.pattern is not None:
+            raise ValueError(f"{self.action} needs a role (and no pattern)")
+        if self.action == "sets_delta" and (self.delta is None or self.delta >= 0):
+            raise ValueError("sets_delta needs a negative delta")
+        if self.action != "sets_delta" and self.delta is not None:
+            raise ValueError("delta is only allowed with sets_delta")
+        return self
+
+
+class IntervalFormat(Frozen):
+    work: StrictInt = Field(gt=0)
+    rest: StrictInt = Field(ge=0)
+
+
+class EmomFormat(Frozen):
+    interval: StrictInt = Field(gt=0)
+
+
+class FinisherFormats(Frozen):
+    intervals: IntervalFormat
+    emom: EmomFormat
+
+
+class Finisher(Frozen):
+    settings: tuple[FinisherSetting, ...]
+    default_by_mode: dict[GoalMode, FinisherSetting]
+    auto_min_remaining: StrictInt = Field(ge=0)
+    duration: Range
+    formats: FinisherFormats
+    examples: tuple[str, ...] = ()
+
+
+class SessionFile(Frozen):
+    version: str
+    units: SecondsUnits
+    blocks: tuple[Block, ...] = Field(min_length=1)
+    set_time: SetTime
+    budget: Budget
+    reduction_order: tuple[ReductionStep, ...] = Field(min_length=1)
+    main_min_sets: StrictInt = Field(ge=1)
+    finisher: Finisher
+
+
+# --- dosing.yaml (§5) -------------------------------------------------------
+
+
+class Dose(Frozen):
+    sets: Range
+    reps: Range | None = None
+    seconds: Range | None = None
+    rir: Range
+    rest: Range
+    note: str | None = None
+
+    @model_validator(mode="after")
+    def _has_target(self) -> "Dose":
+        if self.reps is None and self.seconds is None:
+            raise ValueError("a dose needs reps and/or seconds")
+        return self
+
+
+DoseProfile = dict[Literal["all", "beginner", "intermediate"], Dose]
+
+
+class DosingFile(Frozen):
+    version: str
+    units: SecondsUnits
+    general_fitness: dict[str, DoseProfile]
+    climbing_complement: dict[str, DoseProfile]
+
+    @model_validator(mode="after")
+    def _all_is_exclusive(self) -> "DosingFile":
+        for mode in GoalMode:
+            for name, profile in getattr(self, mode.value).items():
+                if "all" in profile and len(profile) > 1:
+                    raise ValueError(f"{mode.value}.{name}: use either `all` or per-level keys")
+        return self
+
+    def profiles(self, mode: GoalMode) -> dict[str, DoseProfile]:
+        return getattr(self, mode.value)
+
+    def lookup(self, mode: GoalMode, profile: str, level: Level) -> Dose | None:
+        entry = self.profiles(mode).get(profile)
+        if entry is None:
+            return None
+        return entry.get(level.value) or entry.get("all")
+
+
+# --- volume.yaml (§6) -------------------------------------------------------
+
+
+class VolumeCounting(Frozen):
+    primary: float = Field(gt=0)
+    secondary: float = Field(ge=0)
+
+
+class VolumeLevel(Frozen):
+    minimum: StrictInt = Field(ge=0)
+    target: Range
+    maximum: StrictInt = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "VolumeLevel":
+        if not (self.minimum <= self.target.min <= self.target.max <= self.maximum):
+            raise ValueError(
+                f"need minimum <= target <= maximum, got {self.minimum} / "
+                f"[{self.target.min}, {self.target.max}] / {self.maximum}"
+            )
+        return self
+
+
+class VolumeCap(Frozen):
+    muscles: tuple[str, ...] = Field(min_length=1)
+    max_sets: StrictInt = Field(ge=0)
+    applies: Literal["each"]
+    reason_code: str | None = None
+
+
+class VolumeFile(Frozen):
+    version: str
+    counting: VolumeCounting
+    levels: dict[Level, VolumeLevel]
+    below_minimum: Literal["warning"]
+    above_maximum: Literal["error"]
+    mode_caps: dict[GoalMode, tuple[VolumeCap, ...]] = {}
+
+
+# --- recovery.yaml (§7) -----------------------------------------------------
+
+
+class Spacing(Frozen):
+    no_consecutive_full_body_days: bool
+    max_sessions_per_week: Literal["sessions_per_week"]
+
+
+class ActivityDays(Frozen):
+    fields: tuple[Literal["date", "sport", "intensity"], ...]
+    intensity: Range
+
+
+class ClimbingSuggestion(Frozen):
+    sport: str
+    min_days: StrictInt = Field(ge=1)
+    window_days: StrictInt = Field(ge=1)
+    when_mode: GoalMode
+    suggest_mode: GoalMode
+    automatic_switch: bool
+
+
+class AvoidSlot(Frozen):
+    pattern: Pattern
+    role: Role
+
+
+class ClimbingDay(Frozen):
+    sport: str
+    days_around: StrictInt = Field(ge=0)
+    avoid: AvoidSlot
+    actions: tuple[Literal["swap_session_variant", "move_session"], ...]
+    reason_code: str | None = None
+
+
+class PainSubstitute(Frozen):
+    same_pattern: bool
+    joint_stress: Literal["lower"]
+
+
+class PainFlag(Frozen):
+    exclude_days: StrictInt = Field(ge=1)
+    substitute: PainSubstitute
+
+
+class RecoveryFile(Frozen):
+    version: str
+    spacing: Spacing
+    activity_days: ActivityDays
+    climbing_suggestion: ClimbingSuggestion
+    climbing_day: ClimbingDay
+    pain_flag: PainFlag
+
+
+# --- progression.yaml (§8) --------------------------------------------------
+
+
+class DoubleProgression(Frozen):
+    applies_to: Literal["loaded"]
+    start: Literal["bottom_of_range_at_target_rir"]
+    add: Literal["reps"]
+    increase_when: Literal["all_sets_top_of_range_at_target_rir"]
+    load_step: Literal["next_achievable_load"]
+    after_increase: Literal["bottom_of_range"]
+
+
+class PairRule(Frozen):
+    same_load_both: bool
+    shared_plates: bool
+
+
+class SingleRule(Frozen):
+    whole_inventory: bool
+    limit: Literal["max_plates_per_side"] | None = None
+
+
+class AchievableLoads(Frozen):
+    dumbbell: Literal["handle_plus_plates"]
+    plates: Literal["symmetric"]
+    pair: PairRule
+    single: SingleRule
+    next_step: Literal["next_achievable_value"]
+
+
+RungId = Literal["extend_rep_range", "tempo_or_pause", "harder_variant"]
+
+
+class Tempo(Frozen):
+    eccentric: StrictInt = Field(ge=0)
+    pause: StrictInt = Field(ge=0)
+
+
+class Rung(Frozen):
+    id: RungId
+    once: bool = False
+    example: str | None = None
+    tempo: Tempo | None = None
+    restart: Literal["bottom_of_range"] | None = None
+
+
+class LoadCapLadder(Frozen):
+    applies_when: Literal["top_of_range_at_max_load"]
+    rungs: tuple[Rung, ...] = Field(min_length=1)
+
+
+class BodyweightLadder(Frozen):
+    rungs: tuple[RungId, ...] = Field(min_length=1)
+
+
+class StallTrigger(Frozen):
+    no_progress_sessions: StrictInt | None = Field(default=None, ge=1)
+    reps_below_range: bool | None = None
+    at_rir: StrictInt | None = Field(default=None, ge=0)
+    effort_at_least: StrictInt | None = Field(default=None, ge=1, le=10)
+    sessions_in_week: StrictInt | None = Field(default=None, ge=1)
+
+    @model_validator(mode="after")
+    def _not_empty(self) -> "StallTrigger":
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("a trigger needs at least one condition")
+        return self
+
+
+StallAction = Literal[
+    "keep_load",
+    "reps_plus_one",
+    "sets_minus_one",
+    "swap_same_pattern_variant",
+    "load_minus_one_increment",
+    "easier_variant",
+    "deload_next_week",
+]
+
+
+class Stall(Frozen):
+    id: Name
+    trigger: StallTrigger
+    actions: tuple[StallAction, ...] = Field(min_length=1)
+    choose: Literal["all", "one"]
+    applies: Literal["next_session", "next_week"]
+    duration_weeks: StrictInt | None = Field(default=None, ge=1)
+
+
+class ExerciseBlocks(Frozen):
+    main_exercise_weeks: Range
+    accessories_rotate: Literal["weekly"]
+
+
+class ProgressionFile(Frozen):
+    version: str
+    double_progression: DoubleProgression
+    achievable_loads: AchievableLoads
+    load_cap_ladder: LoadCapLadder
+    bodyweight: BodyweightLadder
+    stalls: tuple[Stall, ...] = Field(min_length=1)
+    blocks: ExerciseBlocks
+
+
+# --- deload.yaml (§9) -------------------------------------------------------
+
+
+class ScheduledDeload(Frozen):
+    every_n_weeks: StrictInt = Field(ge=2)
+    sets_factor: float = Field(gt=0, le=1)
+    same_exercises: bool
+    rir: StrictInt = Field(ge=0)
+    reason_code: str | None = None
+
+
+class ReactiveDeload(Frozen):
+    trigger: str
+    same_as: Literal["scheduled"]
+    reason_code: str | None = None
+
+
+class BreakWeek(Frozen):
+    sets_factor: float = Field(gt=0, le=1)
+    rir_delta: StrictInt = Field(default=0, ge=0)
+    load_increment_delta: StrictInt = Field(default=0, le=0)
+
+
+class BreakBand(Frozen):
+    min_days: StrictInt = Field(ge=0)
+    max_days: StrictInt | None = None
+    weeks: tuple[BreakWeek, ...] = ()
+
+    @model_validator(mode="after")
+    def _ordered(self) -> "BreakBand":
+        if self.max_days is not None and self.max_days < self.min_days:
+            raise ValueError(f"min_days ({self.min_days}) must be <= max_days ({self.max_days})")
+        return self
+
+
+class ReturnAfterBreak(Frozen):
+    reason_code: str | None = None
+    bands: tuple[BreakBand, ...] = Field(min_length=1)
+
+
+class DeloadFile(Frozen):
+    version: str
+    scheduled: ScheduledDeload
+    reactive: ReactiveDeload
+    return_after_break: ReturnAfterBreak
+
+
+# --- selection.yaml (§10) ---------------------------------------------------
+
+
+class Difficulty(Frozen):
+    scale: Range
+    cap_by_level: dict[Level, StrictInt]
+
+
+class JointStress(Frozen):
+    scale: Range
+    allowed_by_severity: dict[Severity, StrictInt]
+
+
+class Weights(Frozen):
+    load_fit: float = Field(ge=0)
+    continuity: float = Field(ge=0)
+    variety: float = Field(ge=0)
+    preference: float = Field(ge=0)
+    time_cost: float = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _sum_to_one(self) -> "Weights":
+        total = sum(self.model_dump().values())
+        if abs(total - 1.0) > 1e-6:
+            raise ValueError(f"weights sum to {total:g}, expected 1.0")
+        return self
+
+
+class Scoring(Frozen):
+    weights: Weights
+    variety_lookback_weeks: StrictInt = Field(ge=0)
+    candidates_per_slot: StrictInt = Field(ge=1)
+    candidates_when_llm_off: StrictInt = Field(ge=1)
+
+
+class Substitution(Frozen):
+    same_pattern: bool
+    max_difficulty_delta: StrictInt = Field(ge=0)
+    joint_stress: Literal["not_higher"]
+    prefer_explicit_links: bool
+
+
+class StabilityLevel(Frozen):
+    id: Stability
+    description: str
+
+
+class SupportStability(Frozen):
+    levels: tuple[StabilityLevel, ...]
+
+
+SelectionFilter = Literal[
+    "equipment_available",
+    "difficulty_cap",
+    "joint_stress_allowed",
+    "pattern_matches_slot",
+    "not_pain_flagged",
+]
+
+
+class SelectionFile(Frozen):
+    version: str
+    filters: tuple[SelectionFilter, ...] = Field(min_length=1)
+    difficulty: Difficulty
+    joint_stress: JointStress
+    pain_flag_days: StrictInt = Field(ge=1)
+    scoring: Scoring
+    substitution: Substitution
+    support_stability: SupportStability
+
+
+# --- reason_codes.yaml (§11) ------------------------------------------------
+
+
+class ReasonCode(Frozen):
+    code: Name
+    key: str = Field(min_length=1)
+    meaning: str = Field(min_length=1)
+    params: tuple[str, ...] = ()
+    sentence: str = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _placeholders_match(self) -> "ReasonCode":
+        used = {f for _, f, _, _ in string.Formatter().parse(self.sentence) if f}
+        if used != set(self.params):
+            raise ValueError(
+                f"sentence placeholders {sorted(used)} do not match params {sorted(self.params)}"
+            )
+        return self
+
+
+class ReasonCodesFile(Frozen):
+    version: str
+    codes: tuple[ReasonCode, ...] = Field(min_length=1)
+
+    def get(self, code: str) -> ReasonCode | None:
+        return next((c for c in self.codes if c.code == code), None)
+
+
+# --- RuleSet ----------------------------------------------------------------
+
+
+class RuleSet(Frozen):
+    """All rule files of one version, cross-checked. Plans store version + content_hash."""
+
+    version: str
+    content_hash: str
+    files: tuple[str, ...]
+    rule_set: RuleSetFile
+    patterns: PatternsFile
+    templates: TemplatesFile
+    session: SessionFile
+    dosing: DosingFile
+    volume: VolumeFile
+    recovery: RecoveryFile
+    progression: ProgressionFile
+    deload: DeloadFile
+    selection: SelectionFile
+    reason_codes: ReasonCodesFile

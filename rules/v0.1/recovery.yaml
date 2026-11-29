@@ -1,0 +1,38 @@
+# recovery.yaml – recovery and spacing rules
+# Source: docs/training-rules-v0.1.md §7
+# Minimum rest days per weekly layout are in templates.yaml (§3.2).
+
+version: 0.1.0
+
+spacing:
+  no_consecutive_full_body_days: true          # §7 [HARD]
+  max_sessions_per_week: sessions_per_week     # §7 [HARD] – from the request / profile
+
+# §7 – other sports are logged as activity days in a quick entry
+activity_days:
+  fields: [date, sport, intensity]
+  intensity: [1, 3]
+
+# §7 – the goal mode is a manual switch; the app only suggests it
+climbing_suggestion:
+  sport: climbing
+  min_days: 2
+  window_days: 14
+  when_mode: general_fitness
+  suggest_mode: climbing_complement
+  automatic_switch: false
+
+# §7 – climbing day (logged or planned): no v_pull main the day before or after
+climbing_day:
+  sport: climbing
+  days_around: 1
+  avoid: { pattern: v_pull, role: main }
+  actions: [swap_session_variant, move_session]
+  reason_code: climbing_recovery
+
+# §7 – pain flag on an exercise in the last session
+pain_flag:
+  exclude_days: 7                   # "excluded for 1 week" (same window as §10.1 filter)
+  substitute:
+    same_pattern: true
+    joint_stress: lower

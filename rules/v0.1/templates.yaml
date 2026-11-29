@@ -1,0 +1,70 @@
+# templates.yaml – session templates and weekly layouts
+# Source: docs/training-rules-v0.1.md §3
+#
+# All templates are full body (§3). Slots are listed in session order.
+#   role   – structural role used by the time budget (§4): main | secondary | accessory | finisher
+#   dosing – dosing profile in dosing.yaml (§5); finisher slots are dosed by session.yaml finisher
+
+version: 0.1.0
+
+# §3.1 – Session A / B (general_fitness)
+sessions:
+  A:
+    slots:
+      - { id: A1, pattern: squat,        role: main,      dosing: main }
+      - { id: A2, pattern: h_push,       role: main,      dosing: main }
+      - { id: A3, pattern: v_pull,       role: main,      dosing: main }
+      - { id: A4, pattern: hinge,        role: secondary, dosing: secondary }
+      - { id: A5, pattern: core_ext,     role: accessory, dosing: core }
+      - { id: A6, pattern: shoulder,     role: accessory, dosing: shoulder }
+      - { id: A7, pattern: conditioning, role: finisher,  optional: true }
+  B:
+    slots:
+      - { id: B1, pattern: hinge,        role: main,      dosing: main }
+      - { id: B2, pattern: v_push,       role: main,      dosing: main }
+      - { id: B3, pattern: h_pull,       role: main,      dosing: main }
+      - { id: B4, pattern: lunge,        role: secondary, dosing: secondary }
+      - { id: B5, pattern: core_rot,     role: accessory, dosing: core }
+      - { id: B6, pattern: shoulder,     role: accessory, dosing: shoulder }
+      - { id: B7, pattern: conditioning, role: finisher,  optional: true }
+
+# §3.2 – weekly layouts, keyed by sessions per week.
+# Week 1 / week 2 alternate so both sessions get the same frequency over two weeks.
+weekly_layouts:
+  2:
+    weeks: [[A, B], [A, B]]
+    min_rest_days_between: 2      # ">= 2 days apart", e.g. Tue / Fri
+    example_days: [tue, fri]
+  3:
+    weeks: [[A, B, A], [B, A, B]]
+    min_rest_days_between: 1      # ">= 1 rest day between", e.g. Mon / Wed / Fri
+    example_days: [mon, wed, fri]
+
+# §3.3 – climbing_complement modifications, applied on top of sessions A / B
+climbing_complement:
+  slot_changes:
+    # §3.3 push / §5.2 push mains
+    - { slot: A2, set_dosing: main_push }
+    # §3.3 pull slots: v_pull in A replaced by a push slot (pike push-up = v_push, see §2 and §14.2)
+    - { slot: A3, replace_pattern: v_push, set_dosing: main_push, reason_code: climbing_antagonist }
+    - { slot: B2, set_dosing: main_push }
+    # §3.3 pull slots: h_pull in B kept but -1 set (expressed by dosing main_pull: 2 sets, §5.2)
+    - { slot: B3, set_dosing: main_pull, reason_code: climbing_recovery }
+  added_slots:
+    # §3.3 push: ">= 2 push slots per session (h_push + v_push)" – B only has v_push
+    - after: B2
+      reason_code: climbing_antagonist
+      slot: { id: B2a, pattern: h_push, role: main, dosing: main_push }
+  min_push_slots_per_session: 2       # §3.3 push
+  push_patterns: [h_push, v_push]
+  shoulder_slot:                      # §3.3 shoulder slot
+    mandatory: true                   # never removed by the time budget (§4 step 4)
+    prefer: [external_rotation, rear_delt]
+  full_volume_patterns: [squat, lunge, hinge]   # §3.3 legs
+  preferred_core_pattern: core_rot              # §3.3 core
+  optional_accessories:                         # §3.3 forearm extensors
+    - id: forearm_extensors
+      example: reverse wrist curl
+      dosing: accessory
+      when: time_allows
+      reason_code: climbing_antagonist

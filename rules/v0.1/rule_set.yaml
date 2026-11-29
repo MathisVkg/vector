@@ -1,0 +1,26 @@
+# rule_set.yaml – training rules v0.1, general settings
+# Source: docs/training-rules-v0.1.md, header + §1 (inputs) + §13 (out of scope)
+
+version: 0.1.0
+status: reviewed          # spec header
+reviewed_on: 2026-11-29   # spec header / §15
+
+# §1 – inputs
+goal_modes: [general_fitness, climbing_complement]
+levels: [beginner, intermediate]
+limitation_severities: [none, mild, severe]
+inputs:
+  sessions_per_week: [2, 3]
+  max_session_min: [30, 60]   # minutes
+  history_weeks: 6            # last 6 weeks of set logs
+
+# All measurements are stored in metric units; conversion happens on display only.
+units:
+  load: kg
+  time: seconds
+  note: Store metric only (kg, seconds). Ship English + kg; convert on display.
+
+# §1, §13 – planned later, not part of v0.1
+later:
+  goal_modes: [hypertrophy, strength, endurance]
+  levels: [advanced]
