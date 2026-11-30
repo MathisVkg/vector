@@ -9,6 +9,7 @@ muscles:
   - front_delts
   - side_delts
   - rear_delts
+  - rotator_cuff    # not counted against volume caps (rules volume.yaml)
   - lats
   - upper_back      # mid/upper back incl. traps and rhomboids
   - biceps
@@ -33,10 +34,15 @@ equipment:
   pull_up_bar: Pull-up bar
   ab_wheel: Ab wheel
   mat: Exercise mat
-  support: Anything to rest a body part on (sofa, chair, box, bench); see `support` stability
+  support: A surface to rest, sit or step on (sofa, chair, box, bench); see stability
   bench: Training bench to lie or sit on (flat or adjustable)
   resistance_band: Resistance band
   cable: Cable station
   machine: Weight machine
+  squat_rack: Rack or uprights for barbell lifts from shoulder height
+  row_anchor: Something to hang under for rows (a low bar, rings, or a sturdy table edge)
+  door_frame: A door frame solid enough to pull on
+  dip_bars: Parallel bars or a dip station
+  # Hanging under a table is `row_anchor`, never `support`.
 
 stability: [low, medium, high]

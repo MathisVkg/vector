@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from app.config import get_settings
-from app.exercises.checks import check_catalogue, coverage
+from app.exercises.checks import check_catalogue, check_coverage, coverage
 from app.exercises.models import Catalogue, Exercise, ExerciseFile, Vocab
 from app.rules import Issue, RuleSet, get_rules
 from app.rules.loader import hash_files, pydantic_issues, read_yaml
@@ -70,14 +70,19 @@ def load_catalogue(catalogue_dir: Path | str, rules: RuleSet) -> Catalogue:
     if issues:
         raise CatalogueError(issues)
 
+    # rules §2 [HARD]: only once the catalogue itself is consistent.
     all_exercises = [e for _, e in exercises]
+    cov = coverage(all_exercises, rules)
+    if issues := check_coverage(cov, rules):
+        raise CatalogueError(issues)
+
     return Catalogue(
         version=vocab.version,
         content_hash=hash_files(root, names),
         files=tuple(names),
         vocab=vocab,
         exercises=tuple(all_exercises),
-        coverage=coverage(all_exercises, rules),
+        coverage=cov,
     )
 
 

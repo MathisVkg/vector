@@ -22,3 +22,7 @@ mode_caps:
       max_sets: 6
       applies: each          # each listed muscle group <= 6 planned sets / week
       reason_code: climbing_recovery
+
+# §6 – muscles never counted against a cap (light, protective work).
+# Must exist in the catalogue vocabulary (checked at startup).
+cap_exempt_muscles: [rotator_cuff]

@@ -269,6 +269,16 @@ def check_volume(r: RuleSet, out: list[Issue]) -> None:
                         f"{cap.max_sets} is above the level maximum {smallest_max}",
                     )
                 )
+            if exempt := sorted(set(cap.muscles) & set(r.volume.cap_exempt_muscles)):
+                out.append(
+                    Issue(
+                        f,
+                        f"mode_caps.{mode.value}[{i}].muscles",
+                        f"{exempt} are in cap_exempt_muscles",
+                    )
+                )
+    if len(set(r.volume.cap_exempt_muscles)) != len(r.volume.cap_exempt_muscles):
+        out.append(Issue(f, "cap_exempt_muscles", "duplicate muscles"))
 
 
 # --- recovery.yaml ----------------------------------------------------------
@@ -322,6 +332,24 @@ def check_progression(r: RuleSet, out: list[Issue]) -> None:
     ids = [s.id for s in r.progression.stalls]
     if len(set(ids)) != len(ids):
         out.append(Issue(f, "stalls", "duplicate stall ids"))
+
+    # §8.2 skip rule: the rungs used before a bigger jump are earlier rungs of the ladder.
+    skip = r.progression.ladder_skip
+    for i, rung in enumerate(skip.before_bigger_jump):
+        key = f"ladder_skip.before_bigger_jump[{i}]"
+        if rung not in rung_ids:
+            out.append(Issue(f, key, f"unknown rung {rung!r} (load_cap_ladder.rungs)"))
+        elif rung == "harder_variant":
+            out.append(Issue(f, key, "harder_variant is the jump itself"))
+    scale = r.selection.difficulty.scale
+    if skip.max_difficulty_jump > scale.max - scale.min:
+        out.append(
+            Issue(
+                f,
+                "ladder_skip.max_difficulty_jump",
+                f"larger than the difficulty scale {scale.min}-{scale.max} (selection.yaml)",
+            )
+        )
 
     # §8.2 – the rep-range extension must give a valid, longer range for every dosing range.
     for i, rung in enumerate(r.progression.load_cap_ladder.rungs):
@@ -400,6 +428,7 @@ def check_selection(r: RuleSet, out: list[Issue]) -> None:
         out.append(
             Issue(f, "support_stability.levels", "must be exactly low, medium, high in that order")
         )
+    check_slot_fallbacks(r, out)
     req = r.patterns.catalogue_requirement.max_joint_stress
     if req not in sel.joint_stress.scale:
         out.append(
@@ -409,6 +438,59 @@ def check_selection(r: RuleSet, out: list[Issue]) -> None:
                 "outside the selection.yaml joint_stress scale",
             )
         )
+
+
+def fallback_cycle(chains: dict[str, tuple[str, ...]]) -> list[str] | None:
+    """A cycle in the fallback graph (pattern -> each pattern in its chain), or None."""
+    state: dict[str, int] = {}  # 1 = on the current path, 2 = done
+    path: list[str] = []
+
+    def visit(p: str) -> list[str] | None:
+        state[p] = 1
+        path.append(p)
+        for q in chains.get(p, ()):
+            if state.get(q) == 1:
+                return path[path.index(q) :] + [q]
+            if q not in state and (cycle := visit(q)):
+                return cycle
+        path.pop()
+        state[p] = 2
+        return None
+
+    for start in chains:
+        if start not in state and (cycle := visit(start)):
+            return cycle
+    return None
+
+
+def check_slot_fallbacks(r: RuleSet, out: list[Issue]) -> None:
+    """§2: known patterns only, no cycles, every chain ends in a guaranteed pattern."""
+    f = "selection.yaml"
+    chains = r.selection.slot_fallbacks.chains
+    known = {p.value for p in Pattern}
+    for pattern, chain in chains.items():
+        key = f"slot_fallbacks.chains.{pattern}"
+        if pattern not in known:
+            out.append(Issue(f, key, f"unknown pattern {pattern!r} (patterns.yaml)"))
+        if not chain:
+            out.append(Issue(f, key, "empty chain; remove the entry instead"))
+            continue
+        for i, target in enumerate(chain):
+            if target not in known:
+                out.append(Issue(f, f"{key}[{i}]", f"unknown pattern {target!r} (patterns.yaml)"))
+        if len(set(chain)) != len(chain):
+            out.append(Issue(f, key, "a pattern appears twice in the chain"))
+        if chain[-1] in chains:
+            out.append(
+                Issue(
+                    f,
+                    key,
+                    f"ends in {chain[-1]!r}, which has its own fallback chain; a chain must end "
+                    "in a pattern with the bodyweight guarantee (§2)",
+                )
+            )
+    if cycle := fallback_cycle(chains):
+        out.append(Issue(f, "slot_fallbacks.chains", f"fallback cycle: {' -> '.join(cycle)}"))
 
 
 # --- reason_codes.yaml ------------------------------------------------------
@@ -446,6 +528,11 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
         ("recovery.yaml", "climbing_day.reason_code", r.recovery.climbing_day.reason_code),
         ("deload.yaml", "scheduled.reason_code", r.deload.scheduled.reason_code),
         ("deload.yaml", "reactive.reason_code", r.deload.reactive.reason_code),
+        (
+            "selection.yaml",
+            "slot_fallbacks.reason_code",
+            r.selection.slot_fallbacks.reason_code,
+        ),
         (
             "deload.yaml",
             "return_after_break.reason_code",

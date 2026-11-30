@@ -5,8 +5,9 @@
 version: 0.1.0
 
 # §2 – every exercise has exactly one primary pattern.
-# §2 [HARD] – every pattern needs at least one bodyweight exercise with joint stress <= 1
-# in the catalogue (checked against the catalogue in a later task).
+# §2 [HARD] – every pattern needs at least one curated bodyweight, no-equipment exercise with joint
+# stress <= 1 in the catalogue, except patterns with a fallback chain (selection.yaml
+# slot_fallbacks). Checked against the catalogue at startup.
 catalogue_requirement:
   min_exercises_per_pattern: 1
   bodyweight: true
@@ -35,11 +36,11 @@ patterns:
     description: Vertical pulling.
     examples: [pull-up, chin-up, negatives]
   core_ext:
-    description: Anti-extension core work.
-    examples: [ab wheel rollout, plank, dead bug]
+    description: "Front core: anti-extension and trunk flexion."
+    examples: [ab wheel rollout, plank, dead bug, reverse crunch, hanging knee raise]
   core_rot:
-    description: Anti-rotation and lateral core work.
-    examples: [side plank, suitcase hold, Pallof-type press]
+    description: "Side core: anti-rotation, lateral flexion and rotation."
+    examples: [side plank, suitcase hold, Pallof-type press, wood chop]
   shoulder:
     description: Shoulder health work (rotator cuff, rear delts, scapula).
     examples: [DB external rotation, rear-delt fly, Y-T-W raises, scap push-up]

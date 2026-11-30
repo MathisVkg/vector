@@ -5,7 +5,6 @@
 	"nav_exercises": "Exercises",
 	"nav_rules": "Rules",
 	"nav_main": "Main navigation",
-
 	"common_loading": "Loading…",
 	"common_yes": "yes",
 	"common_no": "no",
@@ -17,7 +16,6 @@
 	"common_retry": "Retry",
 	"common_back": "Back",
 	"common_all": "All",
-
 	"error_title": "Something went wrong",
 	"error_http": "The API answered {status} for {path}.",
 	"error_network": "Could not reach the API at {path}. Is the backend running?",
@@ -25,7 +23,6 @@
 	"error_not_found_title": "Page not found",
 	"error_not_found": "There is nothing at this address.",
 	"error_exercise_not_found": "No exercise with id “{id}”.",
-
 	"status_title": "System status",
 	"status_health": "Health",
 	"status_status": "Status",
@@ -37,13 +34,16 @@
 	"status_db_sync": "Database sync",
 	"status_exercise_count": "Exercises",
 	"status_coverage": "Coverage per pattern",
-	"status_coverage_help": "The rules §2 check needs at least one curated bodyweight exercise without equipment and with low joint stress per pattern.",
+	"status_coverage_help": "Rules §2: every pattern needs a curated bodyweight exercise without equipment and with low joint stress, or a fallback chain that ends in such a pattern.",
 	"status_pattern": "Pattern",
 	"status_total": "Total",
 	"status_curated": "Curated",
 	"status_draft": "Draft",
-	"status_bodyweight_check": "§2 check",
-	"status_bodyweight_ok": "Curated bodyweight option available",
+	"status_bodyweight_check": "§2 guarantee",
+	"status_guarantee_met": "Guarantee met",
+	"status_guarantee_not_met": "Guarantee not met: the backend refuses to start with this catalogue",
+	"status_guarantee_bodyweight": "bodyweight",
+	"status_guarantee_fallback": "fallback",
 	"status_bodyweight_draft": "Only draft options: {ids}",
 	"status_bodyweight_missing": "No bodyweight option",
 	"status_warnings": "Coverage warnings",
@@ -51,7 +51,6 @@
 	"sync_unchanged": "unchanged",
 	"sync_error": "error",
 	"sync_skipped": "skipped",
-
 	"ex_title": "Exercises",
 	"ex_count": "{shown} of {total} exercises",
 	"ex_search": "Search by name",
@@ -85,7 +84,6 @@
 	"ex_col_status": "Status",
 	"ex_show_filters": "Show filters",
 	"ex_hide_filters": "Hide filters",
-
 	"detail_back": "All exercises",
 	"detail_pattern": "Pattern",
 	"detail_difficulty": "Difficulty",
@@ -114,7 +112,6 @@
 	"detail_license": "Licence",
 	"detail_review": "Review",
 	"detail_id": "Id",
-
 	"rules_title": "Training rules",
 	"rules_toc": "Sections",
 	"rules_templates": "Session templates",
@@ -209,6 +206,13 @@
 	"rules_code": "Code",
 	"rules_sentence": "Sentence",
 	"rules_meaning": "Meaning",
+	"rules_slot_fallbacks": "Slot fallbacks",
+	"rules_slot_fallbacks_help": "When no exercise of a slot’s pattern fits the active setup, the planner uses the first pattern in the chain it can fill. These patterns are exempt from the §2 bodyweight guarantee.",
+	"rules_chain": "Chain",
+	"rules_ladder_skip": "Ladder skip rule",
+	"rules_ladder_skip_text": "If the next harder rung isn’t possible with the active setup, skip to the next possible rung. A jump of more than +{jump} difficulty first uses {rungs} on the current exercise.",
+	"rules_ladder_skip_off": "Unavailable rungs are not skipped.",
+	"rules_cap_exempt": "Never counted against a cap: {muscles}.",
 	"rules_added_after": "added after",
 	"rules_default_sec_per_rep": "default {seconds} s per rep",
 	"rules_unilateral_each_side": "one-sided exercises count each side",
@@ -217,7 +221,6 @@
 	"rules_band_sets": "sets × {factor}",
 	"rules_band_rir": "RIR +{delta}",
 	"rules_band_load": "load {delta} increment",
-
 	"pattern_squat": "Squat",
 	"pattern_hinge": "Hinge",
 	"pattern_lunge": "Lunge",
@@ -229,10 +232,8 @@
 	"pattern_core_rot": "Core: anti-rotation",
 	"pattern_shoulder": "Shoulder health",
 	"pattern_conditioning": "Conditioning",
-
 	"status_value_draft": "draft",
 	"status_value_curated": "curated",
-
 	"load_bodyweight": "Bodyweight",
 	"load_dumbbell_pair": "Two dumbbells",
 	"load_dumbbell_single": "One dumbbell",
@@ -240,7 +241,6 @@
 	"load_barbell": "Barbell",
 	"load_machine": "Machine",
 	"load_none": "None",
-
 	"equipment_dumbbell": "Dumbbell",
 	"equipment_kettlebell": "Kettlebell",
 	"equipment_barbell": "Barbell",
@@ -252,16 +252,19 @@
 	"equipment_resistance_band": "Resistance band",
 	"equipment_cable": "Cable",
 	"equipment_machine": "Machine",
-
+	"equipment_squat_rack": "Squat rack",
+	"equipment_row_anchor": "Row anchor (low bar, rings or table edge)",
+	"equipment_door_frame": "Door frame",
+	"equipment_dip_bars": "Dip bars",
 	"stability_none": "None",
 	"stability_low": "Low",
 	"stability_medium": "Medium",
 	"stability_high": "High",
-
 	"muscle_chest": "Chest",
 	"muscle_front_delts": "Front delts",
 	"muscle_side_delts": "Side delts",
 	"muscle_rear_delts": "Rear delts",
+	"muscle_rotator_cuff": "Rotator cuff",
 	"muscle_lats": "Lats",
 	"muscle_upper_back": "Upper back",
 	"muscle_biceps": "Biceps",
@@ -276,35 +279,28 @@
 	"muscle_calves": "Calves",
 	"muscle_hip_adductors": "Hip adductors",
 	"muscle_hip_abductors": "Hip abductors",
-
 	"joint_knee": "Knee",
 	"joint_hip": "Hip",
 	"joint_lower_back": "Lower back",
 	"joint_shoulder": "Shoulder",
 	"joint_elbow": "Elbow",
 	"joint_wrist": "Wrist",
-
 	"measure_reps": "reps",
 	"measure_seconds": "seconds",
-
 	"mode_general_fitness": "General fitness",
 	"mode_climbing_complement": "Climbing complement",
-
 	"level_all": "All levels",
 	"level_beginner": "Beginner",
 	"level_intermediate": "Intermediate",
-
 	"role_main": "main",
 	"role_secondary": "secondary",
 	"role_accessory": "accessory",
 	"role_finisher": "finisher",
-
 	"block_warmup": "Warm-up",
 	"block_main": "Main",
 	"block_accessory": "Accessory",
 	"block_finisher": "Finisher",
 	"block_cooldown": "Cool-down",
-
 	"severity_none": "No limitation",
 	"severity_mild": "Mild",
 	"severity_severe": "Severe"

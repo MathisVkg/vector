@@ -37,12 +37,18 @@ class RootPathMiddleware:
 
 def _log_coverage(cat: Catalogue) -> None:
     for pattern, cov in cat.coverage.patterns.items():
+        guarantee = (
+            f"fallback {' -> '.join(cov.fallback_chain)}"
+            if cov.guarantee == "fallback"
+            else "bodyweight option"
+        )
         logger.info(
-            "Catalogue %-13s %3d exercises (%d curated, %d draft)",
+            "Catalogue %-13s %3d exercises (%d curated, %d draft); §2: %s",
             pattern,
             cov.total,
             cov.curated,
             cov.draft,
+            guarantee,
         )
     for warning in cat.coverage.warnings:
         logger.warning("Catalogue coverage: %s", warning)

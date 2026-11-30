@@ -38,7 +38,12 @@ export type PresetId = 'home' | 'bodyweight' | 'all';
 
 /** Presets only set the equipment part; search, pattern and other filters stay. */
 export const PRESETS: Record<PresetId, Pick<Filters, 'equipment' | 'support'>> = {
-	home: { equipment: ['dumbbell', 'pull_up_bar', 'ab_wheel', 'mat'], support: 'medium' },
+	// Owner setup (docs/catalogue-curation-01.md §1): sturdy chair = medium support,
+	// big solid table = row_anchor.
+	home: {
+		equipment: ['dumbbell', 'pull_up_bar', 'ab_wheel', 'mat', 'row_anchor'],
+		support: 'medium'
+	},
 	bodyweight: { equipment: [], support: 'none' },
 	all: { equipment: null, support: 'none' }
 };

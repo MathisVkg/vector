@@ -40,6 +40,10 @@ export interface PatternCoverage {
 	draft: number;
 	bodyweight_low_stress: string[];
 	bodyweight_low_stress_curated: string[];
+	/** Rules §2: a curated bodyweight option, or a fallback chain to other patterns. */
+	guarantee: 'bodyweight' | 'fallback';
+	met: boolean;
+	fallback_chain: string[];
 }
 
 export interface CatalogueInfo {
@@ -226,6 +230,7 @@ export interface RulesContent {
 				{ muscles: string[]; max_sets: number; applies: string; reason_code: string | null }[]
 			>
 		>;
+		cap_exempt_muscles: string[];
 	};
 	recovery: Record<string, unknown>;
 	progression: {
@@ -233,6 +238,11 @@ export interface RulesContent {
 		achievable_loads: Record<string, unknown>;
 		load_cap_ladder: { applies_when: string; rungs: Rung[] };
 		bodyweight: { rungs: string[] };
+		ladder_skip: {
+			skip_unavailable: boolean;
+			max_difficulty_jump: number;
+			before_bigger_jump: string[];
+		};
 		stalls: Stall[];
 		blocks: { main_exercise_weeks: Range; accessories_rotate: string };
 	};
@@ -260,6 +270,7 @@ export interface RulesContent {
 		};
 		substitution: Record<string, unknown>;
 		support_stability: { levels: { id: Stability; description: string }[] };
+		slot_fallbacks: { reason_code: string | null; chains: Record<string, string[]> };
 	};
 	reason_codes: { codes: ReasonCode[] };
 	[section: string]: unknown;

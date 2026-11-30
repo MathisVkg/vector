@@ -40,6 +40,15 @@ substitution:
   joint_stress: not_higher
   prefer_explicit_links: true   # exercise_substitutes before computed matches
 
+# §2 – slot fallbacks. When no exercise of the slot's pattern passes the filters with the
+# active setup, use the first pattern in the chain that can be filled. Patterns listed here
+# are exempt from the §2 bodyweight guarantee; every chain must end in a pattern that has it.
+slot_fallbacks:
+  reason_code: pattern_fallback
+  chains:
+    v_pull: [h_pull, shoulder]
+    h_pull: [shoulder]
+
 # §10.4 – support surfaces, ordered from least to most stable.
 # The minimum stability per exercise is catalogue data (later task).
 support_stability:

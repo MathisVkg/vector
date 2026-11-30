@@ -43,6 +43,12 @@ load_cap_ladder:
 bodyweight:
   rungs: [extend_rep_range, tempo_or_pause, harder_variant]
 
+# §8.2 – skip rule for the exercise ladder (harder_variant rung)
+ladder_skip:
+  skip_unavailable: true                 # skip harder rungs the active setup can't do
+  max_difficulty_jump: 1                 # move up at once only to <= current difficulty + 1
+  before_bigger_jump: [extend_rep_range, tempo_or_pause]   # used first on the current exercise
+
 # §8.4 – stalls and regressions
 stalls:
   - id: no_progress_2

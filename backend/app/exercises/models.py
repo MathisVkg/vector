@@ -87,6 +87,12 @@ class PatternCoverage(Frozen):
     # rules §2: bodyweight, no equipment, every joint stress <= the catalogue requirement
     bodyweight_low_stress: tuple[str, ...]
     bodyweight_low_stress_curated: tuple[str, ...]
+    # Which §2 guarantee applies: a curated bodyweight option, or a fallback chain
+    # (rules selection.yaml slot_fallbacks). `met` is checked over curated exercises; for a
+    # fallback pattern it means the chain ends in a pattern whose bodyweight guarantee is met.
+    guarantee: Literal["bodyweight", "fallback"]
+    met: bool
+    fallback_chain: tuple[str, ...] = ()
 
 
 class Coverage(Frozen):

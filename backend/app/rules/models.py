@@ -430,6 +430,8 @@ class VolumeFile(Frozen):
     below_minimum: Literal["warning"]
     above_maximum: Literal["error"]
     mode_caps: dict[GoalMode, tuple[VolumeCap, ...]] = {}
+    # §6 – never counted against a cap; names are catalogue muscles (checked with the catalogue)
+    cap_exempt_muscles: tuple[str, ...]
 
 
 # --- recovery.yaml (§7) -----------------------------------------------------
@@ -600,12 +602,22 @@ class ExerciseBlocks(Frozen):
     accessories_rotate: Literal["weekly"]
 
 
+class LadderSkip(Frozen):
+    """§8.2 skip rule: skip harder rungs the setup can't do; a jump of more than
+    `max_difficulty_jump` first uses the `before_bigger_jump` rungs on the current exercise."""
+
+    skip_unavailable: bool
+    max_difficulty_jump: StrictInt = Field(ge=1)
+    before_bigger_jump: tuple[RungId, ...] = Field(min_length=1)
+
+
 class ProgressionFile(Frozen):
     version: str
     double_progression: DoubleProgression
     achievable_loads: AchievableLoads
     load_cap_ladder: LoadCapLadder
     bodyweight: BodyweightLadder
+    ladder_skip: LadderSkip
     stalls: tuple[Stall, ...] = Field(min_length=1)
     blocks: ExerciseBlocks
 
@@ -717,6 +729,20 @@ SelectionFilter = Literal[
 ]
 
 
+class SlotFallbacks(Frozen):
+    """§2: pattern -> patterns to try, in order, when the slot can't be filled.
+
+    Patterns are plain names here (not `Pattern`) so that `checks.py` can report unknown
+    patterns, cycles and chain ends with a clear message.
+    """
+
+    reason_code: str | None = None
+    chains: dict[Name, tuple[Name, ...]]
+
+    def chain(self, pattern: str) -> tuple[str, ...]:
+        return self.chains.get(pattern, ())
+
+
 class SelectionFile(Frozen):
     version: str
     filters: tuple[SelectionFilter, ...] = Field(min_length=1)
@@ -726,6 +752,7 @@ class SelectionFile(Frozen):
     scoring: Scoring
     substitution: Substitution
     support_stability: SupportStability
+    slot_fallbacks: SlotFallbacks
 
 
 # --- reason_codes.yaml (§11) ------------------------------------------------

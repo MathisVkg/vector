@@ -38,6 +38,15 @@ def check_catalogue(
                             f"{mode.value} is missing",
                         )
                     )
+    for muscle in rules.volume.cap_exempt_muscles:
+        if muscle not in vocab.muscles:
+            out.append(
+                Issue(
+                    "vocab.yaml",
+                    "muscles",
+                    f"muscle {muscle!r} used in rules volume.yaml cap_exempt_muscles is missing",
+                )
+            )
 
     # files
     for file, pattern in file_patterns.items():
@@ -152,11 +161,16 @@ def check_catalogue(
 
 
 def coverage(exercises: list[Exercise], rules: RuleSet) -> Coverage:
-    """Exercises per pattern and the rules §2 bodyweight check (warning while drafts)."""
+    """Exercises per pattern and the rules §2 guarantee per pattern.
+
+    Patterns with a fallback chain (selection.yaml slot_fallbacks) are exempt from the
+    bodyweight guarantee; their guarantee is met when the chain ends in a pattern whose
+    bodyweight guarantee is met. Only curated exercises count; drafts give warnings.
+    """
     max_stress = rules.patterns.catalogue_requirement.max_joint_stress
     minimum = rules.patterns.catalogue_requirement.min_exercises_per_pattern
-    patterns: dict[str, PatternCoverage] = {}
-    warnings: list[str] = []
+    fallbacks = rules.selection.slot_fallbacks
+    found: dict[str, tuple[list[Exercise], list[Exercise]]] = {}
     for pattern in rules.patterns.patterns:
         mine = [e for e in exercises if e.pattern == pattern.value]
         low = [
@@ -166,19 +180,68 @@ def coverage(exercises: list[Exercise], rules: RuleSet) -> Coverage:
             and not e.equipment
             and all(v <= max_stress for v in e.joint_stress.values())
         ]
-        low_curated = [e.id for e in low if e.status == "curated"]
-        patterns[pattern.value] = PatternCoverage(
+        found[pattern.value] = (mine, low)
+
+    def bodyweight_met(pattern: str) -> bool:
+        _, low = found.get(pattern, ([], []))
+        return sum(e.status == "curated" for e in low) >= minimum
+
+    patterns: dict[str, PatternCoverage] = {}
+    warnings: list[str] = []
+    for pattern, (mine, low) in found.items():
+        chain = fallbacks.chain(pattern)
+        if chain:
+            # the last pattern of a valid chain has no chain of its own (rules checks)
+            met = bodyweight_met(chain[-1]) and not fallbacks.chain(chain[-1])
+        else:
+            met = bodyweight_met(pattern)
+        drafts = [e.id for e in mine if e.status == "draft"]
+        patterns[pattern] = PatternCoverage(
             total=len(mine),
-            curated=sum(e.status == "curated" for e in mine),
-            draft=sum(e.status == "draft" for e in mine),
+            curated=len(mine) - len(drafts),
+            draft=len(drafts),
             bodyweight_low_stress=tuple(e.id for e in low),
-            bodyweight_low_stress_curated=tuple(low_curated),
+            bodyweight_low_stress_curated=tuple(e.id for e in low if e.status == "curated"),
+            guarantee="fallback" if chain else "bodyweight",
+            met=met,
+            fallback_chain=chain,
         )
-        # rules §2 [HARD] over curated exercises; a warning while the catalogue is draft.
-        if len(low_curated) < minimum:
-            hint = f" (drafts that qualify: {', '.join(e.id for e in low)})" if low else ""
+        if drafts:
+            warnings.append(f"{pattern}: {len(drafts)} draft exercise(s) not curated yet")
+        draft_low = [e.id for e in low if e.status == "draft"]
+        if not chain and not met and draft_low:
             warnings.append(
-                f"{pattern.value}: no curated bodyweight exercise without equipment and with "
-                f"joint stress <= {max_stress} (rules §2){hint}"
+                f"{pattern}: drafts that would meet the rules §2 guarantee once curated: "
+                f"{', '.join(draft_low)}"
             )
     return Coverage(patterns=patterns, warnings=tuple(warnings))
+
+
+def check_coverage(cov: Coverage, rules: RuleSet) -> list[Issue]:
+    """rules §2 [HARD], over curated exercises: every guarantee must be met."""
+    max_stress = rules.patterns.catalogue_requirement.max_joint_stress
+    out: list[Issue] = []
+    for pattern, p in cov.patterns.items():
+        if p.met:
+            continue
+        file = f"exercises/{pattern}.yaml"
+        if p.guarantee == "bodyweight":
+            out.append(
+                Issue(
+                    file,
+                    "exercises",
+                    f"rules §2: pattern {pattern!r} needs a curated bodyweight exercise without "
+                    f"equipment and with joint stress <= {max_stress}, or a fallback chain "
+                    "(rules selection.yaml slot_fallbacks)",
+                )
+            )
+        else:
+            out.append(
+                Issue(
+                    file,
+                    "exercises",
+                    f"rules §2: fallback chain {pattern} -> {' -> '.join(p.fallback_chain)} "
+                    f"ends in {p.fallback_chain[-1]!r}, which has no curated bodyweight option",
+                )
+            )
+    return out

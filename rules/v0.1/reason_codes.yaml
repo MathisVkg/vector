@@ -51,3 +51,7 @@ codes:
     key: reason.time_budget_trim
     meaning: something was cut to fit the time
     sentence: Shortened to fit your available time.
+  - code: pattern_fallback
+    key: reason.pattern_fallback
+    meaning: slot filled from its fallback pattern (§2)
+    sentence: Replaced with a similar exercise your equipment allows.

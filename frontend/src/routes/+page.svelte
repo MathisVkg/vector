@@ -102,16 +102,27 @@
 							<td class="num">{p.curated}</td>
 							<td class="num">{p.draft}</td>
 							<td>
-								{#if p.bodyweight_low_stress_curated.length}
-									<span title={m.status_bodyweight_ok()}>✓</span>
-								{:else if p.bodyweight_low_stress.length}
-									<span class="warn-text">⚠</span>
-									<span class="muted small">
-										{m.status_bodyweight_draft({ ids: p.bodyweight_low_stress.join(', ') })}
+								{#if p.met}
+									<span class="ok-text" title={m.status_guarantee_met()}>✓</span>
+								{:else}
+									<span class="danger-text" title={m.status_guarantee_not_met()}>⚠</span>
+								{/if}
+								{#if p.guarantee === 'fallback'}
+									<span class="badge accent">{m.status_guarantee_fallback()}</span>
+									<span class="small">
+										{[pattern, ...p.fallback_chain].map(patternLabel).join(' → ')}
 									</span>
 								{:else}
-									<span class="danger-text">⚠</span>
-									<span class="small">{m.status_bodyweight_missing()}</span>
+									<span class="badge">{m.status_guarantee_bodyweight()}</span>
+									<span class="muted small">
+										{#if p.bodyweight_low_stress_curated.length}
+											{p.bodyweight_low_stress_curated.join(', ')}
+										{:else if p.bodyweight_low_stress.length}
+											{m.status_bodyweight_draft({ ids: p.bodyweight_low_stress.join(', ') })}
+										{:else}
+											{m.status_bodyweight_missing()}
+										{/if}
+									</span>
 								{/if}
 							</td>
 						</tr>
@@ -134,8 +145,8 @@
 {/if}
 
 <style>
-	.warn-text {
-		color: var(--warn);
+	.ok-text {
+		color: var(--ok);
 	}
 
 	.danger-text {

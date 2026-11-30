@@ -334,6 +334,9 @@
 			</table>
 		</div>
 		<h3>{m.rules_volume_caps()}</h3>
+		{#if v.cap_exempt_muscles.length}
+			<p>{m.rules_cap_exempt({ muscles: v.cap_exempt_muscles.map(muscleLabel).join(', ') })}</p>
+		{/if}
 		<div class="table-wrap">
 			<table>
 				<thead>
@@ -412,6 +415,18 @@
 
 		<h3>{m.rules_bodyweight_ladder()}</h3>
 		<p class="mono small">{p.bodyweight.rungs.join(' → ')}</p>
+
+		<h3>{m.rules_ladder_skip()}</h3>
+		<p>
+			{#if p.ladder_skip.skip_unavailable}
+				{m.rules_ladder_skip_text({
+					jump: String(p.ladder_skip.max_difficulty_jump),
+					rungs: p.ladder_skip.before_bigger_jump.join(' → ')
+				})}
+			{:else}
+				{m.rules_ladder_skip_off()}
+			{/if}
+		</p>
 
 		<h3>{m.rules_stalls()}</h3>
 		<div class="table-wrap">
@@ -507,6 +522,28 @@
 	<!-- Selection --------------------------------------------------------------- -->
 	<section id="selection" class="card">
 		<h2>{m.rules_selection()}</h2>
+		<h3>{m.rules_slot_fallbacks()}</h3>
+		<p class="small muted">{m.rules_slot_fallbacks_help()}</p>
+		<div class="table-wrap">
+			<table>
+				<thead>
+					<tr>
+						<th>{m.status_pattern()}</th>
+						<th>{m.rules_chain()}</th>
+						<th>{m.rules_reason()}</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each Object.entries(sel.slot_fallbacks.chains) as [pattern, chain] (pattern)}
+						<tr>
+							<td>{patternLabel(pattern)}</td>
+							<td>{chain.map(patternLabel).join(' → ')}</td>
+							<td class="mono small">{sel.slot_fallbacks.reason_code ?? '–'}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		</div>
 		<div class="grid-2">
 			<div>
 				<h3>{m.rules_filters()}</h3>
