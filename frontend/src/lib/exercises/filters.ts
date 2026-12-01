@@ -34,28 +34,55 @@ export const DEFAULT_FILTERS: Filters = {
 	support: 'none'
 };
 
-export type PresetId = 'home' | 'bodyweight' | 'all';
+export type PresetId = 'mine' | 'bodyweight' | 'all';
+export const PRESET_IDS: readonly PresetId[] = ['mine', 'bodyweight', 'all'];
 
-/** Presets only set the equipment part; search, pattern and other filters stay. */
-export const PRESETS: Record<PresetId, Pick<Filters, 'equipment' | 'support'>> = {
-	// Owner setup (docs/catalogue-curation-01.md §1): sturdy chair = medium support,
-	// big solid table = row_anchor.
-	home: {
-		equipment: ['dumbbell', 'pull_up_bar', 'ab_wheel', 'mat', 'row_anchor'],
-		support: 'medium'
-	},
-	bodyweight: { equipment: [], support: 'none' },
-	all: { equipment: null, support: 'none' }
-};
+type EquipmentFilter = Pick<Filters, 'equipment' | 'support'>;
 
-export function applyPreset(filters: Filters, preset: PresetId): Filters {
-	const p = PRESETS[preset];
+/** What the active setup offers (from `/setups/active/capabilities`). */
+export interface SetupCaps {
+	equipment: readonly string[]; // includes `support` when there is one
+	support: Stability | null;
+}
+
+/** "My active setup": its equipment (support as a level, not a checkbox) and best support. */
+export function setupFilter(caps: SetupCaps): EquipmentFilter {
+	return {
+		equipment: caps.equipment.filter((e) => e !== SUPPORT_EQUIPMENT),
+		support: caps.support ?? 'none'
+	};
+}
+
+/**
+ * Presets only set the equipment part; search, pattern and other filters stay.
+ * `mine` needs the active setup's capabilities (null when the user has no setup).
+ */
+export function presetValues(id: PresetId, caps: SetupCaps | null = null): EquipmentFilter | null {
+	switch (id) {
+		case 'mine':
+			return caps ? setupFilter(caps) : null;
+		case 'bodyweight':
+			return { equipment: [], support: 'none' };
+		case 'all':
+			return { equipment: null, support: 'none' };
+	}
+}
+
+export function applyPreset(
+	filters: Filters,
+	preset: PresetId,
+	caps: SetupCaps | null = null
+): Filters {
+	const p = presetValues(preset, caps);
+	if (!p) return filters;
 	return { ...filters, equipment: p.equipment ? [...p.equipment] : null, support: p.support };
 }
 
-/** The preset the current equipment filter equals, if any. */
-export function activePreset(filters: Filters): PresetId | null {
-	for (const [id, p] of Object.entries(PRESETS) as [PresetId, (typeof PRESETS)[PresetId]][]) {
+/** The preset the current equipment filter equals, if any (`mine` wins over `bodyweight`). */
+export function activePreset(filters: Filters, caps: SetupCaps | null = null): PresetId | null {
+	for (const id of PRESET_IDS) {
+		const p = presetValues(id, caps);
+		if (!p) continue;
 		const same =
 			p.equipment === null
 				? filters.equipment === null

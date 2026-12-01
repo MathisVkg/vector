@@ -46,12 +46,130 @@ export interface PatternCoverage {
 	fallback_chain: string[];
 }
 
+export interface Vocab {
+	version: string;
+	muscles: string[];
+	joints: string[];
+	/** equipment id -> description */
+	equipment: Record<string, string>;
+	stability: Stability[];
+}
+
 export interface CatalogueInfo {
 	version: string;
 	content_hash: string;
 	exercise_count: number;
 	db_sync: DbSync;
 	coverage: { patterns: Record<string, PatternCoverage>; warnings: string[] };
+	/** Exercises removed from the catalogue but kept in the database; null = DB not readable. */
+	deactivated: { id: string; name: string }[] | null;
+	vocab: Vocab;
+}
+
+// --- auth, profile ------------------------------------------------------------------------
+
+export type Finisher = 'auto' | 'always' | 'off';
+export type Severity = 'mild' | 'severe';
+
+export interface Profile {
+	display_name: string;
+	goal_mode: GoalMode;
+	level: Level;
+	sessions_per_week: number;
+	max_session_min: number;
+	finisher: Finisher;
+	bodyweight_kg: number | null;
+	units: 'metric';
+	locale: 'en';
+	health_consent_at: string | null;
+}
+
+export type ProfileUpdate = Partial<Omit<Profile, 'health_consent_at'>>;
+
+export interface Me {
+	id: string;
+	email: string;
+	is_superuser: boolean;
+	profile: Profile;
+}
+
+export interface Limitation {
+	joint: string;
+	severity: Severity;
+	note: string | null;
+}
+
+export interface InviteRead {
+	id: number;
+	code: string;
+	email: string | null;
+	created_at: string;
+	expires_at: string;
+	used_at: string | null;
+	used_by_email: string | null;
+	status: 'open' | 'used' | 'expired';
+}
+
+export interface UserListItem {
+	id: string;
+	email: string;
+	display_name: string | null;
+	is_superuser: boolean;
+	is_active: boolean;
+	created_at: string;
+}
+
+// --- equipment setups ---------------------------------------------------------------------
+
+export interface PlateRow {
+	kg: number;
+	count: number;
+}
+
+export interface DumbbellDetails {
+	handle_kg: number;
+	plates: PlateRow[];
+	max_plates_per_side?: number;
+}
+
+export type ItemDetails =
+	| DumbbellDetails
+	| { weights_kg: number[] }
+	| { bar_kg: number; plates: PlateRow[] }
+	| { stability: Stability }
+	| Record<string, never>;
+
+export interface SetupItemIn {
+	equipment_id: string;
+	quantity: number;
+	details: ItemDetails;
+}
+
+export interface SetupItem extends SetupItemIn {
+	id: number;
+}
+
+export interface Setup {
+	id: number;
+	name: string;
+	is_active: boolean;
+	created_at: string;
+	items: SetupItem[];
+}
+
+export interface LoadsRead {
+	dumbbell_pair: number[];
+	dumbbell_single: number[];
+	kettlebell: number[];
+}
+
+export interface Capabilities {
+	setup_id: number;
+	name: string;
+	/** Available equipment ids, including `support` when the setup has a support. */
+	equipment: string[];
+	support: Stability | null;
+	loads: LoadsRead;
 }
 
 // --- /exercises -------------------------------------------------------------
@@ -189,6 +307,12 @@ export interface RulesContent {
 	version: string;
 	content_hash: string;
 	files: string[];
+	rule_set: {
+		goal_modes: GoalMode[];
+		levels: Level[];
+		limitation_severities: string[];
+		inputs: { sessions_per_week: Range; max_session_min: Range };
+	};
 	templates: {
 		sessions: Record<string, { slots: Slot[] }>;
 		weekly_layouts: Record<string, WeeklyLayout>;

@@ -7,17 +7,20 @@ requires-python = ">=3.12,<3.13"
 dependencies = [
     "alembic>=1.16",
     "fastapi>=0.115",
+    "fastapi-users[sqlalchemy]>=15.0.5",
     "psycopg[binary]>=3.2",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
     "pyyaml>=6.0",
-    "sqlalchemy>=2.0",
+    "sqlalchemy[asyncio]>=2.0",
     "uvicorn[standard]>=0.30",
 ]
 
 [dependency-groups]
 dev = [
+    "aiosqlite>=0.22.1",
     "httpx2>=2.16.2",
+    "hypothesis>=6.170.27",
     "pytest>=8.3",
     "ruff>=0.6",
 ]

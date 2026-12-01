@@ -1,13 +1,24 @@
 // Typed client for the backend API. In the browser the API lives under /api (Caddy in
 // production, the Vite proxy in `pnpm dev`); both strip the prefix before the backend.
+// The session is an HTTP-only cookie: same-origin requests send it automatically.
 
 import type {
+	Capabilities,
 	CatalogueInfo,
 	Exercise,
 	ExerciseSummary,
 	Health,
+	InviteRead,
+	Limitation,
+	LoadsRead,
+	Me,
+	Profile,
+	ProfileUpdate,
 	RulesContent,
-	RulesInfo
+	RulesInfo,
+	Setup,
+	SetupItemIn,
+	UserListItem
 } from './types.js';
 
 export const API_BASE = '/api';
@@ -19,26 +30,42 @@ export class ApiError extends Error {
 		readonly kind: ApiErrorKind,
 		readonly path: string,
 		readonly status: number | null = null,
+		/** Readable detail: the backend's code (e.g. `INVITE_INVALID`) or field errors. */
 		readonly detail: string | null = null
 	) {
 		super(`${kind} error for ${path}${status ? ` (${status})` : ''}`);
 		this.name = 'ApiError';
 	}
+
+	get unauthorized(): boolean {
+		return this.kind === 'http' && this.status === 401;
+	}
 }
 
 export type Fetch = typeof fetch;
 
-export async function getJson<T>(path: string, fetchFn: Fetch = fetch): Promise<T> {
+async function request<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	fetchFn: Fetch = fetch
+): Promise<T> {
 	const url = API_BASE + path;
+	const init: RequestInit = { method, headers: { accept: 'application/json' } };
+	if (body !== undefined) {
+		init.headers = { ...init.headers, 'content-type': 'application/json' };
+		init.body = JSON.stringify(body);
+	}
 	let response: Response;
 	try {
-		response = await fetchFn(url, { headers: { accept: 'application/json' } });
+		response = await fetchFn(url, init);
 	} catch {
 		throw new ApiError('network', url);
 	}
 	if (!response.ok) {
 		throw new ApiError('http', url, response.status, await errorDetail(response));
 	}
+	if (response.status === 204) return undefined as T;
 	try {
 		return (await response.json()) as T;
 	} catch {
@@ -46,12 +73,33 @@ export async function getJson<T>(path: string, fetchFn: Fetch = fetch): Promise<
 	}
 }
 
+export function getJson<T>(path: string, fetchFn: Fetch = fetch): Promise<T> {
+	return request<T>('GET', path, undefined, fetchFn);
+}
+
+/** FastAPI error bodies: `{detail: "CODE"}`, `{detail: {code, reason}}` or a list of field errors. */
+export function formatDetail(detail: unknown): string {
+	if (typeof detail === 'string') return detail;
+	if (Array.isArray(detail)) {
+		return detail
+			.map((e: { loc?: unknown[]; msg?: string }) => {
+				const loc = (e.loc ?? []).filter((p) => p !== 'body').join('.');
+				return loc ? `${loc}: ${e.msg ?? ''}` : (e.msg ?? '');
+			})
+			.join('; ');
+	}
+	if (detail && typeof detail === 'object') {
+		const d = detail as { code?: string; reason?: string };
+		if (d.code) return d.reason ? `${d.code}: ${d.reason}` : d.code;
+	}
+	return JSON.stringify(detail);
+}
+
 async function errorDetail(response: Response): Promise<string | null> {
 	try {
 		const body: unknown = await response.json();
 		if (body && typeof body === 'object' && 'detail' in body) {
-			const detail = body.detail;
-			return typeof detail === 'string' ? detail : JSON.stringify(detail);
+			return formatDetail(body.detail);
 		}
 	} catch {
 		// not JSON (e.g. a proxy error page)
@@ -74,8 +122,22 @@ export async function attempt<T>(promise: Promise<T>): Promise<Result<T>> {
 // The catalogue only changes on redeploy, so the list is fetched once per page load.
 let exerciseList: Promise<ExerciseSummary[]> | null = null;
 
+export function clearCaches(): void {
+	exerciseList = null;
+}
+
+const enc = encodeURIComponent;
+
 export const api = {
+	// public
 	health: (f?: Fetch) => getJson<Health>('/health', f),
+	login: (email: string, password: string) =>
+		request<void>('POST', '/auth/login', { email, password }),
+	logout: () => request<void>('POST', '/auth/logout'),
+	register: (code: string, email: string, password: string) =>
+		request<unknown>('POST', '/auth/register', { code, email, password }),
+
+	// catalogue and rules
 	rules: (f?: Fetch) => getJson<RulesInfo>('/rules', f),
 	rulesContent: (f?: Fetch) => getJson<RulesContent>('/rules/content', f),
 	catalogue: (f?: Fetch) => getJson<CatalogueInfo>('/catalogue', f),
@@ -86,5 +148,38 @@ export const api = {
 		});
 		return exerciseList;
 	},
-	exercise: (id: string, f?: Fetch) => getJson<Exercise>(`/exercises/${encodeURIComponent(id)}`, f)
+	exercise: (id: string, f?: Fetch) => getJson<Exercise>(`/exercises/${enc(id)}`, f),
+
+	// me
+	me: (f?: Fetch) => getJson<Me>('/me', f),
+	updateProfile: (update: ProfileUpdate) => request<Profile>('PATCH', '/me/profile', update),
+	setConsent: (consent: boolean) => request<Profile>('PUT', '/me/consent', { consent }),
+	limitations: (f?: Fetch) => getJson<Limitation[]>('/me/limitations', f),
+	setLimitations: (items: Limitation[]) => request<Limitation[]>('PUT', '/me/limitations', items),
+	prefs: (f?: Fetch) => getJson<Record<string, 'like' | 'dislike'>>('/me/prefs', f),
+	setPref: (exerciseId: string, pref: 'like' | 'dislike' | null) =>
+		request<Record<string, 'like' | 'dislike'>>('PUT', `/me/prefs/${enc(exerciseId)}`, { pref }),
+	exportData: () => getJson<unknown>('/me/export'),
+	deleteAccount: (password: string) => request<void>('DELETE', '/me', { password }),
+
+	// setups
+	setups: (f?: Fetch) => getJson<Setup[]>('/setups', f),
+	setup: (id: number, f?: Fetch) => getJson<Setup>(`/setups/${id}`, f),
+	createSetup: (name: string) => request<Setup>('POST', '/setups', { name }),
+	renameSetup: (id: number, name: string) => request<Setup>('PATCH', `/setups/${id}`, { name }),
+	deleteSetup: (id: number) => request<void>('DELETE', `/setups/${id}`),
+	activateSetup: (id: number) => request<Setup>('POST', `/setups/${id}/activate`),
+	setItems: (id: number, items: SetupItemIn[]) =>
+		request<Setup>('PUT', `/setups/${id}/items`, items),
+	capabilities: (id: number, f?: Fetch) => getJson<Capabilities>(`/setups/${id}/capabilities`, f),
+	activeCapabilities: (f?: Fetch) => getJson<Capabilities>('/setups/active/capabilities', f),
+	previewDumbbell: (quantity: number, details: unknown) =>
+		request<LoadsRead>('POST', '/loads/dumbbell', { quantity, details }),
+
+	// admin
+	invites: (f?: Fetch) => getJson<InviteRead[]>('/admin/invites', f),
+	createInvite: (email: string | null) =>
+		request<InviteRead>('POST', '/admin/invites', email ? { email } : {}),
+	revokeInvite: (id: number) => request<void>('DELETE', `/admin/invites/${id}`),
+	users: (f?: Fetch) => getJson<UserListItem[]>('/admin/users', f)
 };

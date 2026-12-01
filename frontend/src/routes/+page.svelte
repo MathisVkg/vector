@@ -141,6 +141,21 @@
 				</ul>
 			</details>
 		{/if}
+
+		{#if data.catalogue.data.deactivated === null}
+			<p class="muted small">{m.status_deactivated_unknown()}</p>
+		{:else if data.catalogue.data.deactivated.length}
+			{@const gone = data.catalogue.data.deactivated}
+			<details>
+				<summary>{m.status_deactivated({ n: String(gone.length) })}</summary>
+				<p class="muted small">{m.status_deactivated_help()}</p>
+				<ul class="small">
+					{#each gone as ex (ex.id)}
+						<li>{ex.name} <code>{ex.id}</code></li>
+					{/each}
+				</ul>
+			</details>
+		{/if}
 	</section>
 {/if}
 

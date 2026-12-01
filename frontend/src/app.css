@@ -257,3 +257,97 @@ select {
 	clip: rect(0 0 0 0);
 	white-space: nowrap;
 }
+
+/* --- forms (TASK-006) ------------------------------------------------------ */
+
+input[type='text'],
+input[type='email'],
+input[type='password'] {
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 0.4rem 0.6rem;
+	min-height: 2.25rem;
+	width: 100%;
+	max-width: 100%;
+}
+
+label > span {
+	font-weight: 600;
+	font-size: 0.9rem;
+}
+
+.grow {
+	flex: 1 1 14rem;
+}
+
+button.primary {
+	background: var(--accent);
+	border-color: var(--accent);
+	color: var(--surface);
+	font-weight: 600;
+}
+
+button.danger {
+	color: var(--danger);
+	border-color: var(--danger);
+	background: transparent;
+}
+
+button:disabled {
+	opacity: 0.55;
+	cursor: not-allowed;
+}
+
+.small-btn {
+	min-height: 1.9rem;
+	padding: 0.2rem 0.6rem;
+	font-size: 0.875rem;
+}
+
+a.button {
+	display: inline-flex;
+	align-items: center;
+	min-height: 2.25rem;
+	padding: 0.4rem 0.8rem;
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	background: var(--surface-2);
+	color: var(--text);
+	text-decoration: none;
+}
+
+.form-error {
+	color: var(--danger);
+	font-weight: 600;
+}
+
+form.inline {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: 0.5rem 0.75rem;
+}
+
+form.inline label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.2rem;
+}
+
+.auth {
+	max-width: 26rem;
+	margin: 2rem auto;
+}
+
+.auth form {
+	display: grid;
+	gap: 0.9rem;
+	margin-bottom: 1rem;
+}
+
+.auth label {
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+}

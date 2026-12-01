@@ -1,19 +1,33 @@
 <script lang="ts">
-	import { refreshAll } from '$app/navigation';
+	import { goto, invalidate, refreshAll } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
 	import type { ApiError } from '../api/client.js';
+	import { loginUrl } from '../auth.js';
 	import { apiErrorText } from '../i18n.js';
 	import { m } from '../paraglide/messages.js';
 
 	let { error, title }: { error: ApiError; title?: string } = $props();
+
+	// The session expired while the page was open: offer to log in again and come back.
+	async function relogin() {
+		await invalidate('app:auth');
+		await goto(resolve(loginUrl(page.url.pathname, page.url.search) as '/login'));
+	}
 </script>
 
 <div class="error" role="alert">
-	<strong>{title ?? m.error_title()}</strong>
-	<p>{apiErrorText(error)}</p>
-	{#if error.detail}
-		<p class="mono small">{error.detail}</p>
+	{#if error.unauthorized}
+		<strong>{m.error_session_expired()}</strong>
+		<p><button type="button" onclick={relogin}>{m.login_submit()}</button></p>
+	{:else}
+		<strong>{title ?? m.error_title()}</strong>
+		<p>{apiErrorText(error)}</p>
+		{#if error.detail}
+			<p class="mono small">{error.detail}</p>
+		{/if}
+		<button type="button" onclick={() => refreshAll()}>{m.common_retry()}</button>
 	{/if}
-	<button type="button" onclick={() => refreshAll()}>{m.common_retry()}</button>
 </div>
 
 <style>

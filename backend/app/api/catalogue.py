@@ -1,14 +1,21 @@
 """Read-only exercise catalogue API (served from the loaded YAML catalogue)."""
 
+import logging
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel
+from sqlalchemy import select
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
 
+from app.db import get_engine
 from app.exercises import Catalogue, CatalogueError, Exercise, get_catalogue
-from app.exercises.models import Coverage, Load, Status
+from app.exercises.models import Coverage, Load, Status, Vocab
+from app.exercises.tables import ExerciseRow, ExerciseTranslation
 from app.rules.models import Stability
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["catalogue"])
 
 
@@ -28,6 +35,13 @@ class CatalogueInfo(BaseModel):
     exercise_count: int
     db_sync: Literal["synced", "unchanged", "error", "skipped"]
     coverage: Coverage
+    deactivated: list["DeactivatedExercise"] | None  # None = database not readable
+    vocab: Vocab  # muscles, joints, equipment (id -> label), stability
+
+
+class DeactivatedExercise(BaseModel):
+    id: str
+    name: str
 
 
 class ExerciseSummary(BaseModel):
@@ -70,7 +84,30 @@ def catalogue_info(request: Request, cat: CatalogueDep) -> CatalogueInfo:
         exercise_count=len(cat.exercises),
         db_sync=getattr(request.app.state, "catalogue_sync", "skipped"),
         coverage=cat.coverage,
+        deactivated=deactivated_exercises(),
+        vocab=cat.vocab,
     )
+
+
+def deactivated_exercises() -> list[DeactivatedExercise] | None:
+    """Exercises removed from the YAML but kept (inactive) in the database. None if the database
+    can't be read (the catalogue itself is served from the YAML)."""
+    try:
+        with Session(get_engine()) as session:
+            rows = session.execute(
+                select(ExerciseRow.id, ExerciseTranslation.name)
+                .outerjoin(
+                    ExerciseTranslation,
+                    (ExerciseTranslation.exercise_id == ExerciseRow.id)
+                    & (ExerciseTranslation.locale == "en"),
+                )
+                .where(ExerciseRow.active.is_(False))
+                .order_by(ExerciseRow.id)
+            ).all()
+    except SQLAlchemyError:
+        logger.warning("Could not read deactivated exercises", exc_info=True)
+        return None
+    return [DeactivatedExercise(id=i, name=name or i) for i, name in rows]
 
 
 @router.get("/exercises", response_model=list[ExerciseSummary])

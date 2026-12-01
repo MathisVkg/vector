@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
 	import type { Exercise } from '#lib/api/types.js';
+	import { api } from '#lib/api/client.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import StressBar from '#lib/components/StressBar.svelte';
 	import { ladderLookup, walkLadder, type LadderLinks } from '#lib/exercises/ladder.js';
@@ -30,6 +31,22 @@
 	});
 	const ladder = $derived(walkLadder(data.id, lookup));
 	const nameOf = (id: string) => lookup.get(id)?.name ?? id;
+
+	// Like / dislike: local state, saved at once; a second click on the same button clears it.
+	let prefOverride = $state<{ id: string; pref: 'like' | 'dislike' | null } | null>(null);
+	const pref = $derived(prefOverride?.id === data.id ? prefOverride.pref : data.pref);
+	let prefError = $state(false);
+
+	async function togglePref(value: 'like' | 'dislike') {
+		const next = pref === value ? null : value;
+		prefError = false;
+		try {
+			await api.setPref(data.id, next);
+			prefOverride = { id: data.id, pref: next };
+		} catch {
+			prefError = true;
+		}
+	}
 	// On a narrow screen the ladder scrolls sideways: keep the current rung visible.
 	function centre(node: HTMLElement) {
 		node.scrollIntoView({ block: 'nearest', inline: 'center' });
@@ -47,7 +64,27 @@
 	<header class="title">
 		<h1>{ex.name}</h1>
 		<span class="badge {ex.status === 'curated' ? 'ok' : 'warn'}">{statusLabel(ex.status)}</span>
+		<span class="prefs">
+			<button
+				type="button"
+				class:active={pref === 'like'}
+				aria-pressed={pref === 'like'}
+				onclick={() => togglePref('like')}
+			>
+				👍 {m.pref_like()}
+			</button>
+			<button
+				type="button"
+				class:active={pref === 'dislike'}
+				aria-pressed={pref === 'dislike'}
+				onclick={() => togglePref('dislike')}
+			>
+				👎 {m.pref_dislike()}
+			</button>
+		</span>
+		{#if prefError}<span class="form-error small">{m.pref_error()}</span>{/if}
 	</header>
+	<p class="muted small">{m.pref_help()}</p>
 
 	{#if ex.review_notes}
 		<aside class="review" aria-label={m.detail_review()}>
@@ -201,6 +238,12 @@
 		align-items: center;
 		gap: 0.75rem;
 		margin-bottom: var(--gap);
+	}
+
+	.prefs {
+		display: flex;
+		gap: 0.4rem;
+		margin-left: auto;
 	}
 
 	.title h1 {

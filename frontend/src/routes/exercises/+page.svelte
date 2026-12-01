@@ -9,6 +9,7 @@
 		DIFFICULTY_MIN,
 		SUPPORT_EQUIPMENT,
 		SUPPORT_LEVELS,
+		PRESET_IDS,
 		activePreset,
 		applyPreset,
 		filterExercises,
@@ -46,7 +47,7 @@
 		(_, i) => DIFFICULTY_MIN + i
 	);
 	const PRESET_LABELS: Record<PresetId, () => string> = {
-		home: m.preset_home,
+		mine: m.preset_mine,
 		bodyweight: m.preset_bodyweight,
 		all: m.preset_all
 	};
@@ -66,7 +67,7 @@
 
 	const filters: Filters = $derived(parseFilters(page.url.searchParams));
 	const shown = $derived(filterExercises(all, filters));
-	const preset = $derived(activePreset(filters));
+	const preset = $derived(activePreset(filters, data.caps));
 
 	let grouped = $state(true);
 	let filtersOpen = $state(false);
@@ -121,17 +122,24 @@
 				<fieldset>
 					<legend>{m.ex_presets()}</legend>
 					<div class="chips">
-						{#each Object.keys(PRESET_LABELS) as PresetId[] as id (id)}
+						{#each PRESET_IDS as id (id)}
 							<button
 								type="button"
 								class:active={preset === id}
 								aria-pressed={preset === id}
-								onclick={() => update(applyPreset(filters, id))}
+								disabled={id === 'mine' && !data.caps}
+								title={id === 'mine' && data.caps ? data.caps.name : undefined}
+								onclick={() => update(applyPreset(filters, id, data.caps))}
 							>
 								{PRESET_LABELS[id]()}
 							</button>
 						{/each}
 					</div>
+					{#if !data.caps}
+						<p class="muted small">
+							{m.preset_mine_none()} <a href={resolve('/setups')}>{m.nav_setups()}</a>
+						</p>
+					{/if}
 				</fieldset>
 
 				<fieldset>

@@ -4,15 +4,16 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api import catalogue, health, rules
+from app.api import admin, auth, catalogue, health, me, rules, setups
 from app.config import get_settings
-from app.db import get_engine
+from app.db import get_async_engine, get_engine
 from app.exercises import Catalogue, CatalogueError, get_catalogue
 from app.exercises.sync import sync_catalogue
+from app.profiles.users import bootstrap_admin, current_user
 from app.rules import RulesError, get_rules
 
 logger = logging.getLogger(__name__)
@@ -101,7 +102,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     _log_coverage(cat)
     app.state.catalogue = cat
     app.state.catalogue_sync = _sync(cat)
+    try:
+        await bootstrap_admin()
+    except Exception:
+        # Like the catalogue sync: logged, the app keeps running (e.g. migrations not applied).
+        logger.exception("Creating the bootstrap admin failed")
     yield
+    await get_async_engine().dispose()
 
 
 def create_app() -> FastAPI:
@@ -118,9 +125,15 @@ def create_app() -> FastAPI:
     if root_path := settings.ROOT_PATH.rstrip("/"):
         app.add_middleware(RootPathMiddleware, root_path=root_path)
     app.state.catalogue_sync = "skipped"
+    # Public: health and auth (and the OpenAPI docs in dev). Everything else needs a login.
     app.include_router(health.router)
-    app.include_router(rules.router)
-    app.include_router(catalogue.router)
+    app.include_router(auth.router)
+    logged_in = [Depends(current_user)]
+    app.include_router(rules.router, dependencies=logged_in)
+    app.include_router(catalogue.router, dependencies=logged_in)
+    app.include_router(me.router, dependencies=logged_in)
+    app.include_router(setups.router)  # its router requires login itself
+    app.include_router(admin.router)  # admin only
     return app
 
 

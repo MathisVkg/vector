@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import ValidationInfo, field_validator
+from pydantic import SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,13 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     # Path prefix the app is served under by a reverse proxy (Caddy: /api). Empty = none.
     ROOT_PATH: str = ""
+
+    # Auth. The session cookie is `Secure` only with HTTPS (false on LAN HTTP for now).
+    COOKIE_SECURE: bool = False
+    # First admin, created at startup only while the user table is empty. Remove the
+    # password from the environment once the admin exists.
+    BOOTSTRAP_ADMIN_EMAIL: str = ""
+    BOOTSTRAP_ADMIN_PASSWORD: SecretStr = SecretStr("")
 
     # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
     RULES_DIR: Path = default_rules_dir()

@@ -1,0 +1,58 @@
+<script lang="ts">
+	import { goto, invalidate } from '$app/navigation';
+	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import { ApiError, api, clearCaches } from '#lib/api/client.js';
+	import { safeNext } from '#lib/auth.js';
+	import { m } from '#lib/paraglide/messages.js';
+
+	let email = $state('');
+	let password = $state('');
+	let busy = $state(false);
+	let error = $state<string | null>(null);
+
+	function message(err: unknown): string {
+		if (err instanceof ApiError && err.kind === 'http') {
+			if (err.status === 429) return m.login_too_many();
+			if (err.status === 400) return m.login_bad_credentials();
+		}
+		return m.error_network({ path: '/api/auth/login' });
+	}
+
+	async function submit(event: SubmitEvent) {
+		event.preventDefault();
+		busy = true;
+		error = null;
+		// Read before invalidating: the layout may already navigate to `next` during it.
+		const next = safeNext(page.url.searchParams.get('next'));
+		try {
+			await api.login(email.trim(), password);
+			clearCaches();
+			await invalidate('app:auth');
+			await goto(resolve(next as '/'));
+		} catch (err) {
+			error = message(err);
+		} finally {
+			busy = false;
+		}
+	}
+</script>
+
+<div class="auth card">
+	<h1>{m.login_title()}</h1>
+	<form onsubmit={submit}>
+		<label>
+			<span>{m.auth_email()}</span>
+			<input type="email" autocomplete="username" required bind:value={email} />
+		</label>
+		<label>
+			<span>{m.auth_password()}</span>
+			<input type="password" autocomplete="current-password" required bind:value={password} />
+		</label>
+		{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+		<button type="submit" class="primary" disabled={busy}>{m.login_submit()}</button>
+	</form>
+	<p class="muted small">
+		{m.login_no_account()} <a href={resolve('/register')}>{m.register_title()}</a>
+	</p>
+</div>

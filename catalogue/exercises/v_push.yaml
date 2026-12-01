@@ -6,6 +6,33 @@ version: 0.1.0
 pattern: v_push
 exercises:
 
+- id: pike_hold
+  name: Pike hold
+  pattern: v_push
+  difficulty: 1
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [front_delts]
+    secondary: [triceps, upper_back]
+  joint_stress:
+    shoulder: 1
+    wrist: 1
+  harder: kneeling_pike_push_up
+  instructions:
+  - Start on hands and feet and walk your feet in until your hips are high, body in an upside-down V.
+  - Keep your arms straight, hands shoulder-width apart, head between your arms.
+  - Push the floor away, so your shoulders move away from the floor and stay active.
+  - Hold the position, breathing steadily.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+
 - id: kneeling_pike_push_up
   name: Kneeling pike push-up
   pattern: v_push
@@ -20,6 +47,7 @@ exercises:
   joint_stress:
     shoulder: 1
     wrist: 1
+  easier: pike_hold
   harder: pike_push_up
   instructions:
   - Kneel with your hands on the floor in front of your knees, hips high over the knees.
