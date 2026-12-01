@@ -9,7 +9,14 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { localIsoDate, orderedItems, sessionSummary, todayState, weekStrip } from '#lib/today.js';
+	import {
+		localIsoDate,
+		orderedItems,
+		selection,
+		sessionSummary,
+		todayState,
+		weekStrip
+	} from '#lib/today.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -25,6 +32,11 @@
 	const view = $derived(todayState(plan, today));
 	const strip = $derived(plan ? weekStrip(plan, today) : []);
 
+	// Day tapped in the week strip (null = default: today, or the next session on a rest day).
+	let picked = $state<string | null>(null);
+	const sel = $derived(plan ? selection(plan, today, picked) : null);
+	const shown = $derived(sel?.session ?? null);
+
 	function longDate(iso: string): string {
 		const [y, mo, d] = iso.split('-').map(Number);
 		return new Date(y, mo - 1, d).toLocaleDateString('en-GB', {
@@ -34,10 +46,35 @@
 		});
 	}
 
+	/** "Wed 2" */
+	function shortDay(iso: string, weekday: string): string {
+		return `${label('weekday', weekday)} ${Number(iso.slice(8, 10))}`;
+	}
+
+	const workTitle = $derived.by(() => {
+		if (!sel?.session) return '';
+		if (sel.mode === 'today') return m.today_work();
+		const s = sel.session;
+		const args = { day: shortDay(s.date, s.weekday), name: s.template };
+		return sel.mode === 'next' ? m.today_up_next(args) : m.today_day_title(args);
+	});
+
 	function fixedMinutes(name: 'warmup' | 'cooldown'): number {
-		if (view.kind !== 'training') return 0;
-		const b = view.session.fixed_blocks.find((f) => f.name === name);
+		const b = shown?.fixed_blocks.find((f) => f.name === name);
 		return b ? Math.round(b.duration_sec / 60) : 0;
+	}
+
+	// Arrow keys move between the strip buttons; Enter / Space select, as for any button.
+	function stripKey(event: KeyboardEvent) {
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		const buttons = [
+			...(event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('button')
+		];
+		const i = buttons.indexOf(document.activeElement as HTMLButtonElement);
+		if (i < 0) return;
+		event.preventDefault();
+		const step = event.key === 'ArrowRight' ? 1 : -1;
+		buttons[(i + step + buttons.length) % buttons.length].focus();
 	}
 </script>
 
@@ -92,23 +129,34 @@
 		</section>
 	{/if}
 
-	<ol class="strip" aria-label={m.today_week()}>
+	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<ol class="strip" aria-label={m.today_week()} onkeydown={stripKey}>
 		{#each strip as d (d.date)}
-			<li class={d.kind} aria-current={d.isToday ? 'date' : undefined}>
-				<span class="dow">{label('weekday', d.weekday)}</span>
-				<span class="tpl">{d.template ?? '–'}</span>
-				<span class="visually-hidden">
-					{d.template ? m.plan_session({ name: d.template }) : m.today_rest()}
-				</span>
+			<li>
+				<button
+					type="button"
+					class={d.kind}
+					class:selected={sel?.date === d.date}
+					aria-pressed={sel?.date === d.date}
+					aria-current={d.isToday ? 'date' : undefined}
+					onclick={() => (picked = d.date)}
+				>
+					<span class="dow" aria-hidden="true">{label('weekday', d.weekday)}</span>
+					<span class="tpl" aria-hidden="true">{d.template ?? '–'}</span>
+					<span class="visually-hidden">
+						{shortDay(d.date, d.weekday)} ·
+						{d.template ? m.plan_session({ name: d.template }) : m.today_rest()}
+					</span>
+				</button>
 			</li>
 		{/each}
 	</ol>
 
-	{#if view.kind === 'training'}
-		{@const items = orderedItems(view.session)}
-		<section class="work">
+	{#if shown}
+		{@const items = orderedItems(shown)}
+		<section class="work" aria-labelledby="work-title">
 			<div class="work-head">
-				<h2>{m.today_work()}</h2>
+				<h2 id="work-title" aria-live="polite">{workTitle}</h2>
 				{#if wide.current}
 					<span class="muted small">
 						{m.today_warmup_cooldown({
@@ -119,7 +167,7 @@
 				{/if}
 			</div>
 			{#if wide.current}
-				<ol class="rail" aria-label={m.today_work()}>
+				<ol class="rail" aria-label={workTitle}>
 					{#each items as item, i (item.id)}
 						<li>
 							<ExerciseCard {item} index={i} planId={plan.id} onswapped={onSwapped} />
@@ -128,7 +176,7 @@
 				</ol>
 			{:else}
 				<div class="slim">{m.plan_block_warmup()} · {fixedMinutes('warmup')} min</div>
-				<ol class="stack-list">
+				<ol class="stack-list" aria-label={workTitle}>
 					{#each items as item, i (item.id)}
 						<li>
 							<ExerciseCard {item} index={i} planId={plan.id} compact onswapped={onSwapped} />
@@ -137,6 +185,11 @@
 				</ol>
 				<div class="slim">{m.plan_block_cooldown()} · {fixedMinutes('cooldown')} min</div>
 			{/if}
+		</section>
+	{:else}
+		<section class="done">
+			<h2>{m.today_no_more()}</h2>
+			<Button variant="primary" href={resolve('/plan')}>{m.plan_next_week()}</Button>
 		</section>
 	{/if}
 {/if}
@@ -207,12 +260,19 @@
 		gap: var(--space-2);
 	}
 
-	.strip li {
+	.strip button {
+		width: 100%;
+		min-height: var(--touch);
 		padding: 10px 12px;
 		border-radius: var(--radius-control);
+		border: 1px solid transparent;
 		display: flex;
 		flex-direction: column;
+		align-items: flex-start;
 		gap: 2px;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
 	}
 
 	.dow {
@@ -226,18 +286,55 @@
 
 	.strip .today {
 		background: var(--accent);
+		border-color: var(--accent);
 		color: var(--on-accent);
 	}
 
 	.strip .train {
 		background: var(--surface);
-		border: 1px solid var(--border-strong);
+		border-color: var(--border-strong);
 		color: var(--text);
 	}
 
 	.strip .rest {
 		background: var(--surface-nav);
 		color: var(--muted);
+	}
+
+	.strip .train:hover,
+	.strip .rest:hover {
+		background: var(--surface-2);
+	}
+
+	/* Selected = a white ring outside the button, separate from today's accent fill,
+	   so "today" and "selected" can both be seen at once. */
+	.strip button.selected {
+		outline: 2px solid var(--text);
+		outline-offset: 2px;
+	}
+
+	.strip button:focus-visible {
+		outline: var(--focus-ring);
+		outline-offset: 2px;
+	}
+
+	.strip button.selected:focus-visible {
+		outline: 2px solid var(--text);
+		box-shadow: 0 0 0 6px var(--accent);
+	}
+
+	.done {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: var(--space-3);
+		padding: var(--space-5);
+		border: 1px dashed var(--border-strong);
+		border-radius: var(--radius-card);
+	}
+
+	.done h2 {
+		margin: 0;
 	}
 
 	.work {
@@ -342,11 +439,15 @@
 			margin-bottom: var(--space-4);
 		}
 
-		.strip li {
+		.strip button {
 			padding: 6px 0;
 			border-radius: 10px;
 			text-align: center;
 			align-items: center;
+		}
+
+		.strip button.selected {
+			outline-offset: 1px;
 		}
 
 		.dow {

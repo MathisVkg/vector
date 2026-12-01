@@ -599,5 +599,8 @@
 	"setups_stability_of": "Stability of {name}",
 	"setups_save_changes": "Save changes",
 	"setups_saved_state": "All changes saved",
-	"common_done": "Done"
+	"common_done": "Done",
+	"today_up_next": "Up next · {day} · Session {name}",
+	"today_day_title": "{day} · Session {name}",
+	"today_no_more": "No more sessions this week"
 }

@@ -26,9 +26,7 @@ export type TodayState =
  */
 export function todayState(plan: PlanRead | null, today: string): TodayState {
 	if (!plan) return { kind: 'no_plan' };
-	const sessions = [...plan.sessions].sort(
-		(a, b) => a.date.localeCompare(b.date) || a.order - b.order
-	);
+	const sessions = sortedSessions(plan);
 	const session = sessions.find((s) => s.date === today);
 	if (session) return { kind: 'training', session };
 	return { kind: 'rest', next: sessions.find((s) => s.date > today) ?? null };
@@ -57,6 +55,49 @@ export function weekStrip(plan: PlanRead, today: string): StripDay[] {
 			kind: isToday ? 'today' : session ? 'train' : 'rest'
 		};
 	});
+}
+
+function sortedSessions(plan: PlanRead): PlanSessionRead[] {
+	return [...plan.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order);
+}
+
+/** The session on `date`, or else the next one after it (null when the week has none left). */
+export function sessionForDay(plan: PlanRead, date: string): PlanSessionRead | null {
+	const sessions = sortedSessions(plan);
+	return sessions.find((s) => s.date === date) ?? sessions.find((s) => s.date > date) ?? null;
+}
+
+/** Strip day selected when the page opens: today on a training day, else the next session. */
+export function defaultSelectedDate(plan: PlanRead, today: string): string | null {
+	return sessionForDay(plan, today)?.date ?? null;
+}
+
+export type SelectionMode =
+	| 'today' // today's own session
+	| 'day' // a training day picked in the strip
+	| 'next' // a rest day: the next session after it
+	| 'week_done'; // nothing left this week
+
+export interface Selection {
+	/** Strip day that gets the "selected" outline (null when nothing is left). */
+	date: string | null;
+	session: PlanSessionRead | null;
+	mode: SelectionMode;
+}
+
+/**
+ * Which cards Today shows. `picked` is the day tapped in the strip (null = the default).
+ * - default on a training day -> today; default on a rest day -> the next session ("Up next");
+ * - a picked training day -> that day; a picked rest day -> the next session after it.
+ */
+export function selection(plan: PlanRead, today: string, picked: string | null): Selection {
+	const day = picked ?? today;
+	const session = sessionForDay(plan, day);
+	if (!session) return { date: picked, session: null, mode: 'week_done' };
+	if (session.date === day) {
+		return { date: day, session, mode: day === today ? 'today' : 'day' };
+	}
+	return { date: picked ?? session.date, session, mode: 'next' };
 }
 
 export interface SessionSummary {
