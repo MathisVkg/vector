@@ -399,3 +399,119 @@ export interface RulesContent {
 	reason_codes: { codes: ReasonCode[] };
 	[section: string]: unknown;
 }
+
+// --- plans (TASK-007) -----------------------------------------------------------------------
+
+export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+export type PlanStatus = 'draft' | 'active' | 'archived';
+export type PlanBlockName = 'main' | 'accessory' | 'finisher';
+
+export interface ReasonRead {
+	code: string;
+	params: Record<string, string>;
+	sentence: string;
+}
+
+export interface CandidateRead {
+	exercise_id: string;
+	name: string;
+	score: number;
+	/** Score parts 0..1: load_fit, continuity, variety, preference, time_cost. */
+	parts: Record<string, number>;
+}
+
+export interface PlanItemRead {
+	id: number;
+	block: PlanBlockName;
+	order: number;
+	slot_id: string;
+	slot_pattern: string;
+	pattern: string;
+	role: string;
+	dosing_profile: string | null;
+	exercise_id: string;
+	name: string;
+	unilateral: boolean;
+	measure: Measure;
+	sets: number;
+	reps_min: number | null;
+	reps_max: number | null;
+	seconds_min: number | null;
+	seconds_max: number | null;
+	rir_min: number | null;
+	rir_max: number | null;
+	rest_sec: number;
+	load_kg: number | null;
+	load_hint: { load_type: Load; loads_kg: number[] } | null;
+	reasons: { code: string; params: Record<string, string> }[];
+	reasons_text: ReasonRead[];
+	candidates: { exercise_id: string; score: number; parts: Record<string, number> }[];
+	candidates_named: CandidateRead[];
+}
+
+export interface PlanSessionRead {
+	id: number;
+	order: number;
+	date: string;
+	weekday: Weekday;
+	template: string;
+	estimated_min: number;
+	fixed_blocks: { name: 'warmup' | 'cooldown'; duration_sec: number }[];
+	items: PlanItemRead[];
+	removed: { slot_id: string; pattern: string; reason: string }[];
+}
+
+export interface VolumeLine {
+	sets: number;
+	minimum: number;
+	target_min: number;
+	target_max: number;
+	maximum: number;
+}
+
+export interface PlanRead {
+	id: number;
+	status: PlanStatus;
+	week_start: string;
+	planner: string;
+	rules_version: string;
+	created_at: string;
+	activated_at: string | null;
+	setup_id: number | null;
+	inputs: {
+		goal_mode: GoalMode;
+		level: Level;
+		sessions_per_week: number;
+		max_session_min: number;
+		days: Weekday[];
+		days_since_last_session: number | null;
+	} & Record<string, unknown>;
+	modifier: {
+		kind: 'return_from_break' | 'deload_week';
+		sets_factor: number;
+		rir_delta: number;
+		rir_fixed: number | null;
+	} | null;
+	volume: Record<string, VolumeLine>;
+	warnings: { code: string; params: Record<string, string> }[];
+	sessions: PlanSessionRead[];
+}
+
+export interface PlanListItem {
+	id: number;
+	status: PlanStatus;
+	week_start: string;
+	planner: string;
+	created_at: string;
+	goal_mode: string;
+	sessions: number;
+}
+
+export interface GenerateRequest {
+	week_start?: string;
+	sessions_per_week?: number;
+	max_session_min?: number;
+	goal_mode?: GoalMode;
+	days?: Weekday[];
+	days_since_last_session?: number | 'unknown';
+}

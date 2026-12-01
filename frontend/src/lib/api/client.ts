@@ -18,7 +18,10 @@ import type {
 	RulesInfo,
 	Setup,
 	SetupItemIn,
-	UserListItem
+	UserListItem,
+	GenerateRequest,
+	PlanListItem,
+	PlanRead
 } from './types.js';
 
 export const API_BASE = '/api';
@@ -175,6 +178,20 @@ export const api = {
 	activeCapabilities: (f?: Fetch) => getJson<Capabilities>('/setups/active/capabilities', f),
 	previewDumbbell: (quantity: number, details: unknown) =>
 		request<LoadsRead>('POST', '/loads/dumbbell', { quantity, details }),
+
+	// plans
+	plans: (query: { status?: string; week?: string } = {}, f?: Fetch) => {
+		const q = new URLSearchParams();
+		for (const [key, value] of Object.entries(query)) if (value) q.set(key, value);
+		return getJson<PlanListItem[]>(`/plans${q.size ? `?${q}` : ''}`, f);
+	},
+	plan: (id: number, f?: Fetch) => getJson<PlanRead>(`/plans/${id}`, f),
+	currentPlan: (f?: Fetch) => getJson<PlanRead>('/plans/current', f),
+	generatePlan: (body: GenerateRequest) => request<PlanRead>('POST', '/plans/generate', body),
+	activatePlan: (id: number) => request<PlanRead>('POST', `/plans/${id}/activate`),
+	deletePlan: (id: number) => request<void>('DELETE', `/plans/${id}`),
+	swapItem: (planId: number, itemId: number, exerciseId: string) =>
+		request<PlanRead>('POST', `/plans/${planId}/items/${itemId}/swap`, { exercise_id: exerciseId }),
 
 	// admin
 	invites: (f?: Fetch) => getJson<InviteRead[]>('/admin/invites', f),

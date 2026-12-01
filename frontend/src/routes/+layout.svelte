@@ -14,6 +14,7 @@
 	const links = $derived(
 		data.me
 			? [
+					{ href: resolve('/plan'), label: m.nav_plan, exact: false },
 					{ href: resolve('/'), label: m.nav_status, exact: true },
 					{ href: resolve('/exercises'), label: m.nav_exercises, exact: false },
 					{ href: resolve('/rules'), label: m.nav_rules, exact: false },

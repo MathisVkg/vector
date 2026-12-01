@@ -8,7 +8,7 @@ from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api import admin, auth, catalogue, health, me, rules, setups
+from app.api import admin, auth, catalogue, health, me, plans, rules, setups
 from app.config import get_settings
 from app.db import get_async_engine, get_engine
 from app.exercises import Catalogue, CatalogueError, get_catalogue
@@ -133,6 +133,7 @@ def create_app() -> FastAPI:
     app.include_router(catalogue.router, dependencies=logged_in)
     app.include_router(me.router, dependencies=logged_in)
     app.include_router(setups.router)  # its router requires login itself
+    app.include_router(plans.router)  # its router requires login itself
     app.include_router(admin.router)  # admin only
     return app
 

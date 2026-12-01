@@ -1,0 +1,240 @@
+"""Plan generation and swaps: builds the planner context from the database, validates, stores.
+
+Every plan that reaches the database has passed the validator (`validate_plan`).
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.exercises.models import Catalogue
+from app.planner.base import (
+    InvalidRequest,
+    PlanContext,
+    PlanRequest,
+    ProfileInputs,
+    check_days,
+    default_days,
+    default_week_start,
+)
+from app.planner.rule_planner import RulePlanner
+from app.plans.schema import Capabilities, LoadHint, PlanDraft, PlanItem, PlanWarning, Reason
+from app.plans.store import previous_plans
+from app.profiles.setups import Item, setup_capabilities
+from app.profiles.tables import EquipmentSetup, Profile, SetupItem, UserExercisePref, UserLimitation
+from app.rules.models import GoalMode, Level, RuleSet
+from app.validator import Violation, context_for, validate_plan
+from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
+
+PLANNER = RulePlanner()
+
+
+class PlanInvalid(Exception):
+    """The planner produced a plan that fails the validator: a planner bug, never stored."""
+
+    def __init__(self, violations: list[Violation]):
+        self.violations = violations
+        super().__init__("; ".join(str(v) for v in violations))
+
+
+@dataclass(frozen=True)
+class GenerateOptions:
+    week_start: date | None = None
+    sessions_per_week: int | None = None
+    max_session_min: int | None = None
+    goal_mode: str | None = None
+    days: tuple[str, ...] | None = None
+    days_since_last_session: int | None = None  # None = unknown
+
+
+async def active_capabilities(
+    session: AsyncSession, user_id: uuid.UUID
+) -> tuple[int | None, Capabilities]:
+    setup = await session.scalar(
+        select(EquipmentSetup).where(
+            EquipmentSetup.user_id == user_id, EquipmentSetup.is_active.is_(True)
+        )
+    )
+    if setup is None:
+        return None, Capabilities(equipment=[], support=None)
+    rows = (await session.scalars(select(SetupItem).where(SetupItem.setup_id == setup.id))).all()
+    caps = setup_capabilities(Item(r.equipment_id, r.quantity, r.details) for r in rows)
+    return setup.id, Capabilities(
+        equipment=list(caps.equipment),
+        support=caps.support,
+        dumbbell_pair=list(caps.dumbbell_pair),
+        dumbbell_single=list(caps.dumbbell_single),
+        kettlebell=list(caps.kettlebell),
+        barbell=list(caps.barbell),
+    )
+
+
+async def build_context(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    profile: Profile,
+    options: GenerateOptions,
+    rules: RuleSet,
+    catalogue: Catalogue,
+    today: date,
+) -> PlanContext:
+    """Request options with the profile defaults applied; raises InvalidRequest."""
+    inputs = rules.rule_set.inputs
+    week_start = options.week_start or default_week_start(today)
+    if week_start.weekday() != 0:
+        raise InvalidRequest("week_start", "must be a Monday")
+    spw = options.sessions_per_week or profile.sessions_per_week
+    if spw not in inputs.sessions_per_week:
+        raise InvalidRequest(
+            "sessions_per_week",
+            f"must be between {inputs.sessions_per_week.min} and {inputs.sessions_per_week.max}",
+        )
+    minutes = options.max_session_min or profile.max_session_min
+    if minutes not in inputs.max_session_min:
+        raise InvalidRequest(
+            "max_session_min",
+            f"must be between {inputs.max_session_min.min} and {inputs.max_session_min.max}",
+        )
+    mode = options.goal_mode or profile.goal_mode
+    if mode not in {m.value for m in rules.rule_set.goal_modes}:
+        raise InvalidRequest("goal_mode", f"unknown goal mode {mode!r}")
+    days = check_days(rules, spw, tuple(options.days) if options.days else default_days(rules, spw))
+    if options.days_since_last_session is not None and options.days_since_last_session < 0:
+        raise InvalidRequest("days_since_last_session", "must be 0 or more")
+
+    setup_id, caps = await active_capabilities(session, user_id)
+    limitations = {
+        r.joint: r.severity
+        for r in await session.scalars(
+            select(UserLimitation).where(UserLimitation.user_id == user_id)
+        )
+    }
+    if profile.health_consent_at is None:
+        limitations = {}
+    prefs = {
+        r.exercise_id: r.pref
+        for r in await session.scalars(
+            select(UserExercisePref).where(UserExercisePref.user_id == user_id)
+        )
+    }
+    return PlanContext(
+        rules=rules,
+        catalogue=catalogue,
+        profile=ProfileInputs(level=Level(profile.level), finisher=profile.finisher),
+        request=PlanRequest(
+            week_start=week_start,
+            goal_mode=GoalMode(mode),
+            sessions_per_week=spw,
+            max_session_min=minutes,
+            days=days,
+            days_since_last_session=options.days_since_last_session,
+        ),
+        capabilities=caps,
+        setup_id=setup_id,
+        limitations=limitations,
+        prefs=prefs,
+        previous=await previous_plans(session, user_id, week_start),
+    )
+
+
+def generate(ctx: PlanContext) -> PlanDraft:
+    """Plan and validate. Raises PlanRejected (clean rejection) or PlanInvalid (planner bug)."""
+    draft = PLANNER.plan_week(ctx)
+    if ctx.setup_id is None:
+        draft.warnings.insert(0, PlanWarning(code="no_active_setup"))
+    violations = validate_plan(draft, ctx.rules, ctx.catalogue)
+    if violations:
+        raise PlanInvalid(violations)
+    return draft
+
+
+# --- swap ---------------------------------------------------------------------------------
+
+DROP_ON_SWAP = {"continuity_block", "variety_rotation", "joint_friendly", "volume_limit"}
+
+
+class SwapRefused(Exception):
+    def __init__(self, code: str, message: str, violations: list[Violation] | None = None):
+        self.code = code
+        self.message = message
+        self.violations = violations or []
+        super().__init__(f"{code}: {message}")
+
+
+def swap(
+    draft: PlanDraft,
+    session_order: int,
+    slot_id: str,
+    exercise_id: str,
+    rules: RuleSet,
+    catalogue: Catalogue,
+) -> PlanDraft:
+    """Replace the exercise of one slot (in every session of the same template), redose for
+    the new exercise, and re-validate the whole plan. Raises SwapRefused."""
+    session = next(s for s in draft.sessions if s.order == session_order)
+    item = next(i for i in session.items if i.slot_id == slot_id)
+    ex = catalogue.get(exercise_id)
+    if ex is None:
+        raise SwapRefused("UNKNOWN_EXERCISE", f"unknown exercise {exercise_id!r}")
+    if exercise_id == item.exercise_id:
+        return draft
+    ctx = context_for(draft, rules, catalogue)
+    dose = dose_for(ctx, item.dosing_profile) if item.dosing_profile else None
+    candidate = exercise_id in {c.exercise_id for c in item.candidates}
+    why = exclusion(ex, item.pattern, ctx, dose)
+    if why is not None:
+        raise SwapRefused("SWAP_NOT_ALLOWED", f"{exercise_id} fails the slot filter {why!r}")
+    for s in draft.sessions:
+        for other in s.items:
+            if other.exercise_id == exercise_id and other.slot_id != slot_id:
+                raise SwapRefused(
+                    "SWAP_DUPLICATE", f"{exercise_id} is already used in slot {other.slot_id}"
+                )
+    new_item = _redo(item, ex, dose, ctx, candidate)
+    sessions = []
+    for s in draft.sessions:
+        if s.template != session.template:
+            sessions.append(s)
+            continue
+        items = [new_item.model_copy(update={"order": i.order}) if i.slot_id == slot_id else i
+                 for i in s.items]  # fmt: skip
+        sessions.append(s.model_copy(update={"items": items}))
+    updated = draft.model_copy(update={"sessions": sessions})
+    violations = validate_plan(updated, rules, catalogue)
+    if violations:
+        raise SwapRefused("SWAP_INVALID", "the plan would break the rules", violations)
+    ctx_sessions = [
+        s.model_copy(update={"estimated_min": round(_minutes(s.items, catalogue, rules), 1)})
+        for s in updated.sessions
+    ]
+    return updated.model_copy(
+        update={"sessions": ctx_sessions, "volume": volume_lines(ctx_sessions, ctx)}
+    )
+
+
+def _minutes(items, catalogue, rules) -> float:
+    from app.validator.rules_math import session_seconds
+
+    return session_seconds(items, catalogue, rules) / 60
+
+
+def _redo(item: PlanItem, ex, dose, ctx, candidate: bool) -> PlanItem:
+    seconds = ex.measure == "seconds"
+    update: dict = {"exercise_id": ex.id}
+    if dose is not None and item.role != "finisher":
+        update |= {
+            "reps_min": None if seconds else dose.reps.min,
+            "reps_max": None if seconds else dose.reps.max,
+            "seconds_min": dose.seconds.min if seconds else None,
+            "seconds_max": dose.seconds.max if seconds else None,
+        }
+    loads = achievable_loads(ctx.capabilities, ex.load)
+    update["load_hint"] = LoadHint(load_type=ex.load, loads_kg=list(loads)) if loads else None
+    update["load_kg"] = None
+    reasons = [r for r in item.reasons if r.code not in DROP_ON_SWAP]
+    reasons.append(Reason(code="user_swap"))
+    update["reasons"] = reasons
+    return item.model_copy(update=update)

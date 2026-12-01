@@ -212,6 +212,7 @@ async def _capabilities(session: AsyncSession, setup: EquipmentSetup) -> Capabil
             dumbbell_pair=list(caps.dumbbell_pair),
             dumbbell_single=list(caps.dumbbell_single),
             kettlebell=list(caps.kettlebell),
+            barbell=list(caps.barbell),
         ),
     )
 

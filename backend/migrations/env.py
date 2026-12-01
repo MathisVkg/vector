@@ -6,6 +6,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 import app.exercises.tables  # noqa: F401 – registers the catalogue tables on Base.metadata
+import app.plans.tables  # noqa: F401 – plans
 import app.profiles.tables  # noqa: F401 – users, profiles, setups
 from app.config import get_settings
 from app.db import Base

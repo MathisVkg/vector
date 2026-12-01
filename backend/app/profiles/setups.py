@@ -7,7 +7,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from app.profiles.loads import PlateStack, achievable_loads
+from app.profiles.loads import PlateStack, achievable_loads, kilograms, single_loadings
 from app.rules.models import Stability
 
 STABILITY_ORDER = list(Stability)
@@ -27,6 +27,7 @@ class SetupCapabilities:
     dumbbell_pair: tuple[float, ...]
     dumbbell_single: tuple[float, ...]
     kettlebell: tuple[float, ...]
+    barbell: tuple[float, ...] = ()  # bar + symmetric plate loads
 
 
 def dumbbell_loads(quantity: int, details: dict[str, Any]) -> tuple[tuple[float, ...], ...]:
@@ -58,10 +59,16 @@ def setup_capabilities(items: Iterable[Item]) -> SetupCapabilities:
              for w in i.details.get("weights_kg", [])}
         )
     )  # fmt: skip
+    barbell: tuple[float, ...] = ()
+    bar = next((i for i in items if i.equipment_id == "barbell"), None)
+    if bar is not None and "bar_kg" in bar.details:
+        plates = [PlateStack(kg=p["kg"], count=p["count"]) for p in bar.details.get("plates", [])]
+        barbell = tuple(kilograms(g) for g in single_loadings(bar.details["bar_kg"], plates))
     return SetupCapabilities(
         equipment=tuple(equipment),
         support=best,
         dumbbell_pair=pair,
         dumbbell_single=single,
         kettlebell=kettlebell,
+        barbell=barbell,
     )

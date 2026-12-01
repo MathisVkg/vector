@@ -729,6 +729,16 @@ SelectionFilter = Literal[
 ]
 
 
+class LoadFit(Frozen):
+    """§10.2 load fit (heuristic, see selection.yaml)."""
+
+    loaded_roles: tuple[Role, ...]
+    unilateral_factor: float = Field(gt=0)
+    min_useful_kg: dict[Pattern, dict[Level, float]]
+    bodyweight_target_difficulty: dict[Literal["main", "other"], dict[Level, StrictInt]]
+    difficulty_span: StrictInt = Field(ge=1)
+
+
 class SlotFallbacks(Frozen):
     """§2: pattern -> patterns to try, in order, when the slot can't be filled.
 
@@ -750,6 +760,7 @@ class SelectionFile(Frozen):
     joint_stress: JointStress
     pain_flag_days: StrictInt = Field(ge=1)
     scoring: Scoring
+    load_fit: LoadFit
     substitution: Substitution
     support_stability: SupportStability
     slot_fallbacks: SlotFallbacks

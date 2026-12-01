@@ -429,6 +429,26 @@ def check_selection(r: RuleSet, out: list[Issue]) -> None:
             Issue(f, "support_stability.levels", "must be exactly low, medium, high in that order")
         )
     check_slot_fallbacks(r, out)
+    fit = sel.load_fit
+    for pattern, levels in fit.min_useful_kg.items():
+        if missing := _missing(Level, levels):
+            out.append(Issue(f, f"load_fit.min_useful_kg.{pattern.value}", f"missing {missing}"))
+        for level, kg in levels.items():
+            if kg <= 0:
+                out.append(
+                    Issue(f, f"load_fit.min_useful_kg.{pattern.value}.{level.value}", "must be > 0")
+                )
+    for group in ("main", "other"):
+        targets = fit.bodyweight_target_difficulty.get(group)
+        key = f"load_fit.bodyweight_target_difficulty.{group}"
+        if targets is None:
+            out.append(Issue(f, key, "missing"))
+            continue
+        if missing := _missing(Level, targets):
+            out.append(Issue(f, key, f"missing {missing}"))
+        for level, target in targets.items():
+            if target not in sel.difficulty.scale:
+                out.append(Issue(f, f"{key}.{level.value}", "outside the difficulty scale"))
     req = r.patterns.catalogue_requirement.max_joint_stress
     if req not in sel.joint_stress.scale:
         out.append(

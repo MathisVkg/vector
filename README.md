@@ -59,6 +59,8 @@ Checks (from `frontend/`): `corepack pnpm check`, `corepack pnpm lint`, `corepac
 
 Training rules live in `rules/v<major>.<minor>/` (YAML). They are validated at startup; if they are invalid, the backend logs every problem and refuses to start.
 
+**Plans.** The Plan page generates a weekly plan with the deterministic `RulePlanner` (`backend/app/planner/`) from the profile, the active equipment setup and the rules. Every plan passes the validator (`backend/app/validator/`, rules §12) before it is stored as a draft; activate it to make it this week's plan. API: `/api/plans/generate`, `/api/plans`, `/api/plans/current`, `/api/plans/{id}/activate`, `/api/plans/{id}/items/{item_id}/swap`.
+
 The exercise catalogue lives in `catalogue/` (see `catalogue/README.md`). It is checked against the rules at startup (invalid → the backend refuses to start) and synced into PostgreSQL when its hash changes. Browse it in the web interface (Exercises page) or the API: <http://127.0.0.1:8080/api/catalogue>, `/api/exercises?pattern=squat&equipment=dumbbell` and `/api/exercises/goblet_squat`.
 
 Backend lint and tests (from `backend/`):

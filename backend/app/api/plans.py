@@ -1,0 +1,381 @@
+"""Weekly plans: generate (RulePlanner + validator), list, activate, swap, delete."""
+
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_async_session
+from app.exercises import get_catalogue
+from app.explain.templates import sentence
+from app.planner.base import InvalidRequest, PlanRejected
+from app.plans import store
+from app.plans.schema import PlanDraft, PlanItem, PlanSession, RemovedSlot
+from app.plans.service import (
+    GenerateOptions,
+    PlanInvalid,
+    SwapRefused,
+    build_context,
+    generate,
+    swap,
+)
+from app.plans.tables import Plan, PlanSessionRow
+from app.profiles.tables import Profile, User
+from app.profiles.users import CurrentUser, current_user, default_profile
+from app.rules import get_rules
+
+router = APIRouter(tags=["plans"], dependencies=[Depends(current_user)])
+Session = Annotated[AsyncSession, Depends(get_async_session)]
+
+
+class GenerateBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    week_start: date | None = None
+    sessions_per_week: int | None = None
+    max_session_min: int | None = None
+    goal_mode: str | None = None
+    days: list[str] | None = None
+    days_since_last_session: int | Literal["unknown"] | None = None
+
+
+class SwapBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    exercise_id: str = Field(min_length=1, max_length=64)
+
+
+# --- read model ---------------------------------------------------------------------------
+
+
+class ReasonRead(BaseModel):
+    code: str
+    params: dict[str, str]
+    sentence: str
+
+
+class CandidateRead(BaseModel):
+    exercise_id: str
+    name: str
+    score: float
+    parts: dict[str, float]
+
+
+class ItemRead(PlanItem):
+    model_config = ConfigDict(extra="ignore")
+
+    id: int
+    name: str
+    unilateral: bool
+    measure: str
+    reasons_text: list[ReasonRead]
+    candidates_named: list[CandidateRead]
+
+
+class BlockRead(BaseModel):
+    name: Literal["warmup", "cooldown"]
+    duration_sec: int
+
+
+class SessionRead(BaseModel):
+    id: int
+    order: int
+    date: date
+    weekday: str
+    template: str
+    estimated_min: float
+    fixed_blocks: list[BlockRead]
+    items: list[ItemRead]
+    removed: list[RemovedSlot]
+
+
+class PlanRead(BaseModel):
+    id: int
+    status: str
+    week_start: date
+    planner: str
+    rules_version: str
+    created_at: datetime
+    activated_at: datetime | None
+    setup_id: int | None
+    inputs: dict[str, Any]
+    modifier: dict[str, Any] | None
+    volume: dict[str, Any]
+    warnings: list[dict[str, Any]]
+    sessions: list[SessionRead]
+
+
+class PlanListItem(BaseModel):
+    id: int
+    status: str
+    week_start: date
+    planner: str
+    created_at: datetime
+    goal_mode: str
+    sessions: int
+
+
+def _fixed_blocks() -> list[BlockRead]:
+    rules = get_rules()
+    out = []
+    for block in rules.session.blocks:
+        if block.name.value in ("warmup", "cooldown") and block.duration != "computed":
+            out.append(BlockRead(name=block.name.value, duration_sec=block.duration.max))
+    return out
+
+
+async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
+    rules, cat = get_rules(), get_catalogue()
+    rows = await store.plan_rows(session, plan)
+    blocks = _fixed_blocks()
+    sessions = []
+    for s, items in rows:
+        read_items = []
+        for row in items:
+            item = store.row_item(row)
+            ex = cat.get(item.exercise_id)
+            read_items.append(
+                ItemRead(
+                    **item.model_dump(),
+                    id=row.id,
+                    name=ex.name if ex else item.exercise_id,
+                    unilateral=ex.unilateral if ex else False,
+                    measure=ex.measure if ex else "reps",
+                    reasons_text=[
+                        ReasonRead(
+                            code=r.code, params=r.params, sentence=sentence(rules, r.code, r.params)
+                        )
+                        for r in item.reasons
+                    ],  # fmt: skip
+                    candidates_named=[
+                        CandidateRead(
+                            exercise_id=c.exercise_id,
+                            name=(
+                                cat.get(c.exercise_id).name
+                                if cat.get(c.exercise_id)
+                                else c.exercise_id
+                            ),
+                            score=c.score,
+                            parts=c.parts,
+                        )  # fmt: skip
+                        for c in item.candidates
+                    ],
+                )
+            )
+        sessions.append(
+            SessionRead(
+                id=s.id,
+                order=s.order,
+                date=s.date,
+                weekday=s.weekday,
+                template=s.template,
+                estimated_min=s.estimated_min,
+                fixed_blocks=blocks,
+                items=read_items,
+                removed=[RemovedSlot.model_validate(r) for r in s.removed],
+            )
+        )
+    return PlanRead(
+        id=plan.id,
+        status=plan.status,
+        week_start=plan.week_start,
+        planner=plan.planner,
+        rules_version=plan.rules_version,
+        created_at=plan.created_at,
+        activated_at=plan.activated_at,
+        setup_id=plan.setup_id,
+        inputs=plan.inputs,
+        modifier=plan.modifier,
+        volume=plan.volume,
+        warnings=plan.warnings,
+        sessions=sessions,
+    )
+
+
+async def _owned(session: AsyncSession, user: User, plan_id: int) -> Plan:
+    plan = await session.get(Plan, plan_id)
+    if plan is None or plan.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="plan not found")
+    return plan
+
+
+def _monday(day: date) -> date:
+    return day - timedelta(days=day.weekday())
+
+
+# --- routes ---------------------------------------------------------------------------------
+
+
+@router.post("/plans/generate", status_code=status.HTTP_201_CREATED, response_model=PlanRead)
+async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session) -> PlanRead:
+    """Generate a weekly plan with the RulePlanner, validate it and store it as a draft."""
+    profile = await session.get(Profile, user.id)
+    if profile is None:
+        profile = default_profile(user)
+        session.add(profile)
+        await session.flush()
+    days_since = body.days_since_last_session
+    options = GenerateOptions(
+        week_start=body.week_start,
+        sessions_per_week=body.sessions_per_week,
+        max_session_min=body.max_session_min,
+        goal_mode=body.goal_mode,
+        days=tuple(body.days) if body.days else None,
+        days_since_last_session=None if days_since in (None, "unknown") else int(days_since),
+    )
+    try:
+        ctx = await build_context(
+            session, user.id, profile, options, get_rules(), get_catalogue(), date.today()
+        )
+        draft = generate(ctx)
+    except InvalidRequest as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", exc.field], "msg": exc.message}],
+        ) from None
+    except PlanRejected as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": "PLAN_REJECTED", "reason": exc.code,
+                    "message_key": exc.message_key, "params": exc.params},
+        ) from None  # fmt: skip
+    except PlanInvalid as exc:
+        # A planner bug: the plan broke a hard rule. Never stored.
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail={"code": "PLAN_INVALID", "violations": [str(v) for v in exc.violations]},
+        ) from None
+    plan = await store.save_draft(session, user.id, draft)
+    await session.commit()
+    return await _read(session, plan)
+
+
+@router.get("/plans", response_model=list[PlanListItem])
+async def list_plans(
+    user: CurrentUser,
+    session: Session,
+    status_: Annotated[Literal["draft", "active", "archived"] | None, Query(alias="status")] = None,
+    week: date | None = None,
+) -> list[PlanListItem]:
+    query = select(Plan).where(Plan.user_id == user.id)
+    if status_:
+        query = query.where(Plan.status == status_)
+    if week:
+        query = query.where(Plan.week_start == _monday(week))
+    plans = (await session.scalars(query.order_by(Plan.week_start.desc(), Plan.id.desc()))).all()
+    counts = {}
+    if plans:
+        rows = await session.execute(
+            select(PlanSessionRow.plan_id).where(PlanSessionRow.plan_id.in_([p.id for p in plans]))
+        )
+        for (pid,) in rows:
+            counts[pid] = counts.get(pid, 0) + 1
+    return [
+        PlanListItem(
+            id=p.id,
+            status=p.status,
+            week_start=p.week_start,
+            planner=p.planner,
+            created_at=p.created_at,
+            goal_mode=p.inputs.get("goal_mode", ""),
+            sessions=counts.get(p.id, 0),
+        )
+        for p in plans
+    ]
+
+
+@router.get("/plans/current", response_model=PlanRead)
+async def current_plan(user: CurrentUser, session: Session) -> PlanRead:
+    """The active plan of the current week (404 if none)."""
+    plan = await session.scalar(
+        select(Plan).where(
+            Plan.user_id == user.id,
+            Plan.status == "active",
+            Plan.week_start == _monday(date.today()),
+        )
+    )
+    if plan is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="NO_CURRENT_PLAN")
+    return await _read(session, plan)
+
+
+@router.get("/plans/{plan_id}", response_model=PlanRead)
+async def get_plan(plan_id: int, user: CurrentUser, session: Session) -> PlanRead:
+    return await _read(session, await _owned(session, user, plan_id))
+
+
+@router.post("/plans/{plan_id}/activate", response_model=PlanRead)
+async def activate_plan(plan_id: int, user: CurrentUser, session: Session) -> PlanRead:
+    """Make the plan the active one of its week; the previous active plan is archived."""
+    plan = await _owned(session, user, plan_id)
+    if plan.status != "active":
+        await session.execute(
+            update(Plan)
+            .where(
+                Plan.user_id == user.id,
+                Plan.week_start == plan.week_start,
+                Plan.status == "active",
+                Plan.id != plan.id,
+            )
+            .values(status="archived")
+        )
+        plan.status = "active"
+        plan.activated_at = datetime.now(UTC)
+        await session.commit()
+    return await _read(session, plan)
+
+
+@router.delete("/plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_plan(plan_id: int, user: CurrentUser, session: Session) -> None:
+    """Only drafts can be deleted; active plans are archived by activating another."""
+    plan = await _owned(session, user, plan_id)
+    if plan.status != "draft":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="ONLY_DRAFTS_CAN_BE_DELETED")
+    await session.execute(delete(Plan).where(Plan.id == plan.id))
+    await session.commit()
+
+
+@router.post("/plans/{plan_id}/items/{item_id}/swap", response_model=PlanRead)
+async def swap_item(
+    plan_id: int, item_id: int, body: SwapBody, user: CurrentUser, session: Session
+) -> PlanRead:
+    """Swap an exercise for a stored candidate or any exercise passing the slot's filters. The
+    same slot in repeated sessions (A / B / A) changes too; the whole plan is re-validated."""
+    plan = await _owned(session, user, plan_id)
+    if plan.status == "archived":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="ARCHIVED_PLAN")
+    rows = await store.plan_rows(session, plan)
+    target = next(((s, it) for s, items in rows for it in items if it.id == item_id), None)
+    if target is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="item not found")
+    srow, irow = target
+    draft = store.to_draft(plan, rows)
+    try:
+        updated = swap(draft, srow.order, irow.slot_id, body.exercise_id, get_rules(),
+                       get_catalogue())  # fmt: skip
+    except SwapRefused as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail={"code": exc.code, "message": exc.message,
+                    "violations": [str(v) for v in exc.violations]},
+        ) from None  # fmt: skip
+    await _store_swap(session, plan, rows, updated)
+    await session.commit()
+    return await _read(session, plan)
+
+
+async def _store_swap(session: AsyncSession, plan: Plan, rows, updated: PlanDraft) -> None:
+    by_order: dict[int, PlanSession] = {s.order: s for s in updated.sessions}
+    for srow, items in rows:
+        new = by_order[srow.order]
+        srow.estimated_min = new.estimated_min
+        new_items = {i.slot_id: i for i in new.items}
+        for irow in items:
+            item = new_items[irow.slot_id]
+            for key, value in store.item_columns(item).items():
+                setattr(irow, key, value)
+    plan.volume = {k: v.model_dump(mode="json") for k, v in updated.volume.items()}
+    await session.flush()

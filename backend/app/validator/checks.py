@@ -1,0 +1,389 @@
+"""Rules §12 [HARD] checks. Each check is a named function returning `Violation`s.
+
+The validator only depends on the plan data (`app.plans.schema`), the rules and the catalogue,
+never on a planner: it checks RulePlanner output, later LLMPlanner output, and edited plans.
+"""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import timedelta
+
+from app.exercises.models import Catalogue
+from app.plans.schema import WEEKDAYS, PlanDraft
+from app.rules.models import GoalMode, Level, RuleSet, Stability
+from app.validator.rules_math import (
+    LOADED,
+    RuleContext,
+    achievable_loads,
+    dose_for,
+    exclusion,
+    rir_range,
+    session_seconds,
+    sets_range,
+    trims_of,
+    volume_maximum,
+    weekly_volume,
+)
+
+
+@dataclass(frozen=True)
+class Violation:
+    code: str  # the check that failed
+    session: int | None  # session order
+    slot: str | None
+    message: str
+
+    def __str__(self) -> str:
+        where = "".join(
+            [
+                f" session {self.session}" if self.session is not None else "",
+                f" slot {self.slot}" if self.slot else "",
+            ]
+        )
+        return f"[{self.code}]{where}: {self.message}"
+
+
+Check = Callable[[PlanDraft, RuleContext], list[Violation]]
+
+
+def context_for(plan: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> RuleContext:
+    i = plan.inputs
+    return RuleContext(
+        rules=rules,
+        catalogue=catalogue,
+        goal_mode=GoalMode(i.goal_mode),
+        level=Level(i.level),
+        sessions_per_week=i.sessions_per_week,
+        max_session_min=i.max_session_min,
+        capabilities=i.capabilities,
+        limitations=dict(i.limitations),
+        pain_flagged=frozenset(i.pain_flagged),
+    )
+
+
+# 1 ---------------------------------------------------------------------------------------
+
+
+def check_exercises(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Every exercise exists, is curated and passes the §10.1 filters for its slot."""
+    out = []
+    chains = ctx.rules.selection.slot_fallbacks
+    for s in plan.sessions:
+        for it in s.items:
+            ex = ctx.exercise(it.exercise_id)
+            if ex is None:
+                out.append(
+                    Violation(
+                        "exercise", s.order, it.slot_id, f"unknown exercise {it.exercise_id!r}"
+                    )
+                )
+                continue
+            allowed = [it.slot_pattern, *chains.chain(it.slot_pattern)]
+            if it.pattern not in allowed:
+                out.append(
+                    Violation(
+                        "exercise",
+                        s.order,
+                        it.slot_id,
+                        f"pattern {it.pattern!r} can't fill a {it.slot_pattern!r} slot",
+                    )
+                )
+            dose = dose_for(ctx, it.dosing_profile) if it.dosing_profile else None
+            why = exclusion(ex, it.pattern, ctx, dose)
+            if why is not None:
+                out.append(
+                    Violation(
+                        "exercise", s.order, it.slot_id, f"{ex.id} fails the §10.1 filter {why!r}"
+                    )
+                )
+    return out
+
+
+# 2 ---------------------------------------------------------------------------------------
+
+REMOVE_REASONS_FINISHER = {"finisher_off", "finisher_no_time", "time_budget_trim", "no_candidate"}
+
+
+def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Every template slot has an item, or its removal is logged with an allowed reason."""
+    out = []
+    templates = ctx.rules.templates.resolved(ctx.goal_mode)
+    removable = _time_budget_removable(ctx)
+    for s in plan.sessions:
+        slots = templates.get(s.template)
+        if slots is None:
+            out.append(Violation("slot", s.order, None, f"unknown template session {s.template!r}"))
+            continue
+        filled = [it.slot_id for it in s.items]
+        removed = {r.slot_id: r for r in s.removed}
+        for slot_id in filled:
+            if filled.count(slot_id) > 1:
+                out.append(Violation("slot", s.order, slot_id, "slot filled twice"))
+                break
+        known = {slot.id for slot in slots}
+        for slot_id in set(filled) | set(removed):
+            if slot_id not in known:
+                out.append(Violation("slot", s.order, slot_id, "slot is not in the template"))
+        for slot in slots:
+            if slot.id in filled:
+                if slot.id in removed:
+                    out.append(Violation("slot", s.order, slot.id, "slot both filled and removed"))
+                continue
+            r = removed.get(slot.id)
+            if r is None:
+                out.append(
+                    Violation("slot", s.order, slot.id, "slot is neither filled nor removed")
+                )
+            elif slot.role.value == "finisher":
+                if r.reason not in REMOVE_REASONS_FINISHER:
+                    out.append(
+                        Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}")
+                    )
+            elif r.reason == "time_budget_trim" and not removable(slot):
+                out.append(
+                    Violation(
+                        "slot", s.order, slot.id, "the §4 reduction order never removes this slot"
+                    )
+                )
+            elif r.reason not in ("time_budget_trim", "no_candidate"):
+                out.append(Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}"))
+    return out
+
+
+def _time_budget_removable(ctx: RuleContext):
+    steps = [
+        s
+        for s in ctx.rules.session.reduction_order
+        if s.action == "remove" and ctx.goal_mode not in s.not_in_modes
+    ]
+
+    def removable(slot) -> bool:
+        return any(
+            (st.role is not None and st.role == slot.role)
+            or (st.pattern is not None and st.pattern == slot.pattern)
+            for st in steps
+        )
+
+    return removable
+
+
+# 3 ---------------------------------------------------------------------------------------
+
+
+def check_session_time(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Estimated session time ≤ max_session_min (recomputed, not taken from the plan)."""
+    out = []
+    budget = ctx.max_session_min * 60
+    for s in plan.sessions:
+        seconds = session_seconds(s.items, ctx.catalogue, ctx.rules)
+        if seconds > budget:
+            out.append(
+                Violation(
+                    "time", s.order, None, f"{seconds / 60:.1f} min > {ctx.max_session_min} min"
+                )
+            )
+    return out
+
+
+# 4 ---------------------------------------------------------------------------------------
+
+
+def check_volume(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Weekly sets per muscle ≤ the §6 maximum, mode caps respected."""
+    out = []
+    for muscle, sets in sorted(weekly_volume(plan.sessions, ctx).items()):
+        maximum = volume_maximum(ctx, muscle)
+        if sets > maximum + 1e-9:
+            out.append(Violation("volume", None, None, f"{muscle}: {sets:g} sets > {maximum:g}"))
+    return out
+
+
+# 5 ---------------------------------------------------------------------------------------
+
+
+def check_spacing(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """§7: no two sessions on consecutive days; at most sessions_per_week; dates in the week."""
+    out = []
+    if len(plan.sessions) > ctx.sessions_per_week:
+        out.append(
+            Violation(
+                "spacing",
+                None,
+                None,
+                f"{len(plan.sessions)} sessions > {ctx.sessions_per_week} per week",
+            )
+        )
+    week_end = plan.week_start + timedelta(days=6)
+    dates = sorted(s.date for s in plan.sessions)
+    for s in plan.sessions:
+        if not plan.week_start <= s.date <= week_end:
+            out.append(Violation("spacing", s.order, None, f"{s.date} is outside the week"))
+        if WEEKDAYS[s.date.weekday()] != s.weekday:
+            out.append(Violation("spacing", s.order, None, f"{s.date} is not a {s.weekday}"))
+    for a, b in zip(dates, dates[1:], strict=False):
+        if (b - a).days < 2:
+            out.append(Violation("spacing", None, None, f"sessions on {a} and {b} are too close"))
+    return out
+
+
+# 6 ---------------------------------------------------------------------------------------
+
+
+def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Main slots ≥ main_min_sets; sets / reps / RIR / rest within the §5 ranges (scaled by the
+    §9 modifier, minus one set per trim: §4 time budget, §6 volume limit)."""
+    out = []
+    fin = ctx.rules.session.finisher
+    for s in plan.sessions:
+        for it in s.items:
+            v = lambda msg, it=it, s=s: out.append(Violation("dose", s.order, it.slot_id, msg))  # noqa: E731
+            if it.role == "finisher":
+                work, rest = fin.formats.intervals.work, fin.formats.intervals.rest
+                if (it.seconds_min, it.seconds_max, it.rest_sec) != (work, work, rest):
+                    v(f"finisher must be {work} s work / {rest} s rest intervals")
+                total = it.sets * (work + rest)
+                if total not in fin.duration:
+                    v(f"finisher {total} s outside {fin.duration.min}-{fin.duration.max} s")
+                continue
+            dose = dose_for(ctx, it.dosing_profile) if it.dosing_profile else None
+            if dose is None:
+                v(f"no dose for profile {it.dosing_profile!r}")
+                continue
+            if it.role == "main" and it.sets < ctx.rules.session.main_min_sets:
+                v(f"main slot with {it.sets} sets < {ctx.rules.session.main_min_sets}")
+            allowed = sets_range(dose, it.role, plan.modifier, trims_of(it.reasons))
+            if it.sets not in allowed:
+                v(f"{it.sets} sets outside {allowed.min}-{allowed.max}")
+            ex = ctx.exercise(it.exercise_id)
+            if ex is not None and ex.measure == "seconds":
+                if dose.seconds is None or (it.seconds_min, it.seconds_max) != (
+                    dose.seconds.min,
+                    dose.seconds.max,
+                ):
+                    v("seconds do not match the dose")
+            elif dose.reps is None or (it.reps_min, it.reps_max) != (dose.reps.min, dose.reps.max):
+                v("reps do not match the dose")
+            rir = rir_range(dose, plan.modifier)
+            if (
+                it.rir_min is None
+                or it.rir_max is None
+                or not (rir.min <= it.rir_min <= it.rir_max <= rir.max)
+            ):
+                v(f"RIR {it.rir_min}-{it.rir_max} outside {rir.min}-{rir.max}")
+            if it.rest_sec not in dose.rest:
+                v(f"rest {it.rest_sec} s outside {dose.rest.min}-{dose.rest.max} s")
+    return out
+
+
+# 7 ---------------------------------------------------------------------------------------
+
+
+def check_loads(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Loads (and load hints) are in the achievable set for the exercise's load type."""
+    out = []
+    caps = ctx.capabilities
+    for s in plan.sessions:
+        for it in s.items:
+            ex = ctx.exercise(it.exercise_id)
+            if ex is None:
+                continue
+            loads = achievable_loads(caps, ex.load)
+            if ex.load not in LOADED:
+                if it.load_kg is not None or it.load_hint is not None:
+                    out.append(
+                        Violation("load", s.order, it.slot_id, f"no load for a {ex.load} exercise")
+                    )
+                continue
+            allowed = set(loads or [])
+            if it.load_hint is None:
+                out.append(
+                    Violation("load", s.order, it.slot_id, "loaded exercise without load hint")
+                )
+            elif it.load_hint.load_type != ex.load or not set(it.load_hint.loads_kg) <= allowed:
+                out.append(
+                    Violation("load", s.order, it.slot_id, "load hint outside the achievable loads")
+                )
+            if it.load_kg is not None and it.load_kg not in allowed:
+                out.append(
+                    Violation("load", s.order, it.slot_id, f"{it.load_kg} kg is not achievable")
+                )
+    return out
+
+
+# 8 ---------------------------------------------------------------------------------------
+
+
+def check_pain_flags(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """No exercise pain-flagged in the last 7 days (no session logs yet: the list is empty)."""
+    return [
+        Violation("pain", s.order, it.slot_id, f"{it.exercise_id} is pain-flagged")
+        for s in plan.sessions
+        for it in s.items
+        if it.exercise_id in ctx.pain_flagged
+    ]
+
+
+# 9 ---------------------------------------------------------------------------------------
+
+
+def check_rules_version(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """The rule set version (and hash) the plan was checked against is recorded on it."""
+    out = []
+    if plan.rules_version != ctx.rules.version or plan.rules_hash != ctx.rules.content_hash:
+        out.append(
+            Violation(
+                "rules_version",
+                None,
+                None,
+                f"plan made with rules {plan.rules_version} ({plan.rules_hash[:12]}), "
+                f"loaded {ctx.rules.version} ({ctx.rules.content_hash[:12]})",
+            )
+        )
+    return out
+
+
+# 10 --------------------------------------------------------------------------------------
+
+
+def check_support(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Exercises needing a support use one whose stability meets the minimum (§10.4)."""
+    out = []
+    order = list(Stability)
+    best = ctx.capabilities.support
+    for s in plan.sessions:
+        for it in s.items:
+            ex = ctx.exercise(it.exercise_id)
+            if ex is None or ex.support is None:
+                continue
+            if best is None or order.index(best) < order.index(ex.support):
+                out.append(
+                    Violation(
+                        "support",
+                        s.order,
+                        it.slot_id,
+                        f"{ex.id} needs {ex.support.value} support, setup has {best}",
+                    )
+                )
+    return out
+
+
+CHECKS: tuple[Check, ...] = (
+    check_exercises,
+    check_slots_filled,
+    check_session_time,
+    check_volume,
+    check_spacing,
+    check_dose,
+    check_loads,
+    check_pain_flags,
+    check_rules_version,
+    check_support,
+)
+
+
+def validate_plan(plan: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> list[Violation]:
+    ctx = context_for(plan, rules, catalogue)
+    out: list[Violation] = []
+    for check in CHECKS:
+        out += check(plan, ctx)
+    return out

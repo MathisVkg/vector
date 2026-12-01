@@ -1,0 +1,130 @@
+"""Plan storage: PlanDraft <-> rows, and the history a planner needs (previous plans)."""
+
+import uuid
+from datetime import date
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.planner.base import PreviousPlan, previous_from_draft
+from app.plans.schema import (
+    PlanDraft,
+    PlanInputs,
+    PlanItem,
+    PlanSession,
+    PlanWarning,
+    VolumeLine,
+    WeekModifier,
+)
+from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
+
+ITEM_FIELDS = tuple(PlanItem.model_fields)
+
+
+async def save_draft(session: AsyncSession, user_id: uuid.UUID, draft: PlanDraft) -> Plan:
+    """Store a validated draft (the caller commits)."""
+    plan = Plan(
+        user_id=user_id,
+        week_start=draft.week_start,
+        status="draft",
+        planner=draft.planner,
+        rules_version=draft.rules_version,
+        rules_hash=draft.rules_hash,
+        catalogue_hash=draft.catalogue_hash,
+        setup_id=draft.inputs.setup_id,
+        inputs=draft.inputs.model_dump(mode="json"),
+        modifier=draft.modifier.model_dump(mode="json") if draft.modifier else None,
+        volume={k: v.model_dump(mode="json") for k, v in draft.volume.items()},
+        warnings=[w.model_dump(mode="json") for w in draft.warnings],
+    )
+    session.add(plan)
+    await session.flush()
+    for s in draft.sessions:
+        row = PlanSessionRow(
+            plan_id=plan.id,
+            order=s.order,
+            date=s.date,
+            weekday=s.weekday,
+            template=s.template,
+            estimated_min=s.estimated_min,
+            removed=[r.model_dump(mode="json") for r in s.removed],
+        )
+        session.add(row)
+        await session.flush()
+        for it in s.items:
+            session.add(PlanItemRow(session_id=row.id, **item_columns(it)))
+    await session.flush()
+    return plan
+
+
+def item_columns(item: PlanItem) -> dict:
+    data = item.model_dump(mode="json")
+    return {k: data[k] for k in ITEM_FIELDS}
+
+
+async def plan_rows(
+    session: AsyncSession, plan: Plan
+) -> list[tuple[PlanSessionRow, list[PlanItemRow]]]:
+    sessions = (
+        await session.scalars(
+            select(PlanSessionRow)
+            .where(PlanSessionRow.plan_id == plan.id)
+            .order_by(PlanSessionRow.order)
+        )
+    ).all()
+    items = (
+        await session.scalars(
+            select(PlanItemRow)
+            .where(PlanItemRow.session_id.in_([s.id for s in sessions]))
+            .order_by(PlanItemRow.session_id, PlanItemRow.order, PlanItemRow.id)
+        )
+    ).all()
+    return [(s, [i for i in items if i.session_id == s.id]) for s in sessions]
+
+
+def row_item(row: PlanItemRow) -> PlanItem:
+    return PlanItem.model_validate({k: getattr(row, k) for k in ITEM_FIELDS})
+
+
+def to_draft(plan: Plan, rows: list[tuple[PlanSessionRow, list[PlanItemRow]]]) -> PlanDraft:
+    return PlanDraft(
+        week_start=plan.week_start,
+        planner=plan.planner,
+        rules_version=plan.rules_version,
+        rules_hash=plan.rules_hash,
+        catalogue_hash=plan.catalogue_hash,
+        inputs=PlanInputs.model_validate(plan.inputs),
+        modifier=WeekModifier.model_validate(plan.modifier) if plan.modifier else None,
+        sessions=[
+            PlanSession(
+                order=s.order,
+                date=s.date,
+                weekday=s.weekday,
+                template=s.template,
+                estimated_min=s.estimated_min,
+                items=[row_item(i) for i in items],
+                removed=s.removed,
+            )
+            for s, items in rows
+        ],
+        volume={k: VolumeLine.model_validate(v) for k, v in plan.volume.items()},
+        warnings=[PlanWarning.model_validate(w) for w in plan.warnings],
+    )
+
+
+async def previous_plans(
+    session: AsyncSession, user_id: uuid.UUID, before: date, limit: int = 8
+) -> tuple[PreviousPlan, ...]:
+    """Active plans of earlier weeks, newest first: the planner's history (no logs yet)."""
+    plans = (
+        await session.scalars(
+            select(Plan)
+            .where(Plan.user_id == user_id, Plan.status == "active", Plan.week_start < before)
+            .order_by(Plan.week_start.desc())
+            .limit(limit)
+        )
+    ).all()
+    out = []
+    for plan in plans:
+        out.append(previous_from_draft(to_draft(plan, await plan_rows(session, plan))))
+    return tuple(out)

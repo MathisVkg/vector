@@ -55,3 +55,11 @@ codes:
     key: reason.pattern_fallback
     meaning: slot filled from its fallback pattern (§2)
     sentence: Replaced with a similar exercise your equipment allows.
+  - code: user_swap
+    key: reason.user_swap
+    meaning: exercise changed by the user
+    sentence: Changed at your request.
+  - code: volume_limit
+    key: reason.volume_limit
+    meaning: sets reduced to stay within the weekly volume limits (§6)
+    sentence: Sets reduced to keep your weekly volume within a safe range.

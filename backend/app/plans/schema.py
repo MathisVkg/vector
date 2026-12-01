@@ -1,0 +1,152 @@
+"""The plan data model shared by planners, the validator and storage (architecture §2–§3).
+
+A plan is plain data: any planner (RulePlanner now, LLMPlanner later) produces it, the validator
+checks it, and the API stores and serves it. Nothing here depends on how it was made.
+"""
+
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.exercises.models import Load
+from app.rules.models import Stability
+
+Block = Literal["main", "accessory", "finisher"]
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+WEEKDAYS: tuple[Weekday, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+class Model(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Reason(Model):
+    """A reason code (rules §11) with its parameters, e.g. joint_friendly {joint: knee}."""
+
+    code: str
+    params: dict[str, str] = {}
+
+
+class Candidate(Model):
+    """One of the top candidates of a slot, with the weighted score and its parts (0..1)."""
+
+    exercise_id: str
+    score: float
+    parts: dict[str, float] = {}
+
+
+class LoadHint(Model):
+    """No load is prescribed without set logs: the achievable loads for the load type, and the
+    instruction to pick the heaviest one that leaves the target RIR at the top of the range."""
+
+    load_type: Load
+    loads_kg: list[float]
+
+
+class PlanItem(Model):
+    block: Block
+    order: int
+    slot_id: str
+    slot_pattern: str  # the template slot's pattern
+    pattern: str  # the exercise's pattern (differs after a fallback)
+    role: str
+    dosing_profile: str | None  # None for the finisher
+    exercise_id: str
+    sets: int = Field(ge=1)
+    reps_min: int | None = None
+    reps_max: int | None = None
+    seconds_min: int | None = None  # seconds-measured exercises; finisher work interval
+    seconds_max: int | None = None
+    rir_min: int | None = None
+    rir_max: int | None = None
+    rest_sec: int = Field(ge=0)
+    load_kg: float | None = None  # filled once set logs exist (progression, §8)
+    load_hint: LoadHint | None = None
+    reasons: list[Reason] = []
+    candidates: list[Candidate] = []
+
+
+class RemovedSlot(Model):
+    """A template slot without an item, and why (validator check 2)."""
+
+    slot_id: str
+    pattern: str
+    reason: Literal["time_budget_trim", "finisher_off", "finisher_no_time", "no_candidate"]
+
+
+class PlanSession(Model):
+    order: int
+    date: date
+    weekday: Weekday
+    template: str  # A / B
+    estimated_min: float
+    items: list[PlanItem]
+    removed: list[RemovedSlot] = []
+
+
+class WeekModifier(Model):
+    """§9: return after a break or deload. `sets_factor` scales the §5 set ranges."""
+
+    kind: Literal["return_from_break", "deload_week"]
+    reason_code: str
+    sets_factor: float = Field(gt=0, le=1)
+    rir_delta: int = 0  # return from break: RIR + delta
+    rir_fixed: int | None = None  # deload: fixed RIR
+    break_band: int | None = None  # index in deload.yaml return_after_break.bands
+    break_week: int | None = None  # week index within that band
+
+
+class VolumeLine(Model):
+    sets: float
+    minimum: int
+    target_min: int
+    target_max: int
+    maximum: int  # level maximum or a lower mode cap
+
+
+class PlanWarning(Model):
+    code: str
+    params: dict[str, str] = {}
+
+
+class Capabilities(Model):
+    """Snapshot of the setup capabilities the plan was made for (profiles.setups)."""
+
+    equipment: list[str]
+    support: Stability | None
+    dumbbell_pair: list[float] = []
+    dumbbell_single: list[float] = []
+    kettlebell: list[float] = []
+    barbell: list[float] = []
+
+
+class PlanInputs(Model):
+    """Everything the plan was generated from, so it can be re-validated later."""
+
+    goal_mode: str
+    level: str
+    sessions_per_week: int
+    max_session_min: int
+    finisher: str
+    days: list[Weekday]
+    layout_week: int  # 0 or 1 (weekly_layouts.weeks index)
+    days_since_last_session: int | None
+    limitations: dict[str, str] = {}  # joint -> mild / severe
+    prefs: dict[str, str] = {}
+    pain_flagged: list[str] = []  # no session logs yet: always empty (extension point)
+    setup_id: int | None = None
+    capabilities: Capabilities
+
+
+class PlanDraft(Model):
+    week_start: date
+    planner: str
+    rules_version: str
+    rules_hash: str
+    catalogue_hash: str
+    inputs: PlanInputs
+    modifier: WeekModifier | None = None
+    sessions: list[PlanSession]
+    volume: dict[str, VolumeLine] = {}
+    warnings: list[PlanWarning] = []

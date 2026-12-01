@@ -200,6 +200,7 @@ class LoadsRead(BaseModel):
     dumbbell_pair: list[float]
     dumbbell_single: list[float]
     kettlebell: list[float]
+    barbell: list[float] = []
 
 
 class Capabilities(BaseModel):

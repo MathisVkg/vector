@@ -1,0 +1,140 @@
+"""Planner interface (architecture §2): every planner turns a `PlanContext` into a `PlanDraft`.
+
+`RulePlanner` is deterministic and needs no LLM. A later `LLMPlanner` implements the same
+protocol; whatever produces the draft, the validator checks it before it is stored.
+"""
+
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from typing import Protocol
+
+from app.exercises.models import Catalogue
+from app.plans.schema import WEEKDAYS, Capabilities, PlanDraft, Weekday, WeekModifier
+from app.rules.models import GoalMode, Level, RuleSet
+
+
+class PlanRejected(Exception):
+    """The request can't produce a valid plan (e.g. the time budget is too short). Clean
+    rejection with a message key for the user, never a half-valid plan."""
+
+    def __init__(self, code: str, message_key: str, params: dict[str, str] | None = None):
+        self.code = code
+        self.message_key = message_key
+        self.params = params or {}
+        super().__init__(f"{code}: {message_key} {self.params}")
+
+
+class InvalidRequest(ValueError):
+    """Bad request options (e.g. days that break the spacing rules)."""
+
+    def __init__(self, field: str, message: str):
+        self.field = field
+        self.message = message
+        super().__init__(f"{field}: {message}")
+
+
+@dataclass(frozen=True)
+class PlanRequest:
+    """Request options with the profile defaults already applied (see `resolve_request`)."""
+
+    week_start: date
+    goal_mode: GoalMode
+    sessions_per_week: int
+    max_session_min: int
+    days: tuple[Weekday, ...]
+    days_since_last_session: int | None  # None = unknown
+
+
+@dataclass(frozen=True)
+class ProfileInputs:
+    level: Level
+    finisher: str  # auto / always / off
+
+
+@dataclass(frozen=True)
+class PreviousPlan:
+    """What the planner uses from an earlier active plan (the only history before set logs)."""
+
+    week_start: date
+    layout_week: int
+    modifier: WeekModifier | None
+    slots: dict[str, str]  # slot id -> exercise id (first session using the slot)
+    exercises: frozenset[str]
+    last_session_date: date
+
+
+@dataclass(frozen=True)
+class PlanContext:
+    rules: RuleSet
+    catalogue: Catalogue
+    profile: ProfileInputs
+    request: PlanRequest
+    capabilities: Capabilities
+    setup_id: int | None = None
+    limitations: dict[str, str] = field(default_factory=dict)  # joint -> mild / severe
+    prefs: dict[str, str] = field(default_factory=dict)  # exercise id -> like / dislike
+    previous: tuple[PreviousPlan, ...] = ()  # newest first, all before `request.week_start`
+    pain_flagged: frozenset[str] = frozenset()  # extension point: from session logs (§7)
+
+
+class Planner(Protocol):
+    name: str
+
+    def plan_week(self, ctx: PlanContext) -> PlanDraft: ...
+
+
+# --- request defaults ----------------------------------------------------------------------
+
+
+def default_week_start(today: date) -> date:
+    """Next Monday, or today when today is a Monday."""
+    return today + timedelta(days=(7 - today.weekday()) % 7)
+
+
+def default_days(rules: RuleSet, sessions_per_week: int) -> tuple[Weekday, ...]:
+    layout = rules.templates.weekly_layouts.get(sessions_per_week)
+    if layout is None or not layout.example_days:
+        raise InvalidRequest("sessions_per_week", "no weekly layout for this number of sessions")
+    return tuple(layout.example_days)
+
+
+def check_days(
+    rules: RuleSet, sessions_per_week: int, days: tuple[str, ...]
+) -> tuple[Weekday, ...]:
+    """Validate request days against the layout and §7 spacing. Returns them in week order."""
+    layout = rules.templates.weekly_layouts.get(sessions_per_week)
+    if layout is None:
+        raise InvalidRequest("sessions_per_week", "no weekly layout for this number of sessions")
+    unknown = [d for d in days if d not in WEEKDAYS]
+    if unknown:
+        raise InvalidRequest("days", f"unknown weekdays {unknown}")
+    if len(set(days)) != len(days):
+        raise InvalidRequest("days", "a weekday is listed twice")
+    if len(days) != sessions_per_week:
+        raise InvalidRequest("days", f"pick exactly {sessions_per_week} days")
+    ordered = tuple(sorted(days, key=WEEKDAYS.index))
+    gap = layout.min_rest_days_between + 1
+    for a, b in zip(ordered, ordered[1:], strict=False):
+        if WEEKDAYS.index(b) - WEEKDAYS.index(a) < gap:
+            raise InvalidRequest(
+                "days",
+                f"{a} and {b} are too close: at least {layout.min_rest_days_between} rest "
+                "day(s) between sessions (rules §3.2, §7)",
+            )
+    return ordered  # type: ignore[return-value]
+
+
+def previous_from_draft(draft) -> PreviousPlan:
+    """The history view of an earlier plan (`PlanDraft`)."""
+    slots: dict[str, str] = {}
+    for session in sorted(draft.sessions, key=lambda s: s.order):
+        for item in session.items:
+            slots.setdefault(item.slot_id, item.exercise_id)
+    return PreviousPlan(
+        week_start=draft.week_start,
+        layout_week=draft.inputs.layout_week,
+        modifier=draft.modifier,
+        slots=slots,
+        exercises=frozenset(slots.values()),
+        last_session_date=max((s.date for s in draft.sessions), default=draft.week_start),
+    )

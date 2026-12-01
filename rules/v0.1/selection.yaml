@@ -33,6 +33,31 @@ scoring:
   candidates_per_slot: 3        # top 3 go to LLM #2
   candidates_when_llm_off: 1    # top 1 is used directly
 
+# §10.2 – load fit (score 0..1).
+# HEURISTIC: first estimates, to be tuned once set logs exist. Not derived from data yet.
+load_fit:
+  # Loaded exercises (dumbbell, kettlebell, barbell) in these roles: score =
+  # min(1, effective_max / min_useful_kg), effective_max = best achievable load for the load
+  # type (pair max for dumbbell_pair, single max for dumbbell_single, heaviest kettlebell /
+  # barbell), x unilateral_factor for one-sided exercises. Loaded exercises in other roles, or
+  # of a pattern not listed below, are scored like bodyweight exercises (target difficulty).
+  loaded_roles: [main, secondary]
+  unilateral_factor: 1.5
+  # Load per hand (kg) below which the target reps at the target RIR are out of reach.
+  min_useful_kg:
+    squat:  { beginner: 8, intermediate: 16 }
+    hinge:  { beginner: 8, intermediate: 16 }
+    lunge:  { beginner: 5, intermediate: 10 }
+    h_push: { beginner: 6, intermediate: 12 }
+    v_push: { beginner: 4, intermediate: 8 }
+    h_pull: { beginner: 6, intermediate: 12 }
+  # Bodyweight exercises, load `none` (e.g. ab wheel) and loaded exercises outside the table:
+  # score = 1 - |difficulty - target| / difficulty_span
+  bodyweight_target_difficulty:
+    main:  { beginner: 2, intermediate: 3 }
+    other: { beginner: 1, intermediate: 2 }   # secondary, accessory (shoulder, core)
+  difficulty_span: 4
+
 # §10.3 – substitution
 substitution:
   same_pattern: true
