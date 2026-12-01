@@ -143,6 +143,8 @@ class BarbellDetails(Strict):
 
 class SupportDetails(Strict):
     stability: Stability
+    # what it is, e.g. "Sofa extension" or "Chair" (shown in the setup and in capabilities)
+    label: str | None = Field(default=None, min_length=1, max_length=40)
 
 
 class NoDetails(Strict):
@@ -203,11 +205,17 @@ class LoadsRead(BaseModel):
     barbell: list[float] = []
 
 
+class SupportRead(BaseModel):
+    stability: Stability
+    label: str | None = None
+
+
 class Capabilities(BaseModel):
     setup_id: int
     name: str
     equipment: list[str]  # available equipment ids (incl. `support` when a support exists)
     support: Stability | None  # best support stability, None without a support
+    supports: list[SupportRead] = []  # every support with its stability and label
     loads: LoadsRead
 
 

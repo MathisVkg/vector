@@ -1,18 +1,28 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { ChevronLeft, Pencil, Plus, X } from '@lucide/svelte';
 	import { ApiError, api } from '#lib/api/client.js';
 	import type { Capabilities, LoadsRead, Stability } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
+	import Sheet from '#lib/components/ui/Sheet.svelte';
+	import Toast from '#lib/components/ui/Toast.svelte';
+	import { applyPreset, DEFAULT_FILTERS, filterExercises } from '#lib/exercises/filters.js';
 	import { equipmentLabel, stabilityLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
+		SUPPORT_LABEL_MAX,
 		addable,
 		dumbbellDetails,
 		itemFromApi,
 		itemToApi,
 		newItem,
 		newPlate,
+		parseNumber,
 		type ItemErrors,
 		type ItemForm
 	} from '#lib/setups/items.js';
@@ -20,7 +30,10 @@
 
 	let { data }: PageProps = $props();
 
-	const STABILITIES: Stability[] = ['low', 'medium', 'high'];
+	const STABILITY_OPTIONS: { value: Stability; label: string }[] = (
+		['low', 'medium', 'high'] as const
+	).map((s) => ({ value: s, label: stabilityLabel(s) }));
+	const DETAILED = new Set(['dumbbell', 'kettlebell', 'barbell', 'support']);
 
 	function initialItems(): ItemForm[] {
 		return data.setup.ok ? data.setup.data.items.map(itemFromApi) : [];
@@ -28,34 +41,76 @@
 
 	let items = $state<ItemForm[]>(initialItems());
 	let errors = $state<ItemErrors[]>([]);
+	let dirty = $state(false);
 	let saving = $state(false);
-	let saved = $state(false);
 	let saveError = $state<string | null>(null);
-	let pick = $state('');
+	let toast = $state<string | null>(null);
 	let caps = $state<Capabilities | null>(null);
+	let adding = $state(false);
+	let editing = $state<number | null>(null); // index of the item in the details sheet
+	let editOpen = $state(false);
 
 	const capabilities = $derived(caps ?? (data.capabilities.ok ? data.capabilities.data : null));
 	const vocab = $derived(data.catalogue.ok ? data.catalogue.data.vocab : null);
 	const choices = $derived(vocab ? addable(Object.keys(vocab.equipment), items) : []);
+	const possible = $derived(
+		data.exercises.ok && capabilities
+			? filterExercises(data.exercises.data, applyPreset(DEFAULT_FILTERS, 'mine', capabilities))
+					.length
+			: null
+	);
+	const dumbbellIndex = $derived(items.findIndex((i) => i.equipment_id === 'dumbbell'));
+	const supports = $derived(
+		items.map((it, i) => ({ it, i })).filter(({ it }) => it.equipment_id === 'support')
+	);
+	const others = $derived(
+		items
+			.map((it, i) => ({ it, i }))
+			.filter(({ it }) => it.equipment_id !== 'support' && it.equipment_id !== 'dumbbell')
+	);
+	const editItem = $derived(editing !== null ? items[editing] : null);
 
-	function add() {
-		if (!pick) return;
-		items.push(newItem(pick));
-		pick = '';
-		saved = false;
+	function changed() {
+		dirty = true;
+	}
+
+	function add(id: string) {
+		items.push(newItem(id));
+		adding = false;
+		changed();
+		if (DETAILED.has(id) && id !== 'support') openEdit(items.length - 1);
 	}
 
 	function remove(index: number) {
 		items.splice(index, 1);
-		saved = false;
+		if (editing === index) editOpen = false;
+		changed();
+	}
+
+	function openEdit(index: number) {
+		editing = index;
+		editOpen = true;
+	}
+
+	function removePlate(item: ItemForm, row: number) {
+		item.plates.splice(row, 1);
+		changed();
+	}
+
+	function addPlate(item: ItemForm) {
+		item.plates.push(newPlate());
+		changed();
 	}
 
 	async function save() {
 		saveError = null;
 		const results = items.map(itemToApi);
 		errors = results.map((r) => r.errors);
-		if (results.some((r) => r.item === null)) {
+		const firstBad = results.findIndex((r) => r.item === null);
+		if (firstBad >= 0) {
 			saveError = m.setups_fix_fields();
+			const id = items[firstBad].equipment_id;
+			if (id !== 'support' && DETAILED.has(id)) openEdit(firstBad);
 			return;
 		}
 		saving = true;
@@ -65,7 +120,8 @@
 				results.map((r) => r.item!)
 			);
 			caps = await api.capabilities(data.id);
-			saved = true;
+			dirty = false;
+			toast = m.common_saved();
 			await invalidate('app:setups');
 		} catch (err) {
 			saveError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
@@ -78,22 +134,38 @@
 		return errors[index]?.fields.includes(field) ?? false;
 	}
 
-	function badPlate(index: number, row: number): boolean {
-		return errors[index]?.plateRows.includes(row) ?? false;
+	function kg(n: number): string {
+		return `${n} kg`;
 	}
 
-	// --- live preview of the dumbbell loads (same calculation as the backend) ---------------
+	function plateTiles(it: ItemForm): string[] {
+		return it.plates
+			.filter((p) => parseNumber(p.kg) !== null && parseNumber(p.count) !== null)
+			.map((p) => `${p.count} × ${parseNumber(p.kg)} kg`);
+	}
+
+	function summary(it: ItemForm): string {
+		if (it.equipment_id === 'kettlebell')
+			return it.weights ? `${it.weights} kg` : m.setups_tap_to_edit();
+		if (it.equipment_id === 'barbell')
+			return it.barKg ? m.setups_bar_summary({ kg: it.barKg }) : m.setups_tap_to_edit();
+		return Number(it.quantity) > 1 ? `× ${it.quantity}` : '';
+	}
+
+	function supportName(it: ItemForm): string {
+		return it.label.trim() || equipmentLabel('support');
+	}
+
+	// --- live preview of the dumbbell loads while editing ---------------------------------
 	let preview = $state<LoadsRead | null>(null);
-	let previewError = $state(false);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 
 	$effect(() => {
-		const dumbbell = items.find((i) => i.equipment_id === 'dumbbell');
+		const dumbbell = editItem?.equipment_id === 'dumbbell' ? editItem : null;
 		if (!dumbbell) {
 			preview = null;
 			return;
 		}
-		// Read every field, so the effect re-runs on each change.
 		const snapshot = $state.snapshot(dumbbell);
 		const { details } = dumbbellDetails(snapshot);
 		const quantity = Number(snapshot.quantity);
@@ -104,174 +176,284 @@
 		}
 		timer = setTimeout(() => {
 			api.previewDumbbell(quantity, details).then(
-				(loads) => {
-					preview = loads;
-					previewError = false;
-				},
-				() => (previewError = true)
+				(loads) => (preview = loads),
+				() => (preview = null)
 			);
 		}, 300);
 		return () => clearTimeout(timer);
 	});
-
-	function kgList(loads: number[]): string {
-		return loads.length ? loads.map((l) => l.toFixed(2)).join(' · ') : '–';
-	}
 </script>
 
-<p><a href={resolve('/setups')}>← {m.setups_title()}</a></p>
+<a class="back" href={resolve('/setups')}><ChevronLeft aria-hidden="true" />{m.setups_title()}</a>
 
 {#if !data.setup.ok}
 	<ErrorBox error={data.setup.error} />
 {:else}
-	<h1>{data.setup.data.name}</h1>
-	{#if data.setup.data.is_active}<p><span class="badge ok">{m.setups_active()}</span></p>{/if}
+	<header class="head">
+		<div class="row">
+			<h1>{data.setup.data.name}</h1>
+			{#if data.setup.data.is_active}<Badge tone="accent">{m.setups_active()}</Badge>{/if}
+		</div>
+		{#if possible !== null}
+			<p class="muted">{m.setups_possible({ n: String(possible) })}</p>
+		{/if}
+	</header>
 
 	{#if !data.catalogue.ok}<ErrorBox error={data.catalogue.error} />{/if}
 
-	<section class="card">
-		<h2>{m.setups_items()}</h2>
-		{#if items.length === 0}<p class="muted">{m.setups_empty()}</p>{/if}
-
-		{#each items as item, i (i)}
-			<div class="item">
-				<div class="item-head">
-					<strong>{equipmentLabel(item.equipment_id)}</strong>
-					<button type="button" class="danger small-btn" onclick={() => remove(i)}>
-						{m.common_remove()}
+	<div class="stack">
+		{#if dumbbellIndex >= 0}
+			{@const db = items[dumbbellIndex]}
+			<section class="box">
+				<div class="box-head">
+					<h2 class="title">{equipmentLabel('dumbbell')}</h2>
+					<span class="muted small">
+						{m.setups_handles({ n: db.quantity, kg: db.handle || '–' })}
+					</span>
+					<IconButton label={m.setups_edit_dumbbells()} onclick={() => openEdit(dumbbellIndex)}>
+						<Pencil aria-hidden="true" />
+					</IconButton>
+					<IconButton
+						label={m.setups_remove({ name: equipmentLabel('dumbbell') })}
+						onclick={() => remove(dumbbellIndex)}
+					>
+						<X aria-hidden="true" />
+					</IconButton>
+				</div>
+				<div class="tiles">
+					{#each plateTiles(db) as tile, i (i)}
+						<div class="tile"><b>{tile}</b><span>{m.setups_plates()}</span></div>
+					{/each}
+					<button
+						type="button"
+						class="tile add"
+						aria-label={m.setups_add_plate()}
+						onclick={() => openEdit(dumbbellIndex)}
+					>
+						<Plus aria-hidden="true" />
 					</button>
 				</div>
-				{#if vocab}<p class="muted small">{vocab.equipment[item.equipment_id]}</p>{/if}
+				{#if capabilities && !dirty}
+					<div class="loads">
+						<span class="muted small">{m.setups_pair()}</span>
+						<div class="pair">
+							{#each capabilities.loads.dumbbell_pair as l (l)}<span>{l}</span>{/each}
+						</div>
+						{#if capabilities.loads.dumbbell_single.length}
+							<span class="muted small">
+								{m.setups_single_max({
+									kg: String(Math.max(...capabilities.loads.dumbbell_single))
+								})}
+							</span>
+							<div class="single-bar" aria-hidden="true"></div>
+						{/if}
+					</div>
+				{:else if dirty}
+					<p class="muted small">{m.setups_save_to_update()}</p>
+				{/if}
+			</section>
+		{/if}
 
+		{#each others as { it, i } (i)}
+			<div class="row-item" class:invalid={errors[i]?.fields.length}>
+				<span class="dot" aria-hidden="true"></span>
+				<span class="name">{equipmentLabel(it.equipment_id)}</span>
+				<span class="muted small">{summary(it)}</span>
+				{#if DETAILED.has(it.equipment_id)}
+					<IconButton
+						label={m.setups_edit({ name: equipmentLabel(it.equipment_id) })}
+						onclick={() => openEdit(i)}
+					>
+						<Pencil aria-hidden="true" />
+					</IconButton>
+				{/if}
+				<IconButton
+					label={m.setups_remove({ name: equipmentLabel(it.equipment_id) })}
+					onclick={() => remove(i)}
+				>
+					<X aria-hidden="true" />
+				</IconButton>
+			</div>
+		{/each}
+
+		{#if supports.length}
+			<section class="box">
+				<h2 class="title">{m.setups_supports()}</h2>
+				<p class="muted small">{m.setups_stability_help()}</p>
+				{#each supports as { it, i } (i)}
+					<div class="support">
+						<div class="support-head">
+							<label class="grow">
+								<span class="visually-hidden">{m.setups_support_label()}</span>
+								<input
+									type="text"
+									maxlength={SUPPORT_LABEL_MAX}
+									placeholder={m.setups_support_label_placeholder()}
+									class:bad={bad(i, 'label')}
+									bind:value={it.label}
+									oninput={changed}
+								/>
+							</label>
+							<IconButton
+								label={m.setups_remove({ name: supportName(it) })}
+								onclick={() => remove(i)}
+							>
+								<X aria-hidden="true" />
+							</IconButton>
+						</div>
+						<SegmentedControl
+							label={m.setups_stability_of({ name: supportName(it) })}
+							options={STABILITY_OPTIONS}
+							bind:value={it.stability}
+							onchange={changed}
+						/>
+					</div>
+				{/each}
+			</section>
+		{/if}
+
+		<button
+			type="button"
+			class="add-equipment"
+			onclick={() => (adding = true)}
+			disabled={!choices.length}
+		>
+			<Plus aria-hidden="true" />{m.setups_add_item()}
+		</button>
+
+		{#if saveError}<p class="form-error" role="alert">{saveError}</p>{/if}
+		<div class="save-bar">
+			<Button variant="primary" block onclick={save} disabled={saving || !dirty}>
+				{dirty ? m.setups_save_changes() : m.setups_saved_state()}
+			</Button>
+		</div>
+	</div>
+
+	<Sheet bind:open={adding} title={m.setups_add_item()}>
+		<ul class="pick">
+			{#each choices as id (id)}
+				<li>
+					<button type="button" onclick={() => add(id)}>
+						<span class="name">{equipmentLabel(id)}</span>
+						{#if vocab}<span class="muted small">{vocab.equipment[id]}</span>{/if}
+					</button>
+				</li>
+			{/each}
+		</ul>
+	</Sheet>
+
+	<Sheet bind:open={editOpen} title={editItem ? equipmentLabel(editItem.equipment_id) : ''}>
+		{#if editItem && editing !== null}
+			{@const it = editItem}
+			{@const idx = editing}
+			<div class="edit">
 				<div class="fields-row">
-					{#if item.equipment_id !== 'support'}
-						<label class:invalid={bad(i, 'quantity')}>
+					{#if it.equipment_id !== 'barbell'}
+						<label class:invalid={bad(idx, 'quantity')}>
 							<span>{m.setups_quantity()}</span>
-							<input type="text" inputmode="numeric" bind:value={item.quantity} />
+							<input type="text" inputmode="numeric" bind:value={it.quantity} oninput={changed} />
 						</label>
 					{/if}
-
-					{#if item.equipment_id === 'support'}
-						<label>
-							<span>{m.setups_stability()}</span>
-							<select bind:value={item.stability}>
-								{#each STABILITIES as s (s)}
-									<option value={s}>{stabilityLabel(s)}</option>
-								{/each}
-							</select>
-						</label>
-						<p class="muted small help">{m.setups_stability_help()}</p>
-					{/if}
-
-					{#if item.equipment_id === 'dumbbell'}
-						<label class:invalid={bad(i, 'handle')}>
+					{#if it.equipment_id === 'dumbbell'}
+						<label class:invalid={bad(idx, 'handle')}>
 							<span>{m.setups_handle_kg()}</span>
-							<input type="text" inputmode="decimal" bind:value={item.handle} placeholder="1.65" />
+							<input
+								type="text"
+								inputmode="decimal"
+								placeholder="1.65"
+								bind:value={it.handle}
+								oninput={changed}
+							/>
 						</label>
-						<label class:invalid={bad(i, 'maxPerSide')}>
+						<label class:invalid={bad(idx, 'maxPerSide')}>
 							<span>{m.setups_max_per_side()}</span>
-							<input type="text" inputmode="numeric" bind:value={item.maxPerSide} />
+							<input type="text" inputmode="numeric" bind:value={it.maxPerSide} oninput={changed} />
 						</label>
 					{/if}
-
-					{#if item.equipment_id === 'barbell'}
-						<label class:invalid={bad(i, 'barKg')}>
+					{#if it.equipment_id === 'barbell'}
+						<label class:invalid={bad(idx, 'barKg')}>
 							<span>{m.setups_bar_kg()}</span>
-							<input type="text" inputmode="decimal" bind:value={item.barKg} placeholder="20" />
+							<input
+								type="text"
+								inputmode="decimal"
+								placeholder="20"
+								bind:value={it.barKg}
+								oninput={changed}
+							/>
 						</label>
 					{/if}
-
-					{#if item.equipment_id === 'kettlebell'}
-						<label class="grow" class:invalid={bad(i, 'weights')}>
+					{#if it.equipment_id === 'kettlebell'}
+						<label class="grow" class:invalid={bad(idx, 'weights')}>
 							<span>{m.setups_weights()}</span>
-							<input type="text" bind:value={item.weights} placeholder="8 12 16" />
+							<input type="text" placeholder="8 12 16" bind:value={it.weights} oninput={changed} />
 							<small class="muted">{m.setups_weights_help()}</small>
 						</label>
 					{/if}
 				</div>
 
-				{#if item.equipment_id === 'dumbbell' || item.equipment_id === 'barbell'}
-					<table class="plates">
-						<thead>
-							<tr>
-								<th>{m.setups_plate_kg()}</th>
-								<th>{m.setups_plate_count()}</th>
-								<th><span class="visually-hidden">{m.common_remove()}</span></th>
-							</tr>
-						</thead>
-						<tbody>
-							{#each item.plates as plate, r (r)}
-								<tr class:invalid={badPlate(i, r)}>
-									<td>
-										<input type="text" inputmode="decimal" bind:value={plate.kg} placeholder="1" />
-									</td>
-									<td>
-										<input
-											type="text"
-											inputmode="numeric"
-											bind:value={plate.count}
-											placeholder="8"
-										/>
-									</td>
-									<td>
-										<button
-											type="button"
-											class="small-btn"
-											aria-label={m.common_remove()}
-											onclick={() => item.plates.splice(r, 1)}
-										>
-											×
-										</button>
-									</td>
-								</tr>
-							{/each}
-						</tbody>
-					</table>
-					<button type="button" class="small-btn" onclick={() => item.plates.push(newPlate())}>
-						+ {m.setups_add_plate()}
-					</button>
-					<p class="muted small">{m.setups_plates_help()}</p>
+				{#if it.equipment_id === 'dumbbell' || it.equipment_id === 'barbell'}
+					<fieldset>
+						<legend>{m.setups_plates()}</legend>
+						{#each it.plates as plate, r (r)}
+							<div class="plate" class:invalid={errors[idx]?.plateRows.includes(r)}>
+								<label>
+									<span class="visually-hidden">{m.setups_plate_count()}</span>
+									<input
+										type="text"
+										inputmode="numeric"
+										placeholder="8"
+										bind:value={plate.count}
+										oninput={changed}
+									/>
+								</label>
+								<span aria-hidden="true">×</span>
+								<label>
+									<span class="visually-hidden">{m.setups_plate_kg()}</span>
+									<input
+										type="text"
+										inputmode="decimal"
+										placeholder="1"
+										bind:value={plate.kg}
+										oninput={changed}
+									/>
+								</label>
+								<span>kg</span>
+								<IconButton label={m.common_remove()} onclick={() => removePlate(it, r)}>
+									<X aria-hidden="true" />
+								</IconButton>
+							</div>
+						{/each}
+						<Button onclick={() => addPlate(it)}>
+							<Plus aria-hidden="true" size={16} />{m.setups_add_plate()}
+						</Button>
+						<p class="muted small">{m.setups_plates_help()}</p>
+					</fieldset>
 				{/if}
 
-				{#if item.equipment_id === 'dumbbell'}
+				{#if it.equipment_id === 'dumbbell'}
 					<div class="preview" aria-live="polite">
-						<strong>{m.setups_preview()}</strong>
+						<span class="eyebrow">{m.setups_preview()}</span>
 						{#if preview}
-							<p>{m.setups_pair()}: {kgList(preview.dumbbell_pair)} kg</p>
-							<p>{m.setups_single()}: {kgList(preview.dumbbell_single)} kg</p>
-						{:else if previewError}
-							<p class="muted small">{m.setups_preview_error()}</p>
+							<p>{m.setups_pair()}: {preview.dumbbell_pair.map(kg).join(' · ') || '–'}</p>
+							<p>
+								{m.setups_single()}:
+								{preview.dumbbell_single.length
+									? `${preview.dumbbell_single[0]} → ${Math.max(...preview.dumbbell_single)} kg`
+									: '–'}
+							</p>
 						{:else}
 							<p class="muted small">{m.setups_preview_waiting()}</p>
 						{/if}
 					</div>
 				{/if}
 			</div>
-		{/each}
+		{/if}
+		{#snippet footer()}
+			<Button variant="primary" onclick={() => (editOpen = false)}>{m.common_done()}</Button>
+		{/snippet}
+	</Sheet>
 
-		<div class="add">
-			<label class="grow">
-				<span>{m.setups_add_item()}</span>
-				<select bind:value={pick}>
-					<option value="">{m.setups_pick()}</option>
-					{#each choices as id (id)}
-						<option value={id}>{equipmentLabel(id)}</option>
-					{/each}
-				</select>
-			</label>
-			<button type="button" onclick={add} disabled={!pick}>{m.common_add()}</button>
-		</div>
-
-		{#if saveError}<p class="form-error" role="alert">{saveError}</p>{/if}
-		<div class="save">
-			<button type="button" class="primary" onclick={save} disabled={saving}>
-				{m.common_save()}
-			</button>
-			{#if saved}<span class="ok-text">✓ {m.common_saved()}</span>{/if}
-		</div>
-	</section>
-
-	<section class="card">
+	<section class="caps">
 		<h2>{m.setups_capabilities()}</h2>
 		{#if capabilities}
 			<dl class="fields">
@@ -282,14 +464,21 @@
 						: m.common_none()}
 				</dd>
 				<dt>{m.ex_support()}</dt>
-				<dd>{capabilities.support ? stabilityLabel(capabilities.support) : m.common_none()}</dd>
-				<dt>{m.setups_pair()}</dt>
-				<dd>{kgList(capabilities.loads.dumbbell_pair)} kg</dd>
-				<dt>{m.setups_single()}</dt>
-				<dd>{kgList(capabilities.loads.dumbbell_single)} kg</dd>
+				<dd>
+					{#if capabilities.supports.length}
+						{capabilities.supports
+							.map(
+								(s) =>
+									`${s.label ?? equipmentLabel('support')} (${stabilityLabel(s.stability).toLowerCase()})`
+							)
+							.join(', ')}
+					{:else}
+						{m.common_none()}
+					{/if}
+				</dd>
 				{#if capabilities.loads.kettlebell.length}
-					<dt>{m.equipment_kettlebell()}</dt>
-					<dd>{kgList(capabilities.loads.kettlebell)} kg</dd>
+					<dt>{equipmentLabel('kettlebell')}</dt>
+					<dd>{capabilities.loads.kettlebell.map(kg).join(', ')}</dd>
 				{/if}
 			</dl>
 			<p class="muted small">{m.setups_capabilities_help()}</p>
@@ -299,83 +488,274 @@
 	</section>
 {/if}
 
+<Toast bind:message={toast} />
+
 <style>
-	.item {
-		border-top: 1px solid var(--border);
-		padding: 0.75rem 0;
+	.back {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: var(--touch);
+		color: var(--text-2);
+		text-decoration: none;
+		font-size: 14px;
 	}
 
-	.item-head {
+	.back :global(svg) {
+		width: 16px;
+		height: 16px;
+	}
+
+	.head {
+		margin-bottom: var(--space-4);
+	}
+
+	.head h1 {
+		margin: 0;
+	}
+
+	.head p {
+		margin: 6px 0 0;
+	}
+
+	.box {
+		padding: 14px;
+		border-radius: 16px;
+		background: var(--surface);
+		border: 1px solid var(--border);
 		display: flex;
-		justify-content: space-between;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.box-head {
+		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-2);
+	}
+
+	.title {
+		margin: 0;
+		font: 600 16px var(--font);
+		letter-spacing: 0;
+		flex: 1;
+	}
+
+	.tiles {
+		display: flex;
+		gap: var(--space-2);
+		flex-wrap: wrap;
+	}
+
+	.tile {
+		flex: 1 1 7rem;
+		padding: 10px;
+		border-radius: 10px;
+		background: var(--surface-sunken);
+		text-align: center;
+		display: flex;
+		flex-direction: column;
+	}
+
+	.tile b {
+		font: 700 22px var(--font-display);
+	}
+
+	.tile span {
+		font-size: 12px;
+		color: var(--muted);
+	}
+
+	.tile.add {
+		flex: 0 0 48px;
+		min-height: 56px;
+		border: 1px dashed var(--border-strong);
+		background: transparent;
+		color: var(--text-2);
+		align-items: center;
+		justify-content: center;
+		padding: 0;
+	}
+
+	.loads {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.pair {
+		display: flex;
+		gap: 4px;
+	}
+
+	.pair span {
+		flex: 1;
+		padding: 6px 0;
+		border-radius: var(--radius-small);
+		background: var(--surface-2);
+		font-size: 12px;
+		text-align: center;
+	}
+
+	.single-bar {
+		height: 8px;
+		border-radius: 4px;
+		background: var(--accent);
+	}
+
+	.row-item {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: 6px 6px 6px 14px;
+		border-radius: 14px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+	}
+
+	.row-item.invalid {
+		border-color: var(--danger);
+	}
+
+	.dot {
+		width: 10px;
+		height: 10px;
+		border-radius: 50%;
+		background: var(--accent);
+		flex: none;
+	}
+
+	.row-item .name {
+		flex: 1;
+		font-size: 16px;
+		font-weight: 500;
+	}
+
+	.support {
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.support + .support {
+		border-top: 1px solid var(--border-subtle);
+		padding-top: var(--space-3);
+	}
+
+	.support-head {
+		display: flex;
+		gap: var(--space-2);
+		align-items: center;
+	}
+
+	input.bad,
+	.invalid input {
+		border-color: var(--danger);
+	}
+
+	.add-equipment {
+		min-height: 48px;
+		border: 1px dashed var(--border-strong);
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-2);
+		font-weight: 600;
+	}
+
+	.add-equipment :global(svg) {
+		width: 18px;
+		height: 18px;
+	}
+
+	.save-bar {
+		position: sticky;
+		bottom: calc(var(--tabbar-offset, 0px) + var(--space-3));
+		z-index: 5;
+	}
+
+	.pick {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 6px;
+	}
+
+	.pick button {
+		width: 100%;
+		text-align: left;
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 2px;
+		padding: var(--space-3) 14px;
+		border-radius: 14px;
+		background: var(--surface-2);
+		border-color: transparent;
+	}
+
+	.pick .name {
+		font-weight: 600;
+	}
+
+	.edit {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
 	}
 
 	.fields-row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem 1rem;
-		align-items: flex-end;
+		gap: var(--space-3);
 	}
 
 	.fields-row label {
 		display: flex;
 		flex-direction: column;
-		gap: 0.2rem;
-		min-width: 8rem;
+		gap: var(--space-1);
+		flex: 1 1 8rem;
 	}
 
-	.help {
-		flex-basis: 100%;
-		margin: 0;
-	}
-
-	.plates {
-		width: auto;
-		margin: 0.5rem 0;
-	}
-
-	.plates td,
-	.plates th {
-		padding: 0.2rem 0.4rem 0.2rem 0;
+	fieldset {
 		border: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 	}
 
-	.plates input {
-		width: 6rem;
+	legend {
+		font-weight: 600;
+		font-size: 0.85rem;
+		color: var(--text-2);
+		margin-bottom: var(--space-2);
 	}
 
-	.invalid input,
-	label.invalid input {
-		border-color: var(--danger);
-		background: var(--danger-soft);
+	.plate {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.plate label {
+		flex: 1;
 	}
 
 	.preview {
-		background: var(--accent-soft);
-		border-radius: var(--radius);
-		padding: 0.5rem 0.75rem;
-		margin-top: 0.5rem;
+		padding: var(--space-3) 14px;
+		border-radius: var(--radius-control);
+		background: var(--surface-sunken);
 	}
 
 	.preview p {
-		margin: 0.2rem 0 0;
-		font-variant-numeric: tabular-nums;
+		margin: 4px 0 0;
 	}
 
-	.add,
-	.save {
-		display: flex;
-		align-items: flex-end;
-		gap: 0.75rem;
-		flex-wrap: wrap;
-		border-top: 1px solid var(--border);
-		padding-top: 0.75rem;
-		margin-top: 0.5rem;
-	}
-
-	.ok-text {
-		color: var(--ok);
+	.caps {
+		margin-top: var(--space-6);
 	}
 </style>

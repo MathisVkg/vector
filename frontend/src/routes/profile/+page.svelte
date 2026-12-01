@@ -1,11 +1,26 @@
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
+	import {
+		Activity,
+		ChevronRight,
+		Download,
+		Dumbbell,
+		HeartPulse,
+		LogOut,
+		Plus,
+		Shield,
+		X
+	} from '@lucide/svelte';
 	import { resolve } from '$app/paths';
 	import { ApiError, api, clearCaches } from '#lib/api/client.js';
 	import type { Limitation, Profile, Severity } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Card from '#lib/components/ui/Card.svelte';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { jointLabel, label, levelLabel, modeLabel, severityLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { logout as endSession } from '#lib/session.js';
 	import { parseNumber } from '#lib/setups/items.js';
 	import type { PageProps } from './$types';
 
@@ -145,88 +160,168 @@
 					: errorText(err);
 		}
 	}
+
+	let loggingOut = $state(false);
+	async function logout() {
+		loggingOut = true;
+		await endSession();
+		loggingOut = false;
+	}
 </script>
 
-<h1>{m.profile_title()}</h1>
+<div class="page-head">
+	<div>
+		<p class="eyebrow">{data.me.ok ? data.me.data.email : ''}</p>
+		<h1>{m.profile_title()}</h1>
+	</div>
+</div>
 
 {#if !data.me.ok}
 	<ErrorBox error={data.me.error} />
 {:else}
-	<section class="card">
-		<h2>{m.profile_training()}</h2>
-		{#if !rules && !data.rules.ok}<ErrorBox error={data.rules.error} />{/if}
-		{#if rules}
-			<form class="stack" onsubmit={saveProfile}>
-				<label>
-					<span>{m.profile_display_name()}</span>
-					<input type="text" maxlength="80" required bind:value={form.display_name} />
-				</label>
+	<nav class="more" aria-label={m.profile_more()}>
+		<ul>
+			<li>
+				<a href={resolve('/setups')}>
+					<Dumbbell aria-hidden="true" /><span>{m.nav_setups()}</span><ChevronRight
+						aria-hidden="true"
+						class="chev"
+					/>
+				</a>
+			</li>
+			<li>
+				<a href={resolve('/system')}>
+					<Activity aria-hidden="true" /><span>{m.nav_system()}</span><ChevronRight
+						aria-hidden="true"
+						class="chev"
+					/>
+				</a>
+			</li>
+			{#if data.me.data.is_superuser}
+				<li>
+					<a href={resolve('/admin')}>
+						<Shield aria-hidden="true" /><span>{m.nav_admin()}</span><ChevronRight
+							aria-hidden="true"
+							class="chev"
+						/>
+					</a>
+				</li>
+			{/if}
+			<li class="phone-only">
+				<button type="button" onclick={logout} disabled={loggingOut}>
+					<LogOut aria-hidden="true" /><span>{m.nav_logout()}</span>
+				</button>
+			</li>
+		</ul>
+	</nav>
 
-				<label>
-					<span>{m.profile_goal_mode()}</span>
-					<select bind:value={form.goal_mode}>
-						{#each rules.rule_set.goal_modes as mode (mode)}
-							<option value={mode}>{modeLabel(mode)}</option>
-						{/each}
-					</select>
-					<small class="muted">{label('help_mode', form.goal_mode)}</small>
-				</label>
+	<div class="cards">
+		<Card>
+			<h2>{m.profile_training()}</h2>
+			{#if !rules && !data.rules.ok}<ErrorBox error={data.rules.error} />{/if}
+			{#if rules}
+				<form class="fields" onsubmit={saveProfile}>
+					<label class="wide">
+						<span>{m.profile_display_name()}</span>
+						<input type="text" maxlength="80" required bind:value={form.display_name} />
+					</label>
 
-				<label>
-					<span>{m.profile_level()}</span>
-					<select bind:value={form.level}>
-						{#each rules.rule_set.levels as level (level)}
-							<option value={level}>{levelLabel(level)}</option>
-						{/each}
-					</select>
-					<small class="muted">{label('help_level', form.level)}</small>
-				</label>
+					<label>
+						<span>{m.profile_goal_mode()}</span>
+						<select bind:value={form.goal_mode}>
+							{#each rules.rule_set.goal_modes as mode (mode)}
+								<option value={mode}>{modeLabel(mode)}</option>
+							{/each}
+						</select>
+						<small class="muted">{label('help_mode', form.goal_mode)}</small>
+					</label>
 
-				<label>
-					<span>{m.profile_sessions_per_week()}</span>
-					<select bind:value={form.sessions_per_week}>
-						{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
-							<option value={n}>{n}</option>
-						{/each}
-					</select>
-				</label>
+					<label>
+						<span>{m.profile_level()}</span>
+						<select bind:value={form.level}>
+							{#each rules.rule_set.levels as level (level)}
+								<option value={level}>{levelLabel(level)}</option>
+							{/each}
+						</select>
+						<small class="muted">{label('help_level', form.level)}</small>
+					</label>
 
-				<label>
-					<span>{m.profile_max_session_min()}</span>
-					<select bind:value={form.max_session_min}>
-						{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
-							<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
-						{/each}
-					</select>
-					<small class="muted">{m.profile_max_session_help()}</small>
-				</label>
+					<label>
+						<span>{m.profile_sessions_per_week()}</span>
+						<select bind:value={form.sessions_per_week}>
+							{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
+								<option value={n}>{n}</option>
+							{/each}
+						</select>
+					</label>
 
-				<label>
-					<span>{m.profile_finisher()}</span>
-					<select bind:value={form.finisher}>
-						{#each rules.session.finisher.settings as s (s)}
-							<option value={s}>{label('finisher', s)}</option>
-						{/each}
-					</select>
-					<small class="muted">{m.profile_finisher_help()}</small>
-				</label>
+					<label>
+						<span>{m.profile_max_session_min()}</span>
+						<select bind:value={form.max_session_min}>
+							{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
+								<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
+							{/each}
+						</select>
+						<small class="muted">{m.profile_max_session_help()}</small>
+					</label>
 
-				<label>
-					<span>{m.profile_bodyweight()}</span>
-					<input type="text" inputmode="decimal" placeholder="70" bind:value={form.bodyweight} />
-					<small class="muted">{m.profile_bodyweight_help()}</small>
-				</label>
+					<label>
+						<span>{m.profile_finisher()}</span>
+						<select bind:value={form.finisher}>
+							{#each rules.session.finisher.settings as s (s)}
+								<option value={s}>{label('finisher', s)}</option>
+							{/each}
+						</select>
+						<small class="muted">{m.profile_finisher_help()}</small>
+					</label>
 
-				{#if profileMsg}
-					<p class={profileMsg.ok ? 'ok-text' : 'form-error'} role="status">{profileMsg.text}</p>
-				{/if}
-				<div><button type="submit" class="primary">{m.common_save()}</button></div>
+					<label>
+						<span>{m.profile_bodyweight()}</span>
+						<input type="text" inputmode="decimal" placeholder="70" bind:value={form.bodyweight} />
+						<small class="muted">{m.profile_bodyweight_help()}</small>
+					</label>
+
+					<div class="wide actions">
+						<Button type="submit" variant="primary">{m.common_save()}</Button>
+						{#if profileMsg}
+							<p class={profileMsg.ok ? 'ok-text' : 'form-error'} role="status">
+								{profileMsg.text}
+							</p>
+						{/if}
+					</div>
+				</form>
+			{/if}
+		</Card>
+
+		<Card>
+			<h2>{m.data_title()}</h2>
+			<p class="muted">{m.data_export_help()}</p>
+			<div>
+				<Button onclick={exportData}><Download aria-hidden="true" />{m.data_export()}</Button>
+			</div>
+
+			<h3>{m.data_delete()}</h3>
+			<p class="small muted">{m.data_delete_help()}</p>
+			<form class="row" onsubmit={deleteAccount}>
+				<label class="grow">
+					<span>{m.data_delete_password()}</span>
+					<input
+						type="password"
+						autocomplete="current-password"
+						required
+						bind:value={deletePassword}
+					/>
+				</label>
+				<Button type="submit" variant="danger">{m.data_delete()}</Button>
 			</form>
-		{/if}
-	</section>
+			{#if deleteMsg}<p class="form-error" role="alert">{deleteMsg}</p>{/if}
+		</Card>
+	</div>
 
-	<section class="card">
-		<h2>{m.health_title()}</h2>
+	<!-- Health data is special-category data: kept apart, behind explicit consent. -->
+	<section class="health" aria-labelledby="health-title">
+		<p class="overline"><HeartPulse aria-hidden="true" />{m.health_separate()}</p>
+		<h2 id="health-title">{m.health_title()}</h2>
 		<div class="notice">
 			<p>{m.health_consent_text()}</p>
 			<p class="small">{m.health_not_medical()}</p>
@@ -237,9 +332,11 @@
 				<input type="checkbox" bind:checked={consentChecked} />
 				{m.health_consent_checkbox()}
 			</label>
-			<button type="button" class="primary" disabled={!consentChecked} onclick={giveConsent}>
-				{m.health_consent_give()}
-			</button>
+			<div>
+				<Button variant="primary" disabled={!consentChecked} onclick={giveConsent}>
+					{m.health_consent_give()}
+				</Button>
+			</div>
 		{:else}
 			<p class="small muted">
 				{m.health_consent_given({ date: new Date(consentAt).toLocaleDateString() })}
@@ -264,107 +361,191 @@
 						<span>{m.health_note()}</span>
 						<input type="text" maxlength="500" bind:value={lim.note} />
 					</label>
-					<button type="button" class="small-btn" onclick={() => limitations.splice(i, 1)}>
-						{m.common_remove()}
-					</button>
+					<IconButton
+						label={m.health_remove_limitation({ joint: jointLabel(lim.joint) })}
+						onclick={() => limitations.splice(i, 1)}
+					>
+						<X aria-hidden="true" />
+					</IconButton>
 				</div>
 			{/each}
 			<div class="row">
-				<button
-					type="button"
-					onclick={addLimitation}
-					disabled={limitations.length >= joints.length}
-				>
-					+ {m.health_add_limitation()}
-				</button>
-				<button type="button" class="primary" onclick={saveLimitations}>{m.common_save()}</button>
+				<Button onclick={addLimitation} disabled={limitations.length >= joints.length}>
+					<Plus aria-hidden="true" />{m.health_add_limitation()}
+				</Button>
+				<Button variant="primary" onclick={saveLimitations}>{m.common_save()}</Button>
 			</div>
 			<p class="small muted">{m.health_severity_help()}</p>
 			<div class="row">
-				<button type="button" class="danger" onclick={withdrawConsent}>
-					{m.health_withdraw()}
-				</button>
+				<Button variant="danger" onclick={withdrawConsent}>{m.health_withdraw()}</Button>
 			</div>
 		{/if}
 		{#if healthMsg}
 			<p class={healthMsg.ok ? 'ok-text' : 'form-error'} role="status">{healthMsg.text}</p>
 		{/if}
 	</section>
-
-	<section class="card">
-		<h2>{m.data_title()}</h2>
-		<p>{m.data_export_help()}</p>
-		<button type="button" onclick={exportData}>{m.data_export()}</button>
-
-		<h3>{m.data_delete()}</h3>
-		<p class="small">{m.data_delete_help()}</p>
-		<form class="row" onsubmit={deleteAccount}>
-			<label class="grow">
-				<span>{m.data_delete_password()}</span>
-				<input
-					type="password"
-					autocomplete="current-password"
-					required
-					bind:value={deletePassword}
-				/>
-			</label>
-			<button type="submit" class="danger">{m.data_delete()}</button>
-		</form>
-		{#if deleteMsg}<p class="form-error" role="alert">{deleteMsg}</p>{/if}
-	</section>
 {/if}
 
 <style>
-	.stack {
-		display: grid;
-		gap: 0.9rem;
-		max-width: 32rem;
+	h2,
+	h3 {
+		margin: 0;
 	}
 
-	.stack label,
+	h3 {
+		margin-top: var(--space-2);
+		font-size: 16px;
+	}
+
+	.more ul {
+		list-style: none;
+		margin: 0 0 var(--space-4);
+		padding: 0;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-card);
+		overflow: hidden;
+	}
+
+	.more li + li {
+		border-top: 1px solid var(--border-subtle);
+	}
+
+	.more a,
+	.more button {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		width: 100%;
+		min-height: 52px;
+		padding: 0 18px;
+		background: none;
+		border: 0;
+		border-radius: 0;
+		color: var(--text);
+		text-decoration: none;
+		font: inherit;
+		font-size: 15px;
+		text-align: left;
+	}
+
+	.more a:hover,
+	.more button:hover {
+		background: var(--surface-2);
+		color: var(--text);
+	}
+
+	.more span {
+		flex: 1;
+	}
+
+	.more :global(svg) {
+		width: 18px;
+		height: 18px;
+		color: var(--text-2);
+	}
+
+	.more :global(.chev) {
+		width: 16px;
+		height: 16px;
+		color: var(--faint);
+	}
+
+	@media (min-width: 800px) {
+		.phone-only {
+			display: none;
+		}
+	}
+
+	.fields {
+		display: grid;
+		gap: var(--space-4);
+		grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+	}
+
+	.fields .wide {
+		grid-column: 1 / -1;
+	}
+
+	.fields label,
 	.lim label,
 	.row label {
 		display: flex;
 		flex-direction: column;
-		gap: 0.2rem;
+		gap: var(--space-1);
+	}
+
+	.cards {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+	}
+
+	.actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+	}
+
+	.actions p {
+		margin: 0;
+	}
+
+	.health {
+		margin-top: var(--space-6);
+		padding: var(--space-4) 18px;
+		border: 1px dashed var(--border-strong);
+		border-radius: var(--radius-card);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.health .overline {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin: 0;
+	}
+
+	.health .overline :global(svg) {
+		width: 14px;
+		height: 14px;
 	}
 
 	.notice {
 		background: var(--surface-2);
-		border-radius: var(--radius);
-		padding: 0.5rem 0.75rem;
-		margin-bottom: 0.75rem;
+		border-radius: var(--radius-control);
+		padding: 10px 14px;
 	}
 
 	.notice p {
-		margin: 0.25rem 0;
+		margin: var(--space-1) 0;
 	}
 
 	.check {
 		display: flex;
-		gap: 0.5rem;
+		gap: var(--space-2);
 		align-items: flex-start;
-		margin-bottom: 0.75rem;
 	}
 
 	.lim {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem 0.75rem;
+		gap: var(--space-2) var(--space-3);
 		align-items: flex-end;
-		padding: 0.5rem 0;
+		padding: var(--space-2) 0;
 		border-bottom: 1px solid var(--border);
 	}
 
 	.row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.75rem;
+		gap: var(--space-3);
 		align-items: flex-end;
-		margin-top: 0.75rem;
 	}
 
-	.ok-text {
-		color: var(--ok);
+	.health p {
+		margin: 0;
 	}
 </style>

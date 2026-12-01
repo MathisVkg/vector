@@ -1,175 +1,360 @@
 <script lang="ts">
 	import { resolve } from '$app/paths';
-	import type { DbSync } from '#lib/api/types.js';
+	import { CalendarDays, Moon } from '@lucide/svelte';
+	import { MediaQuery } from 'svelte/reactivity';
+	import type { PlanRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
-	import { shortHash } from '#lib/exercises/format.js';
-	import { label, patternLabel } from '#lib/i18n.js';
+	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { localIsoDate, orderedItems, sessionSummary, todayState, weekStrip } from '#lib/today.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
-	const syncClass: Record<DbSync, string> = {
-		synced: 'ok',
-		unchanged: 'ok',
-		error: 'danger',
-		skipped: 'warn'
-	};
+	const wide = new MediaQuery('min-width: 800px');
+	const today = localIsoDate(new Date());
+
+	let swapped = $state<PlanRead | null>(null);
+	function onSwapped(p: PlanRead) {
+		swapped = p;
+	}
+	const plan = $derived(swapped ?? (data.current.ok ? data.current.data : null));
+	const view = $derived(todayState(plan, today));
+	const strip = $derived(plan ? weekStrip(plan, today) : []);
+
+	function longDate(iso: string): string {
+		const [y, mo, d] = iso.split('-').map(Number);
+		return new Date(y, mo - 1, d).toLocaleDateString('en-GB', {
+			weekday: 'long',
+			day: 'numeric',
+			month: 'long'
+		});
+	}
+
+	function fixedMinutes(name: 'warmup' | 'cooldown'): number {
+		if (view.kind !== 'training') return 0;
+		const b = view.session.fixed_blocks.find((f) => f.name === name);
+		return b ? Math.round(b.duration_sec / 60) : 0;
+	}
 </script>
 
-<h1>{m.status_title()}</h1>
+{#if !data.current.ok && data.current.error.status !== 404}
+	<ErrorBox error={data.current.error} />
+{:else if view.kind === 'no_plan'}
+	<p class="overline">{longDate(today)}</p>
+	<EmptyState title={m.today_no_plan()} text={m.today_no_plan_text()}>
+		{#snippet icon()}<CalendarDays />{/snippet}
+		{#snippet action()}<Button variant="primary" href={resolve('/plan')}>
+				{m.today_go_plan()}
+			</Button>{/snippet}
+	</EmptyState>
+{:else if plan}
+	{#if view.kind === 'training'}
+		{@const s = view.session}
+		{@const sum = sessionSummary(s)}
+		<section class="hero">
+			<div class="hero-text">
+				<p class="overline">{longDate(today)}</p>
+				<h1>{m.plan_session({ name: s.template })}</h1>
+				<div class="numbers">
+					<span><b>{sum.minutes}</b> {m.today_min()}</span>
+					<span><b>{sum.exercises}</b> {m.today_exercises()}</span>
+					<span><b>{sum.sets}</b> {m.today_sets()}</span>
+				</div>
+			</div>
+			<div class="hero-actions">
+				<Button href={resolve('/plan/[id]', { id: String(plan.id) })}>{m.today_week_view()}</Button>
+				<Button variant="primary" disabled aria-describedby="start-soon">{m.today_start()}</Button>
+				<p id="start-soon" class="soon">{m.card_log_soon()}</p>
+			</div>
+		</section>
+	{:else}
+		<section class="hero">
+			<div class="hero-text">
+				<p class="overline">{longDate(today)}</p>
+				<h1>{m.today_rest()}</h1>
+				{#if view.next}
+					<p class="next">
+						{m.today_next({ day: longDate(view.next.date), name: view.next.template })}
+					</p>
+				{:else}
+					<p class="next">{m.today_week_done()}</p>
+				{/if}
+			</div>
+			<div class="hero-actions">
+				<Button href={resolve('/plan/[id]', { id: String(plan.id) })}>
+					<Moon aria-hidden="true" size={16} />{m.today_week_view()}
+				</Button>
+			</div>
+		</section>
+	{/if}
 
-<div class="grid-2">
-	<section class="card">
-		<h2>{m.status_health()}</h2>
-		{#if data.health.ok}
-			{@const h = data.health.data}
-			<dl class="fields">
-				<dt>{m.status_status()}</dt>
-				<dd><span class="badge ok">{h.status}</span></dd>
-				<dt>{m.status_db()}</dt>
-				<dd><span class="badge {h.db === 'ok' ? 'ok' : 'danger'}">{h.db}</span></dd>
-				<dt>{m.status_rules_version()}</dt>
-				<dd>
-					<span class="badge {h.rules === 'error' ? 'danger' : 'accent'}">{h.rules}</span>
-				</dd>
-			</dl>
-		{:else}
-			<ErrorBox error={data.health.error} />
-		{/if}
-	</section>
+	<ol class="strip" aria-label={m.today_week()}>
+		{#each strip as d (d.date)}
+			<li class={d.kind} aria-current={d.isToday ? 'date' : undefined}>
+				<span class="dow">{label('weekday', d.weekday)}</span>
+				<span class="tpl">{d.template ?? '–'}</span>
+				<span class="visually-hidden">
+					{d.template ? m.plan_session({ name: d.template }) : m.today_rest()}
+				</span>
+			</li>
+		{/each}
+	</ol>
 
-	<section class="card">
-		<h2>{m.status_rules()}</h2>
-		{#if data.rules.ok}
-			{@const r = data.rules.data}
-			<dl class="fields">
-				<dt>{m.common_version()}</dt>
-				<dd><a href={resolve('/rules')}>{r.version}</a></dd>
-				<dt>{m.common_hash()}</dt>
-				<dd class="mono" title={r.content_hash}>{shortHash(r.content_hash)}…</dd>
-				<dt>{m.status_files()}</dt>
-				<dd>{r.files.length}</dd>
-			</dl>
-		{:else}
-			<ErrorBox error={data.rules.error} />
-		{/if}
-	</section>
-
-	<section class="card">
-		<h2>{m.status_catalogue()}</h2>
-		{#if data.catalogue.ok}
-			{@const c = data.catalogue.data}
-			<dl class="fields">
-				<dt>{m.common_version()}</dt>
-				<dd>{c.version}</dd>
-				<dt>{m.common_hash()}</dt>
-				<dd class="mono" title={c.content_hash}>{shortHash(c.content_hash)}…</dd>
-				<dt>{m.status_db_sync()}</dt>
-				<dd><span class="badge {syncClass[c.db_sync]}">{label('sync', c.db_sync)}</span></dd>
-				<dt>{m.status_exercise_count()}</dt>
-				<dd><a href={resolve('/exercises')}>{c.exercise_count}</a></dd>
-			</dl>
-		{:else}
-			<ErrorBox error={data.catalogue.error} />
-		{/if}
-	</section>
-</div>
-
-{#if data.catalogue.ok}
-	{@const cov = data.catalogue.data.coverage}
-	<section class="card">
-		<h2>{m.status_coverage()}</h2>
-		<p class="muted small">{m.status_coverage_help()}</p>
-		<div class="table-wrap">
-			<table>
-				<thead>
-					<tr>
-						<th>{m.status_pattern()}</th>
-						<th class="num">{m.status_total()}</th>
-						<th class="num">{m.status_curated()}</th>
-						<th class="num">{m.status_draft()}</th>
-						<th>{m.status_bodyweight_check()}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each Object.entries(cov.patterns) as [pattern, p] (pattern)}
-						<tr>
-							<td>
-								<a href={resolve(`/exercises?p=${pattern}`)}>{patternLabel(pattern)}</a>
-							</td>
-							<td class="num">{p.total}</td>
-							<td class="num">{p.curated}</td>
-							<td class="num">{p.draft}</td>
-							<td>
-								{#if p.met}
-									<span class="ok-text" title={m.status_guarantee_met()}>✓</span>
-								{:else}
-									<span class="danger-text" title={m.status_guarantee_not_met()}>⚠</span>
-								{/if}
-								{#if p.guarantee === 'fallback'}
-									<span class="badge accent">{m.status_guarantee_fallback()}</span>
-									<span class="small">
-										{[pattern, ...p.fallback_chain].map(patternLabel).join(' → ')}
-									</span>
-								{:else}
-									<span class="badge">{m.status_guarantee_bodyweight()}</span>
-									<span class="muted small">
-										{#if p.bodyweight_low_stress_curated.length}
-											{p.bodyweight_low_stress_curated.join(', ')}
-										{:else if p.bodyweight_low_stress.length}
-											{m.status_bodyweight_draft({ ids: p.bodyweight_low_stress.join(', ') })}
-										{:else}
-											{m.status_bodyweight_missing()}
-										{/if}
-									</span>
-								{/if}
-							</td>
-						</tr>
+	{#if view.kind === 'training'}
+		{@const items = orderedItems(view.session)}
+		<section class="work">
+			<div class="work-head">
+				<h2>{m.today_work()}</h2>
+				{#if wide.current}
+					<span class="muted small">
+						{m.today_warmup_cooldown({
+							warmup: String(fixedMinutes('warmup')),
+							cooldown: String(fixedMinutes('cooldown'))
+						})}
+					</span>
+				{/if}
+			</div>
+			{#if wide.current}
+				<ol class="rail" aria-label={m.today_work()}>
+					{#each items as item, i (item.id)}
+						<li>
+							<ExerciseCard {item} index={i} planId={plan.id} onswapped={onSwapped} />
+						</li>
 					{/each}
-				</tbody>
-			</table>
-		</div>
-
-		{#if cov.warnings.length}
-			<details>
-				<summary>{m.status_warnings()} ({cov.warnings.length})</summary>
-				<ul class="small">
-					{#each cov.warnings as warning (warning)}
-						<li>{warning}</li>
+				</ol>
+			{:else}
+				<div class="slim">{m.plan_block_warmup()} · {fixedMinutes('warmup')} min</div>
+				<ol class="stack-list">
+					{#each items as item, i (item.id)}
+						<li>
+							<ExerciseCard {item} index={i} planId={plan.id} compact onswapped={onSwapped} />
+						</li>
 					{/each}
-				</ul>
-			</details>
-		{/if}
-
-		{#if data.catalogue.data.deactivated === null}
-			<p class="muted small">{m.status_deactivated_unknown()}</p>
-		{:else if data.catalogue.data.deactivated.length}
-			{@const gone = data.catalogue.data.deactivated}
-			<details>
-				<summary>{m.status_deactivated({ n: String(gone.length) })}</summary>
-				<p class="muted small">{m.status_deactivated_help()}</p>
-				<ul class="small">
-					{#each gone as ex (ex.id)}
-						<li>{ex.name} <code>{ex.id}</code></li>
-					{/each}
-				</ul>
-			</details>
-		{/if}
-	</section>
+				</ol>
+				<div class="slim">{m.plan_block_cooldown()} · {fixedMinutes('cooldown')} min</div>
+			{/if}
+		</section>
+	{/if}
 {/if}
 
 <style>
-	.ok-text {
-		color: var(--ok);
+	.hero {
+		display: flex;
+		align-items: flex-end;
+		justify-content: space-between;
+		gap: var(--space-5);
+		margin-bottom: var(--space-5);
 	}
 
-	.danger-text {
-		color: var(--danger);
+	.hero-text {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 	}
 
-	summary {
-		cursor: pointer;
+	.overline {
+		margin: 0;
+	}
+
+	h1 {
+		margin: 0;
+		font-size: 48px;
+		line-height: 1;
+	}
+
+	.numbers {
+		display: flex;
+		gap: 18px;
+		color: var(--text-2);
+	}
+
+	.numbers b {
+		color: var(--text);
+		font-size: 20px;
+	}
+
+	.next {
+		margin: 0;
+		color: var(--text-2);
+	}
+
+	.hero-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 10px;
+		justify-content: flex-end;
+		align-items: center;
+	}
+
+	.soon {
+		flex-basis: 100%;
+		margin: 0;
+		font-size: 12px;
 		color: var(--muted);
+		text-align: right;
+	}
+
+	.strip {
+		list-style: none;
+		margin: 0 0 28px;
+		padding: 0;
+		display: grid;
+		grid-template-columns: repeat(7, minmax(0, 1fr));
+		gap: var(--space-2);
+	}
+
+	.strip li {
+		padding: 10px 12px;
+		border-radius: var(--radius-control);
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+	}
+
+	.dow {
+		font-size: 12px;
+		opacity: 0.85;
+	}
+
+	.tpl {
+		font: 700 18px var(--font-display);
+	}
+
+	.strip .today {
+		background: var(--accent);
+		color: var(--on-accent);
+	}
+
+	.strip .train {
+		background: var(--surface);
+		border: 1px solid var(--border-strong);
+		color: var(--text);
+	}
+
+	.strip .rest {
+		background: var(--surface-nav);
+		color: var(--muted);
+	}
+
+	.work {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+
+	.work-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: var(--space-3);
+	}
+
+	.work-head h2 {
+		margin: 0;
+	}
+
+	.rail {
+		list-style: none;
+		margin: 0;
+		padding: 0 0 12px;
+		display: flex;
+		gap: 14px;
+		overflow-x: auto;
+		scroll-snap-type: x mandatory;
+		scrollbar-color: var(--border-strong) transparent;
+	}
+
+	.rail::-webkit-scrollbar {
+		height: 8px;
+	}
+
+	.rail::-webkit-scrollbar-thumb {
+		background: var(--border-strong);
+		border-radius: 8px;
+	}
+
+	.rail > li {
+		flex: none;
+		width: 264px;
+		scroll-snap-align: start;
+		display: flex;
+	}
+
+	.rail > li > :global(*) {
+		flex: 1;
+	}
+
+	.stack-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+	}
+
+	.slim {
+		padding: 12px 14px;
+		border-radius: 14px;
+		border: 1px dashed var(--border-strong);
+		font-size: 14px;
+		color: var(--muted);
+	}
+
+	@media (max-width: 799px) {
+		.hero {
+			flex-direction: column;
+			align-items: stretch;
+			gap: var(--space-3);
+		}
+
+		h1 {
+			font-size: 40px;
+		}
+
+		.numbers {
+			gap: var(--space-4);
+			font-size: 14px;
+		}
+
+		.numbers b {
+			font-size: 18px;
+		}
+
+		.hero-actions {
+			justify-content: stretch;
+		}
+
+		.hero-actions :global(.btn) {
+			flex: 1;
+		}
+
+		.soon {
+			text-align: center;
+		}
+
+		.strip {
+			gap: 5px;
+			margin-bottom: var(--space-4);
+		}
+
+		.strip li {
+			padding: 6px 0;
+			border-radius: 10px;
+			text-align: center;
+			align-items: center;
+		}
+
+		.dow {
+			font-size: 10px;
+		}
+
+		.tpl {
+			font-size: 15px;
+		}
 	}
 </style>

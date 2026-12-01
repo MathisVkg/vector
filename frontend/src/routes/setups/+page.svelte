@@ -1,9 +1,15 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { ChevronRight, Dumbbell, Pencil, Trash2 } from '@lucide/svelte';
 	import { ApiError, api } from '#lib/api/client.js';
 	import type { Setup } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import Sheet from '#lib/components/ui/Sheet.svelte';
 	import { equipmentLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
@@ -11,7 +17,8 @@
 	let { data }: PageProps = $props();
 
 	let newName = $state('');
-	let renaming = $state<number | null>(null);
+	let renaming = $state<Setup | null>(null);
+	let renameOpen = $state(false);
 	let renameValue = $state('');
 	let error = $state<string | null>(null);
 
@@ -22,13 +29,15 @@
 		return String(err);
 	}
 
-	async function run(action: () => Promise<unknown>) {
+	async function run(action: () => Promise<unknown>): Promise<boolean> {
 		error = null;
 		try {
 			await action();
 			await invalidate('app:setups');
+			return true;
 		} catch (err) {
 			error = explain(err);
+			return false;
 		}
 	}
 
@@ -36,19 +45,20 @@
 		event.preventDefault();
 		const name = newName.trim();
 		if (!name) return;
-		await run(() => api.createSetup(name));
-		if (!error) newName = '';
+		if (await run(() => api.createSetup(name))) newName = '';
 	}
 
 	function startRename(setup: Setup) {
-		renaming = setup.id;
+		renaming = setup;
 		renameValue = setup.name;
+		renameOpen = true;
 	}
 
-	async function saveRename(event: SubmitEvent, setup: Setup) {
+	async function saveRename(event: SubmitEvent) {
 		event.preventDefault();
-		await run(() => api.renameSetup(setup.id, renameValue.trim()));
-		if (!error) renaming = null;
+		if (!renaming) return;
+		const id = renaming.id;
+		if (await run(() => api.renameSetup(id, renameValue.trim()))) renameOpen = false;
 	}
 
 	async function remove(setup: Setup) {
@@ -57,14 +67,17 @@
 	}
 
 	function summary(setup: Setup): string {
-		return setup.items.length
-			? setup.items.map((i) => equipmentLabel(i.equipment_id)).join(', ')
-			: m.setups_empty();
+		const names = [...new Set(setup.items.map((i) => equipmentLabel(i.equipment_id)))];
+		return names.length ? names.join(' · ') : m.setups_empty();
 	}
 </script>
 
-<h1>{m.setups_title()}</h1>
-<p class="muted">{m.setups_help()}</p>
+<div class="page-head">
+	<div>
+		<h1>{m.setups_title()}</h1>
+		<p class="muted lead">{m.setups_help()}</p>
+	</div>
+</div>
 
 {#if !data.setups.ok}
 	<ErrorBox error={data.setups.error} />
@@ -72,44 +85,46 @@
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 
 	{#if data.setups.data.length === 0}
-		<p class="card">{m.setups_none()}</p>
+		<EmptyState title={m.setups_none_title()} text={m.setups_none()}>
+			{#snippet icon()}<Dumbbell />{/snippet}
+		</EmptyState>
 	{/if}
 
 	<ul class="setups">
 		{#each data.setups.data as setup (setup.id)}
-			<li class="card">
-				<div class="head">
-					{#if renaming === setup.id}
-						<form class="inline" onsubmit={(e) => saveRename(e, setup)}>
-							<input type="text" maxlength="60" required bind:value={renameValue} />
-							<button type="submit" class="primary">{m.common_save()}</button>
-							<button type="button" onclick={() => (renaming = null)}>{m.common_cancel()}</button>
-						</form>
-					{:else}
-						<h2><a href={resolve('/setups/[id]', { id: String(setup.id) })}>{setup.name}</a></h2>
-						{#if setup.is_active}<span class="badge ok">{m.setups_active()}</span>{/if}
-					{/if}
-				</div>
-				<p class="muted small">{summary(setup)}</p>
+			<li class:active={setup.is_active}>
+				<a class="main" href={resolve('/setups/[id]', { id: String(setup.id) })}>
+					<span class="name">
+						{setup.name}
+						{#if setup.is_active}<Badge tone="accent">{m.setups_active()}</Badge>{/if}
+					</span>
+					<span class="muted small">{summary(setup)}</span>
+					<ChevronRight aria-hidden="true" class="chev" />
+				</a>
 				<div class="actions">
-					<a class="button" href={resolve('/setups/[id]', { id: String(setup.id) })}>
-						{m.setups_edit_items()}
-					</a>
 					{#if !setup.is_active}
-						<button type="button" onclick={() => run(() => api.activateSetup(setup.id))}>
+						<Button onclick={() => run(() => api.activateSetup(setup.id))}>
 							{m.setups_make_active()}
-						</button>
+						</Button>
 					{/if}
-					<button type="button" onclick={() => startRename(setup)}>{m.setups_rename()}</button>
-					<button type="button" class="danger" onclick={() => remove(setup)}>
-						{m.common_delete()}
-					</button>
+					<IconButton
+						label={m.setups_rename_named({ name: setup.name })}
+						onclick={() => startRename(setup)}
+					>
+						<Pencil aria-hidden="true" />
+					</IconButton>
+					<IconButton
+						label={m.setups_delete_named({ name: setup.name })}
+						onclick={() => remove(setup)}
+					>
+						<Trash2 aria-hidden="true" />
+					</IconButton>
 				</div>
 			</li>
 		{/each}
 	</ul>
 
-	<form class="card inline" onsubmit={create}>
+	<form class="new" onsubmit={create}>
 		<label class="grow">
 			<span>{m.setups_new()}</span>
 			<input
@@ -119,31 +134,108 @@
 				bind:value={newName}
 			/>
 		</label>
-		<button type="submit" class="primary">{m.setups_create()}</button>
+		<Button type="submit" variant="primary">{m.setups_create()}</Button>
 	</form>
+
+	<Sheet bind:open={renameOpen} title={m.setups_rename()}>
+		<form class="rename" onsubmit={saveRename}>
+			<label>
+				<span>{m.setups_name()}</span>
+				<input type="text" maxlength="60" required bind:value={renameValue} />
+			</label>
+			<Button type="submit" variant="primary" block>{m.common_save()}</Button>
+		</form>
+	</Sheet>
 {/if}
 
 <style>
+	.lead {
+		margin: 6px 0 0;
+	}
+
 	.setups {
 		list-style: none;
+		margin: 0 0 var(--space-5);
 		padding: 0;
-		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
 	}
 
-	.head {
+	.setups li {
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 16px;
+		padding: 6px;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.setups li.active {
+		border-color: var(--accent);
+	}
+
+	.main {
+		flex: 1 1 16rem;
+		display: grid;
+		grid-template-columns: 1fr auto;
+		gap: 2px var(--space-2);
+		padding: var(--space-2) 10px;
+		color: var(--text);
+		text-decoration: none;
+		min-height: var(--touch);
+	}
+
+	.main:hover {
+		color: var(--text);
+	}
+
+	.name {
+		font-size: 17px;
+		font-weight: 600;
 		display: flex;
 		align-items: center;
-		gap: 0.75rem;
-		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 
-	.head h2 {
-		margin: 0;
+	.main .small {
+		grid-column: 1;
+	}
+
+	.main :global(.chev) {
+		grid-row: 1 / span 2;
+		grid-column: 2;
+		align-self: center;
+		width: 16px;
+		height: 16px;
+		color: var(--faint);
 	}
 
 	.actions {
 		display: flex;
+		gap: 6px;
+		padding-right: 4px;
+	}
+
+	.new {
+		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		align-items: flex-end;
+		gap: var(--space-3);
+	}
+
+	.new label,
+	.rename label {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.rename {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
 	}
 </style>

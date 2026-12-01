@@ -20,6 +20,7 @@ from app.profiles.schemas import (
     SetupItemRead,
     SetupRead,
     SetupRename,
+    SupportRead,
     details_errors,
     validate_details,
 )
@@ -208,6 +209,7 @@ async def _capabilities(session: AsyncSession, setup: EquipmentSetup) -> Capabil
         name=setup.name,
         equipment=list(caps.equipment),
         support=caps.support,
+        supports=[SupportRead(stability=s, label=label) for s, label in caps.supports],
         loads=LoadsRead(
             dumbbell_pair=list(caps.dumbbell_pair),
             dumbbell_single=list(caps.dumbbell_single),

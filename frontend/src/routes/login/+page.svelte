@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { ApiError, api, clearCaches } from '#lib/api/client.js';
 	import { safeNext } from '#lib/auth.js';
+	import Button from '#lib/components/ui/Button.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 
 	let email = $state('');
@@ -38,21 +39,24 @@
 	}
 </script>
 
-<div class="auth card">
-	<h1>{m.login_title()}</h1>
-	<form onsubmit={submit}>
-		<label>
-			<span>{m.auth_email()}</span>
-			<input type="email" autocomplete="username" required bind:value={email} />
-		</label>
-		<label>
-			<span>{m.auth_password()}</span>
-			<input type="password" autocomplete="current-password" required bind:value={password} />
-		</label>
-		{#if error}<p class="form-error" role="alert">{error}</p>{/if}
-		<button type="submit" class="primary" disabled={busy}>{m.login_submit()}</button>
-	</form>
-	<p class="muted small">
-		{m.login_no_account()} <a href={resolve('/register')}>{m.register_title()}</a>
-	</p>
+<div class="auth">
+	<p class="brand" aria-hidden="true">vector<span>.</span></p>
+	<div class="card">
+		<h1>{m.login_title()}</h1>
+		<form onsubmit={submit}>
+			<label>
+				<span>{m.auth_email()}</span>
+				<input type="email" autocomplete="username" required bind:value={email} />
+			</label>
+			<label>
+				<span>{m.auth_password()}</span>
+				<input type="password" autocomplete="current-password" required bind:value={password} />
+			</label>
+			{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+			<Button type="submit" variant="primary" block disabled={busy}>{m.login_submit()}</Button>
+		</form>
+		<p class="muted small">
+			{m.login_no_account()} <a href={resolve('/register')}>{m.register_title()}</a>
+		</p>
+	</div>
 </div>

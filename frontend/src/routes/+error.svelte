@@ -12,5 +12,5 @@
 		<h1>{m.error_title()}</h1>
 		<p class="mono">{page.status} {page.error?.message}</p>
 	{/if}
-	<a href={resolve('/')}>{m.nav_status()}</a>
+	<a href={resolve('/')}>{m.nav_today()}</a>
 </div>

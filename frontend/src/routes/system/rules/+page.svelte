@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { resolve } from '$app/paths';
+	import { ChevronLeft } from '@lucide/svelte';
 	import type { Block, GoalMode, Range, ReductionStep } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import { formatRange, shortHash } from '#lib/exercises/format.js';
@@ -49,7 +51,11 @@
 	}
 </script>
 
-<h1>{m.rules_title()}</h1>
+<a class="back" href={resolve('/system')}><ChevronLeft aria-hidden="true" />{m.nav_system()}</a>
+
+<div class="page-head">
+	<h1>{m.rules_title()}</h1>
+</div>
 
 {#if !data.rules.ok}
 	<ErrorBox error={data.rules.error} />
@@ -647,19 +653,55 @@
 {/snippet}
 
 <style>
+	.back {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: var(--touch);
+		color: var(--text-2);
+		text-decoration: none;
+		font-size: 14px;
+	}
+
+	.back :global(svg) {
+		width: 16px;
+		height: 16px;
+	}
+
 	.toc {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.25rem 1rem;
+		gap: var(--space-2);
+	}
+
+	.toc a {
+		display: inline-flex;
+		align-items: center;
+		min-height: 36px;
+		padding: 0 var(--space-3);
+		border-radius: var(--radius-pill);
+		background: var(--surface-2);
+		color: var(--text-2);
+		text-decoration: none;
+		font-size: 13px;
+	}
+
+	.toc a:hover {
+		color: var(--text);
 	}
 
 	section {
-		scroll-margin-top: 4rem;
+		scroll-margin-top: var(--space-6);
+	}
+
+	section + section,
+	.toc + section {
+		margin-top: var(--space-4);
 	}
 
 	h4 {
-		margin: 0.5rem 0 0.25rem;
-		font-size: 0.9rem;
+		margin: var(--space-2) 0 var(--space-1);
+		font-size: 14px;
 		color: var(--muted);
 	}
 
@@ -679,8 +721,8 @@
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.25rem 0.5rem;
-		padding: 0.35rem 0.5rem;
+		gap: var(--space-1) var(--space-2);
+		padding: 6px var(--space-2);
 		border-bottom: 1px solid var(--border);
 	}
 
@@ -689,7 +731,7 @@
 	}
 
 	.slot-id {
-		min-width: 2.2rem;
+		min-width: 36px;
 		color: var(--muted);
 	}
 
@@ -712,13 +754,13 @@
 
 	.weight-bar span {
 		display: block;
-		height: 0.5rem;
+		height: 8px;
 		background: var(--accent);
-		border-radius: 2px;
+		border-radius: var(--radius-pill);
 	}
 
 	caption {
 		text-align: left;
-		padding-bottom: 0.25rem;
+		padding-bottom: var(--space-1);
 	}
 </style>

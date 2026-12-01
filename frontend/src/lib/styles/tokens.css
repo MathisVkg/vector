@@ -1,0 +1,83 @@
+/* vector design tokens ("Sporty"). The only place with raw colours.
+ * Dark only for now; a light theme would redefine the same names under a selector. */
+
+:root {
+	color-scheme: dark;
+
+	/* colour */
+	--bg: #0b0d10;
+	--surface: #14181e;
+	--surface-2: #1f252d;
+	--surface-sunken: #0f1216;
+	--surface-raised: #262c35; /* empty set bars, selected muscle chips */
+	--surface-nav: #101317; /* bottom tab bar, rest days */
+	--border: #232932;
+	--border-strong: #2a3039;
+	--border-subtle: #1f242c; /* header and row dividers */
+	--text: #f2f4f7;
+	--text-2: #c9cfd6;
+	--muted: #9aa3ae;
+	--faint: #6f7883; /* decoration only, never body text */
+	--accent: #c6f432;
+	--accent-hover: #e2ff8a;
+	--on-accent: #0b0d10;
+	--warn: #ff8a3d;
+	--danger: #ff9c9c;
+	--danger-border: #5a2a2a;
+	--inverse-bg: #f2f4f7; /* toast */
+	--inverse-text: #0b0d10;
+
+	/* tints derived from the base colours */
+	--accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+	--warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+	--danger-soft: color-mix(in srgb, var(--danger) 12%, transparent);
+	--scrim: color-mix(in srgb, var(--bg) 70%, transparent);
+
+	/* compatibility names used by older components */
+	--ok: var(--accent);
+	--ok-soft: var(--accent-soft);
+	--text-strong: var(--text);
+
+	/* radius */
+	--radius-card: 18px;
+	--radius-control: 12px;
+	--radius-chip: 8px;
+	--radius-small: 6px;
+	--radius-pill: 999px;
+	--radius: var(--radius-control);
+
+	/* spacing scale */
+	--space-1: 4px;
+	--space-2: 8px;
+	--space-3: 12px;
+	--space-4: 16px;
+	--space-5: 24px;
+	--space-6: 32px;
+	--gap: var(--space-4);
+
+	/* type */
+	--font: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--font-display: 'Space Grotesk', 'Inter', system-ui, sans-serif;
+	--mono: ui-monospace, 'Cascadia Code', Consolas, monospace;
+
+	/* layout */
+	--max-width: 1240px;
+	--touch: 44px;
+	--tabbar-height: 64px;
+	--topnav-height: 64px;
+	--focus-ring: 2px solid var(--accent);
+
+	/* motion */
+	--ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+	--dur-fast: 120ms;
+	--dur: 220ms;
+	--dur-flip: 450ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--dur-fast: 0ms;
+		--dur: 0ms;
+		--dur-flip: 0ms;
+	}
+}

@@ -2,7 +2,10 @@
 	import { invalidate } from '$app/navigation';
 	import { ApiError, api } from '#lib/api/client.js';
 	import type { InviteRead } from '#lib/api/types.js';
+	import { Copy, Trash2 } from '@lucide/svelte';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
@@ -54,7 +57,9 @@
 	}
 </script>
 
-<h1>{m.admin_title()}</h1>
+<div class="page-head">
+	<h1>{m.admin_title()}</h1>
+</div>
 
 <section class="card">
 	<h2>{m.admin_invites()}</h2>
@@ -64,15 +69,15 @@
 			<span>{m.admin_invite_email()}</span>
 			<input type="email" placeholder={m.admin_invite_email_placeholder()} bind:value={email} />
 		</label>
-		<button type="submit" class="primary">{m.admin_create_invite()}</button>
+		<Button type="submit" variant="primary">{m.admin_create_invite()}</Button>
 	</form>
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 	{#if created}
 		<div class="new-code" role="status">
 			{m.admin_new_code()} <code class="code">{created.code}</code>
-			<button type="button" class="small-btn" onclick={() => copy(created!)}>
-				{copied === created.id ? m.admin_copied() : m.admin_copy()}
-			</button>
+			<Button variant="ghost" onclick={() => copy(created!)}>
+				<Copy aria-hidden="true" />{copied === created.id ? m.admin_copied() : m.admin_copy()}
+			</Button>
 		</div>
 	{/if}
 
@@ -107,12 +112,16 @@
 							<td>{invite.used_by_email ?? (invite.used_at ? m.admin_deleted_user() : '–')}</td>
 							<td class="nowrap">
 								{#if invite.status === 'open'}
-									<button type="button" class="small-btn" onclick={() => copy(invite)}>
-										{copied === invite.id ? m.admin_copied() : m.admin_copy()}
-									</button>
-									<button type="button" class="small-btn danger" onclick={() => revoke(invite)}>
-										{m.admin_revoke()}
-									</button>
+									<IconButton
+										label={copied === invite.id ? m.admin_copied() : m.admin_copy()}
+										active={copied === invite.id}
+										onclick={() => copy(invite)}
+									>
+										<Copy aria-hidden="true" />
+									</IconButton>
+									<IconButton label={m.admin_revoke()} onclick={() => revoke(invite)}>
+										<Trash2 aria-hidden="true" />
+									</IconButton>
 								{/if}
 							</td>
 						</tr>
@@ -159,27 +168,32 @@
 </section>
 
 <style>
+	section + section {
+		margin-top: var(--space-4);
+	}
+
 	.row {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.75rem;
+		gap: var(--space-3);
 		align-items: flex-end;
 	}
 
 	.row label {
 		display: flex;
 		flex-direction: column;
-		gap: 0.2rem;
+		gap: var(--space-1);
 	}
 
 	.new-code {
-		background: var(--ok-soft);
-		border-radius: var(--radius);
-		padding: 0.5rem 0.75rem;
-		margin: 0.75rem 0;
+		background: var(--accent-soft);
+		border: 1px solid var(--accent);
+		border-radius: var(--radius-control);
+		padding: var(--space-2) var(--space-3);
+		margin: var(--space-3) 0;
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.5rem;
+		gap: var(--space-2);
 		align-items: center;
 	}
 

@@ -2,14 +2,18 @@
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { ChevronRight, CircleAlert, Search, SlidersHorizontal } from '@lucide/svelte';
 	import type { ExerciseSummary, Load, Status } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Chip from '#lib/components/ui/Chip.svelte';
+	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
+	import Sheet from '#lib/components/ui/Sheet.svelte';
 	import {
 		DIFFICULTY_MAX,
 		DIFFICULTY_MIN,
 		SUPPORT_EQUIPMENT,
 		SUPPORT_LEVELS,
-		PRESET_IDS,
 		activePreset,
 		applyPreset,
 		filterExercises,
@@ -18,7 +22,6 @@
 		parseFilters,
 		serializeFilters,
 		type Filters,
-		type PresetId,
 		type SupportLevel
 	} from '#lib/exercises/filters.js';
 	import {
@@ -46,11 +49,7 @@
 		{ length: DIFFICULTY_MAX - DIFFICULTY_MIN + 1 },
 		(_, i) => DIFFICULTY_MIN + i
 	);
-	const PRESET_LABELS: Record<PresetId, () => string> = {
-		mine: m.preset_mine,
-		bodyweight: m.preset_bodyweight,
-		all: m.preset_all
-	};
+	const LOAD_EQUIPMENT = new Set(['dumbbell', 'kettlebell', 'barbell', 'machine']);
 
 	const all: ExerciseSummary[] = $derived(data.exercises.ok ? data.exercises.data : []);
 	// Pattern order of the rules (coverage), then any pattern only found in the list.
@@ -68,8 +67,18 @@
 	const filters: Filters = $derived(parseFilters(page.url.searchParams));
 	const shown = $derived(filterExercises(all, filters));
 	const preset = $derived(activePreset(filters, data.caps));
+	const mineCount = $derived(
+		data.caps ? filterExercises(all, applyPreset(filters, 'mine', data.caps)).length : 0
+	);
+	const advancedActive = $derived(
+		filters.patterns.length > 0 ||
+			filters.status !== null ||
+			filters.loads.length > 0 ||
+			filters.difficulty[0] !== DIFFICULTY_MIN ||
+			filters.difficulty[1] !== DIFFICULTY_MAX ||
+			(filters.equipment !== null && preset === null)
+	);
 
-	let grouped = $state(true);
 	let filtersOpen = $state(false);
 
 	function update(next: Filters) {
@@ -90,398 +99,439 @@
 		if (d[0] > d[1]) d[index === 0 ? 1 : 0] = value;
 		update({ ...filters, difficulty: d });
 	}
+
+	/** "Two dumbbells · Pull-up bar / Support": load type, then non-load equipment groups. */
+	function subLine(e: ExerciseSummary): string {
+		const extra = e.equipment
+			.filter((g) => !g.some((item) => LOAD_EQUIPMENT.has(item)))
+			.map((g) => g.map(equipmentLabel).join(' / '));
+		return [loadLabel(e.load), ...extra].join(' · ');
+	}
+
+	const STATUS_OPTIONS = [
+		{ value: 'any', label: m.ex_status_any() },
+		{ value: 'draft', label: statusLabel('draft') },
+		{ value: 'curated', label: statusLabel('curated') }
+	];
+	const SUPPORT_OPTIONS = SUPPORT_LEVELS.map((s) => ({ value: s, label: stabilityLabel(s) }));
 </script>
 
-<h1>{m.ex_title()}</h1>
+<div class="page-head">
+	<h1>{m.ex_title()}</h1>
+</div>
 
 {#if !data.exercises.ok}
 	<ErrorBox error={data.exercises.error} />
 {:else}
-	<div class="layout">
-		<aside class="filters card" class:open={filtersOpen}>
-			<button
-				type="button"
-				class="toggle-filters"
-				aria-expanded={filtersOpen}
-				onclick={() => (filtersOpen = !filtersOpen)}
-			>
-				{filtersOpen ? m.ex_hide_filters() : m.ex_show_filters()}
-			</button>
-
-			<div class="filter-body">
-				<label class="field">
-					<span>{m.ex_search()}</span>
-					<input
-						type="search"
-						placeholder={m.ex_search_placeholder()}
-						value={filters.q}
-						oninput={(e) => update({ ...filters, q: e.currentTarget.value })}
-					/>
-				</label>
-
-				<fieldset>
-					<legend>{m.ex_presets()}</legend>
-					<div class="chips">
-						{#each PRESET_IDS as id (id)}
-							<button
-								type="button"
-								class:active={preset === id}
-								aria-pressed={preset === id}
-								disabled={id === 'mine' && !data.caps}
-								title={id === 'mine' && data.caps ? data.caps.name : undefined}
-								onclick={() => update(applyPreset(filters, id, data.caps))}
-							>
-								{PRESET_LABELS[id]()}
-							</button>
-						{/each}
-					</div>
-					{#if !data.caps}
-						<p class="muted small">
-							{m.preset_mine_none()} <a href={resolve('/setups')}>{m.nav_setups()}</a>
-						</p>
-					{/if}
-				</fieldset>
-
-				<fieldset>
-					<legend>{m.ex_patterns()}</legend>
-					<div class="checks">
-						{#each patterns as p (p)}
-							<label>
-								<input
-									type="checkbox"
-									checked={filters.patterns.includes(p)}
-									onchange={() => update({ ...filters, patterns: toggle(filters.patterns, p) })}
-								/>
-								{patternLabel(p)}
-							</label>
-						{/each}
-					</div>
-				</fieldset>
-
-				<fieldset>
-					<legend>{m.ex_status()}</legend>
-					<div class="chips">
-						{#each [null, 'draft', 'curated'] as (Status | null)[] as s (s ?? 'any')}
-							<button
-								type="button"
-								class:active={filters.status === s}
-								aria-pressed={filters.status === s}
-								onclick={() => update({ ...filters, status: s })}
-							>
-								{s ? statusLabel(s) : m.ex_status_any()}
-							</button>
-						{/each}
-					</div>
-				</fieldset>
-
-				<fieldset>
-					<legend>{m.ex_difficulty()}</legend>
-					<div class="range">
-						<select
-							aria-label={m.ex_difficulty_min()}
-							value={filters.difficulty[0]}
-							onchange={(e) => setDifficulty(0, Number(e.currentTarget.value))}
-						>
-							{#each DIFFICULTIES as d (d)}<option value={d}>{d}</option>{/each}
-						</select>
-						<span>–</span>
-						<select
-							aria-label={m.ex_difficulty_max()}
-							value={filters.difficulty[1]}
-							onchange={(e) => setDifficulty(1, Number(e.currentTarget.value))}
-						>
-							{#each DIFFICULTIES as d (d)}<option value={d}>{d}</option>{/each}
-						</select>
-					</div>
-				</fieldset>
-
-				<fieldset>
-					<legend>{m.ex_load()}</legend>
-					<div class="checks">
-						{#each loads as l (l)}
-							<label>
-								<input
-									type="checkbox"
-									checked={filters.loads.includes(l)}
-									onchange={() => update({ ...filters, loads: toggle(filters.loads, l) })}
-								/>
-								{loadLabel(l)}
-							</label>
-						{/each}
-					</div>
-				</fieldset>
-
-				<fieldset>
-					<legend>{m.ex_equipment()}</legend>
-					<label class="switch">
-						<input
-							type="checkbox"
-							checked={filters.equipment !== null}
-							onchange={(e) =>
-								update({
-									...filters,
-									equipment: e.currentTarget.checked ? [] : null,
-									support: 'none'
-								})}
-						/>
-						{m.ex_equipment_have()}
-					</label>
-					<div class="checks" class:disabled={filters.equipment === null}>
-						{#each equipmentIds as id (id)}
-							<label>
-								<input
-									type="checkbox"
-									disabled={filters.equipment === null}
-									checked={filters.equipment?.includes(id) ?? false}
-									onchange={() =>
-										update({ ...filters, equipment: toggle(filters.equipment ?? [], id) })}
-								/>
-								{equipmentLabel(id)}
-							</label>
-						{/each}
-					</div>
-					<label class="field">
-						<span>{m.ex_support()}</span>
-						<select
-							disabled={filters.equipment === null}
-							value={filters.support}
-							onchange={(e) =>
-								update({ ...filters, support: e.currentTarget.value as SupportLevel })}
-						>
-							{#each SUPPORT_LEVELS as s (s)}
-								<option value={s}>{stabilityLabel(s)}</option>
-							{/each}
-						</select>
-					</label>
-					<p class="muted small">{m.ex_support_help()}</p>
-				</fieldset>
-
-				{#if !isDefault(filters)}
-					<button type="button" onclick={() => update(parseFilters(new URLSearchParams()))}>
-						{m.ex_reset()}
-					</button>
-				{/if}
-			</div>
-		</aside>
-
-		<section class="results">
-			<div class="results-head">
-				<p class="count" aria-live="polite">
-					{m.ex_count({ shown: String(shown.length), total: String(all.length) })}
-				</p>
-				<label class="switch">
-					<input type="checkbox" bind:checked={grouped} />
-					{m.ex_group_by_pattern()}
-				</label>
-			</div>
-
-			{#if shown.length === 0}
-				<p class="card muted">{m.ex_none_match()}</p>
-			{:else if grouped}
-				{#each groupByPattern(shown, patterns) as [p, items] (p)}
-					<h2 class="group">{patternLabel(p)} <span class="muted small">{items.length}</span></h2>
-					{@render list(items, false)}
-				{/each}
-			{:else}
-				{@render list(shown, true)}
+	<div class="tools">
+		<label class="search">
+			<Search aria-hidden="true" />
+			<span class="visually-hidden">{m.ex_search()}</span>
+			<input
+				type="search"
+				placeholder={m.ex_search_placeholder()}
+				value={filters.q}
+				oninput={(e) => update({ ...filters, q: e.currentTarget.value })}
+			/>
+		</label>
+		<div class="quick" role="group" aria-label={m.ex_presets()}>
+			{#if data.caps}
+				<Chip
+					shape="pill"
+					selected={preset === 'mine'}
+					onclick={() => update(applyPreset(filters, 'mine', data.caps))}
+				>
+					{m.ex_my_setup({ n: String(mineCount) })}
+				</Chip>
 			{/if}
-		</section>
+			<Chip
+				shape="pill"
+				selected={preset === 'bodyweight'}
+				onclick={() => update(applyPreset(filters, 'bodyweight'))}
+			>
+				{m.preset_bodyweight()}
+			</Chip>
+			<Chip
+				shape="pill"
+				selected={preset === 'all'}
+				onclick={() => update(applyPreset(filters, 'all'))}
+			>
+				{m.preset_all()}
+			</Chip>
+			<Chip shape="pill" selected={advancedActive} onclick={() => (filtersOpen = true)}>
+				<SlidersHorizontal aria-hidden="true" />{m.ex_filters()}
+			</Chip>
+		</div>
+		{#if !data.caps}
+			<p class="muted small">
+				{m.preset_mine_none()} <a href={resolve('/setups')}>{m.nav_setups()}</a>
+			</p>
+		{/if}
+		<p class="count" aria-live="polite">
+			{m.ex_count({ shown: String(shown.length), total: String(all.length) })}
+			{#if !isDefault(filters)}
+				· <button
+					type="button"
+					class="link"
+					onclick={() => update(parseFilters(new URLSearchParams()))}
+				>
+					{m.ex_reset()}
+				</button>
+			{/if}
+		</p>
 	</div>
+
+	{#if shown.length === 0}
+		<p class="muted">{m.ex_none_match()}</p>
+	{:else}
+		{#each groupByPattern(shown, patterns) as [p, items] (p)}
+			<section class="group">
+				<div class="group-head">
+					<h2>{patternLabel(p)}</h2>
+					<span class="muted small">{items.length}</span>
+				</div>
+				<ul>
+					{#each items as e (e.id)}
+						<li>
+							<a href={resolve('/exercises/[id]', { id: e.id })}>
+								<span class="text">
+									<span class="name">
+										{e.name}
+										{#if e.has_review_check}
+											<CircleAlert aria-label={m.ex_review_flag()} class="flag" />
+										{/if}
+										{#if e.status === 'draft'}<span class="badge warn">
+												{statusLabel('draft')}
+											</span>{/if}
+									</span>
+									<span class="sub">{subLine(e)}</span>
+								</span>
+								<span
+									class="dots"
+									role="img"
+									aria-label={m.ex_difficulty_of({ d: String(e.difficulty) })}
+								>
+									{#each DIFFICULTIES as d (d)}<span class:on={d <= e.difficulty}></span>{/each}
+								</span>
+								<ChevronRight aria-hidden="true" class="chev" />
+							</a>
+						</li>
+					{/each}
+				</ul>
+			</section>
+		{/each}
+	{/if}
+
+	<Sheet bind:open={filtersOpen} title={m.ex_filters()}>
+		<div class="filters">
+			<fieldset>
+				<legend>{m.ex_patterns()}</legend>
+				<div class="chips">
+					{#each patterns as p (p)}
+						<Chip
+							shape="pill"
+							selected={filters.patterns.includes(p)}
+							onclick={() => update({ ...filters, patterns: toggle(filters.patterns, p) })}
+						>
+							{patternLabel(p)}
+						</Chip>
+					{/each}
+				</div>
+			</fieldset>
+
+			<fieldset>
+				<legend>{m.ex_status()}</legend>
+				<SegmentedControl
+					label={m.ex_status()}
+					options={STATUS_OPTIONS}
+					value={filters.status ?? 'any'}
+					onchange={(v) => update({ ...filters, status: v === 'any' ? null : (v as Status) })}
+				/>
+			</fieldset>
+
+			<fieldset>
+				<legend>{m.ex_difficulty()}</legend>
+				<div class="range">
+					<select
+						aria-label={m.ex_difficulty_min()}
+						value={filters.difficulty[0]}
+						onchange={(e) => setDifficulty(0, Number(e.currentTarget.value))}
+					>
+						{#each DIFFICULTIES as d (d)}<option value={d}>{d}</option>{/each}
+					</select>
+					<span>–</span>
+					<select
+						aria-label={m.ex_difficulty_max()}
+						value={filters.difficulty[1]}
+						onchange={(e) => setDifficulty(1, Number(e.currentTarget.value))}
+					>
+						{#each DIFFICULTIES as d (d)}<option value={d}>{d}</option>{/each}
+					</select>
+				</div>
+			</fieldset>
+
+			<fieldset>
+				<legend>{m.ex_load()}</legend>
+				<div class="chips">
+					{#each loads as l (l)}
+						<Chip
+							shape="pill"
+							selected={filters.loads.includes(l)}
+							onclick={() => update({ ...filters, loads: toggle(filters.loads, l) })}
+						>
+							{loadLabel(l)}
+						</Chip>
+					{/each}
+				</div>
+			</fieldset>
+
+			<fieldset>
+				<legend>{m.ex_equipment()}</legend>
+				<label class="switch">
+					<input
+						type="checkbox"
+						checked={filters.equipment !== null}
+						onchange={(e) =>
+							update({
+								...filters,
+								equipment: e.currentTarget.checked ? [] : null,
+								support: 'none'
+							})}
+					/>
+					{m.ex_equipment_have()}
+				</label>
+				{#if filters.equipment !== null}
+					<div class="chips">
+						{#each equipmentIds as id (id)}
+							<Chip
+								shape="pill"
+								selected={filters.equipment.includes(id)}
+								onclick={() =>
+									update({ ...filters, equipment: toggle(filters.equipment ?? [], id) })}
+							>
+								{equipmentLabel(id)}
+							</Chip>
+						{/each}
+					</div>
+					<span class="sub-legend">{m.ex_support()}</span>
+					<SegmentedControl
+						label={m.ex_support()}
+						options={SUPPORT_OPTIONS}
+						value={filters.support}
+						onchange={(v) => update({ ...filters, support: v as SupportLevel })}
+					/>
+					<p class="muted small">{m.ex_support_help()}</p>
+				{/if}
+			</fieldset>
+		</div>
+		{#snippet footer()}
+			<Button onclick={() => update(parseFilters(new URLSearchParams()))}>{m.ex_reset()}</Button>
+			<Button variant="primary" onclick={() => (filtersOpen = false)}>
+				{m.ex_show_n({ n: String(shown.length) })}
+			</Button>
+		{/snippet}
+	</Sheet>
 {/if}
 
-{#snippet list(items: ExerciseSummary[], showPattern: boolean)}
-	<ul class="list">
-		{#each items as e (e.id)}
-			<li>
-				<a class="name" href={resolve('/exercises/[id]', { id: e.id })}>{e.name}</a>
-				{#if e.has_review_check}
-					<span class="flag" title={m.ex_review_flag()} aria-label={m.ex_review_flag()}>⚠</span>
-				{/if}
-				<span class="meta">
-					{#if showPattern}<span class="badge">{patternLabel(e.pattern)}</span>{/if}
-					<span class="diff" title={m.ex_col_difficulty()}>
-						<span class="visually-hidden">{m.ex_col_difficulty()}</span>
-						{'●'.repeat(e.difficulty)}<span class="off">{'●'.repeat(5 - e.difficulty)}</span>
-					</span>
-					<span class="muted small">{loadLabel(e.load)}</span>
-					<span class="badge {e.status === 'curated' ? 'ok' : 'warn'}">
-						{statusLabel(e.status)}
-					</span>
-				</span>
-			</li>
-		{/each}
-	</ul>
-{/snippet}
-
 <style>
-	.layout {
-		display: grid;
-		gap: var(--gap);
-		grid-template-columns: 1fr;
+	.tools {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+		margin-bottom: var(--space-4);
 	}
 
-	@media (min-width: 52rem) {
-		.layout {
-			grid-template-columns: 17rem 1fr;
-			align-items: start;
-		}
-
-		.filters {
-			position: sticky;
-			top: 4.25rem;
-			max-height: calc(100vh - 5rem);
-			overflow-y: auto;
-		}
-
-		.toggle-filters {
-			display: none;
-		}
-
-		.filter-body {
-			display: block !important;
-		}
+	.search {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		height: 46px;
+		padding: 0 14px;
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		border: 1px solid var(--border);
+		color: var(--muted);
+		max-width: 36rem;
 	}
 
-	.filters {
+	.search:focus-within {
+		border-color: var(--accent);
+	}
+
+	.search :global(svg) {
+		width: 18px;
+		height: 18px;
+		flex: none;
+	}
+
+	.search input {
+		flex: 1;
+		border: none;
+		background: transparent;
+		min-height: 0;
+		padding: 0;
+		outline: none;
+	}
+
+	.quick {
+		display: flex;
+		gap: var(--space-2);
+		overflow-x: auto;
+		padding: 8px 0;
+	}
+
+	.count {
 		margin: 0;
+		font-size: 13px;
+		color: var(--muted);
 	}
 
-	.toggle-filters {
-		width: 100%;
+	.link {
+		border: none;
+		background: none;
+		min-height: 0;
+		padding: 0;
+		color: var(--accent);
+		text-decoration: underline;
+		font-size: inherit;
 	}
 
-	.filter-body {
-		display: none;
+	.group {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		margin-bottom: 18px;
 	}
 
-	.filters.open .filter-body {
-		display: block;
-		margin-top: var(--gap);
+	.group-head {
+		display: flex;
+		justify-content: space-between;
+		align-items: baseline;
+	}
+
+	.group-head h2 {
+		margin: 0;
+		font-size: 18px;
+	}
+
+	.group ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: var(--space-2);
+		grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+	}
+
+	.group a {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-3) 14px;
+		border-radius: 14px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		color: var(--text);
+		text-decoration: none;
+		min-height: var(--touch);
+	}
+
+	.group a:hover {
+		border-color: var(--border-strong);
+		color: var(--text);
+	}
+
+	.text {
+		flex: 1;
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		min-width: 0;
+	}
+
+	.name {
+		font-size: 16px;
+		font-weight: 600;
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: wrap;
+	}
+
+	.name :global(.flag) {
+		width: 15px;
+		height: 15px;
+		color: var(--warn);
+	}
+
+	.sub {
+		font-size: 12px;
+		color: var(--muted);
+	}
+
+	.dots {
+		display: flex;
+		gap: 3px;
+	}
+
+	.dots span {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--border-strong);
+	}
+
+	.dots span.on {
+		background: var(--accent);
+	}
+
+	.group :global(.chev) {
+		width: 16px;
+		height: 16px;
+		color: var(--faint);
+		flex: none;
+	}
+
+	/* filters sheet */
+	.filters {
+		display: flex;
+		flex-direction: column;
+		gap: 18px;
 	}
 
 	fieldset {
 		border: none;
 		padding: 0;
-		margin: 0 0 1rem;
+		margin: 0;
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
 	}
 
 	legend,
-	.field > span {
+	.sub-legend {
 		font-weight: 600;
-		font-size: 0.9rem;
-		margin-bottom: 0.3rem;
-		display: block;
-	}
-
-	.field {
-		display: block;
-		margin-bottom: 1rem;
+		font-size: 0.85rem;
+		color: var(--text-2);
+		margin-bottom: var(--space-2);
 	}
 
 	.chips {
 		display: flex;
 		flex-wrap: wrap;
-		gap: 0.35rem;
-	}
-
-	.checks {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
-		gap: 0.15rem 0.5rem;
-		margin-bottom: 0.5rem;
-	}
-
-	.checks label,
-	.switch {
-		display: flex;
-		align-items: center;
-		gap: 0.4rem;
-		min-height: 2rem;
-		font-size: 0.925rem;
-	}
-
-	.checks.disabled {
-		opacity: 0.5;
+		gap: var(--space-2);
 	}
 
 	.range {
 		display: flex;
 		align-items: center;
-		gap: 0.5rem;
+		gap: var(--space-2);
 	}
 
-	.range select {
-		width: auto;
-		flex: 1;
-	}
-
-	.results-head {
+	.switch {
 		display: flex;
-		flex-wrap: wrap;
-		justify-content: space-between;
 		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.count {
-		margin: 0;
-		font-weight: 600;
-	}
-
-	h2.group {
-		margin: 1.25rem 0 0.5rem;
-	}
-
-	.list {
-		list-style: none;
-		margin: 0;
-		padding: 0;
-		background: var(--surface);
-		border: 1px solid var(--border);
-		border-radius: var(--radius);
-	}
-
-	.list li {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.25rem 0.6rem;
-		padding: 0.55rem 0.8rem;
-		border-bottom: 1px solid var(--border);
-	}
-
-	.list li:last-child {
-		border-bottom: none;
-	}
-
-	.name {
-		font-weight: 600;
-		text-decoration: none;
-	}
-
-	.name:hover {
-		text-decoration: underline;
-	}
-
-	.flag {
-		color: var(--warn);
-	}
-
-	.meta {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem;
-		margin-left: auto;
-	}
-
-	.diff {
-		color: var(--accent);
-		letter-spacing: 1px;
-		font-size: 0.75rem;
-	}
-
-	.diff .off {
-		color: var(--border);
+		gap: var(--space-2);
+		min-height: var(--touch);
 	}
 </style>

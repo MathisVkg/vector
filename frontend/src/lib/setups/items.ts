@@ -21,9 +21,13 @@ export interface ItemForm {
 	barKg: string;
 	// support
 	stability: Stability;
+	label: string; // optional name, e.g. "Sofa extension" (max 40)
 }
 
-export type ItemField = 'quantity' | 'handle' | 'plates' | 'maxPerSide' | 'weights' | 'barKg';
+export type ItemField =
+	'quantity' | 'handle' | 'plates' | 'maxPerSide' | 'weights' | 'barKg' | 'label';
+
+export const SUPPORT_LABEL_MAX = 40;
 
 export interface ItemErrors {
 	fields: ItemField[];
@@ -56,7 +60,8 @@ export function newItem(equipment_id: string): ItemForm {
 		maxPerSide: '',
 		weights: '',
 		barKg: '',
-		stability: 'medium'
+		stability: 'medium',
+		label: ''
 	};
 }
 
@@ -80,6 +85,7 @@ export function itemFromApi(item: SetupItemIn): ItemForm {
 	if (typeof d.max_plates_per_side === 'number') form.maxPerSide = fmt(d.max_plates_per_side);
 	if (Array.isArray(d.weights_kg)) form.weights = (d.weights_kg as number[]).join(', ');
 	if (typeof d.stability === 'string') form.stability = d.stability as Stability;
+	if (typeof d.label === 'string') form.label = d.label;
 	return form;
 }
 
@@ -163,9 +169,12 @@ export function itemToApi(form: ItemForm): { item: SetupItemIn | null; errors: I
 			if (bar !== null) details = { bar_kg: bar, plates };
 			break;
 		}
-		case 'support':
-			details = { stability: form.stability };
+		case 'support': {
+			const label = form.label.trim();
+			if (label.length > SUPPORT_LABEL_MAX) errors.fields.push('label');
+			details = label ? { stability: form.stability, label } : { stability: form.stability };
 			break;
+		}
 	}
 	if (errors.fields.length) return { item: null, errors };
 	return { item: { equipment_id: form.equipment_id, quantity: quantity!, details }, errors };

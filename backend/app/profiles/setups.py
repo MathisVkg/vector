@@ -28,6 +28,8 @@ class SetupCapabilities:
     dumbbell_single: tuple[float, ...]
     kettlebell: tuple[float, ...]
     barbell: tuple[float, ...] = ()  # bar + symmetric plate loads
+    # (stability, label) of every support item, in setup order
+    supports: tuple[tuple[Stability, str | None], ...] = ()
 
 
 def dumbbell_loads(quantity: int, details: dict[str, Any]) -> tuple[tuple[float, ...], ...]:
@@ -71,4 +73,9 @@ def setup_capabilities(items: Iterable[Item]) -> SetupCapabilities:
         dumbbell_single=single,
         kettlebell=kettlebell,
         barbell=barbell,
+        supports=tuple(
+            (Stability(i.details["stability"]), i.details.get("label"))
+            for i in items
+            if i.equipment_id == "support" and "stability" in i.details
+        ),
     )

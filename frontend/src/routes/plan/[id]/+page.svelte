@@ -1,16 +1,25 @@
 <script lang="ts">
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { MediaQuery } from 'svelte/reactivity';
 	import { ApiError, api } from '#lib/api/client.js';
 	import type { PlanRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
-	import PlanView from '#lib/components/PlanView.svelte';
-	import { label, levelLabel, modeLabel } from '#lib/i18n.js';
+	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
+	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
+	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
+	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
+	import Toast from '#lib/components/ui/Toast.svelte';
+	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
+	import { dateParts } from '#lib/plans/view.js';
+	import { localIsoDate, orderedItems } from '#lib/today.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
+	const wide = new MediaQuery('min-width: 800px');
 	let updated = $state<PlanRead | null>(null);
 	const plan = $derived(
 		updated && data.plan.ok && updated.id === data.plan.data.id
@@ -20,6 +29,7 @@
 				: null
 	);
 	let error = $state<string | null>(null);
+	let toast = $state<string | null>(null);
 
 	async function activate() {
 		if (!plan) return;
@@ -27,6 +37,7 @@
 		try {
 			updated = await api.activatePlan(plan.id);
 			await invalidate('app:plans');
+			toast = m.plan_activated();
 		} catch (err) {
 			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
 		}
@@ -43,53 +54,102 @@
 			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
 		}
 	}
+
+	function swapped(p: PlanRead) {
+		updated = p;
+		toast = m.plan_swapped();
+	}
 </script>
 
-<p><a href={resolve('/plan')}>← {m.plan_title()}</a></p>
+<p class="back"><a href={resolve('/plan')}>← {m.plan_title()}</a></p>
 
 {#if !data.plan.ok}
 	<ErrorBox error={data.plan.error} />
 {:else if plan}
-	<header class="head">
-		<h1>{m.plan_week_of({ date: plan.week_start })}</h1>
-		<span class="badge {plan.status === 'active' ? 'ok' : plan.status === 'draft' ? 'warn' : ''}">
-			{label('plan_status', plan.status)}
-		</span>
-	</header>
-	<p class="muted small">
-		{modeLabel(plan.inputs.goal_mode)} · {levelLabel(plan.inputs.level)} ·
-		{m.plan_sessions_minutes({
-			n: String(plan.inputs.sessions_per_week),
-			min: String(plan.inputs.max_session_min)
-		})} · {m.plan_rules({ version: plan.rules_version })}
-	</p>
-	<div class="actions">
-		{#if plan.status !== 'active'}
-			<button type="button" class="primary" onclick={activate}>{m.plan_activate()}</button>
-		{/if}
-		{#if plan.status === 'draft'}
-			<button type="button" class="danger" onclick={remove}>{m.plan_delete()}</button>
-		{/if}
-	</div>
+	<PlanHeader {plan}>
+		{#snippet actions()}
+			{#if plan.status === 'draft'}
+				<Button variant="danger" onclick={remove}>{m.plan_delete()}</Button>
+			{/if}
+			{#if plan.status !== 'active'}
+				<Button variant="primary" onclick={activate}>{m.plan_activate()}</Button>
+			{/if}
+		{/snippet}
+	</PlanHeader>
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
-	<PlanView {plan} onchange={(p: PlanRead) => (updated = p)} />
+
+	<div class="stack">
+		<PlanColumns {plan} today={localIsoDate(new Date())} />
+
+		{#each plan.sessions as s (s.id)}
+			<section aria-labelledby="s-{s.id}">
+				<h2 id="s-{s.id}" class="session-title">
+					{label('weekday', s.weekday)}
+					{dateParts(s.date).day} · {m.plan_session({ name: s.template })}
+				</h2>
+				<ol class="cards" class:grid={wide.current}>
+					{#each orderedItems(s) as item, i (item.id)}
+						<li>
+							<ExerciseCard
+								{item}
+								index={i}
+								planId={plan.id}
+								compact={!wide.current}
+								canSwap={plan.status !== 'archived'}
+								onswapped={swapped}
+							/>
+						</li>
+					{/each}
+				</ol>
+				{#if s.removed.length}
+					<p class="muted small">
+						{m.plan_removed()}
+						{s.removed.map((r) => `${r.slot_id} (${label('plan_removed', r.reason)})`).join(', ')}
+					</p>
+				{/if}
+			</section>
+		{/each}
+
+		<VolumeBars volume={plan.volume} />
+	</div>
 {/if}
 
+<Toast bind:message={toast} />
+
 <style>
-	.head {
-		display: flex;
-		align-items: center;
-		gap: 0.75rem;
-		flex-wrap: wrap;
+	.back {
+		margin: 0 0 var(--space-3);
 	}
 
-	.head h1 {
+	.back a {
+		color: var(--text-2);
+		text-decoration: none;
+	}
+
+	.session-title {
+		margin: var(--space-4) 0 var(--space-3);
+	}
+
+	.cards {
+		list-style: none;
 		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
 	}
 
-	.actions {
+	.cards.grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+		gap: 14px;
+	}
+
+	.cards.grid > li {
 		display: flex;
-		gap: 0.5rem;
-		margin-bottom: var(--gap);
+	}
+
+	.cards.grid > li > :global(*) {
+		flex: 1;
 	}
 </style>

@@ -136,7 +136,7 @@ export type ItemDetails =
 	| DumbbellDetails
 	| { weights_kg: number[] }
 	| { bar_kg: number; plates: PlateRow[] }
-	| { stability: Stability }
+	| { stability: Stability; label?: string }
 	| Record<string, never>;
 
 export interface SetupItemIn {
@@ -161,6 +161,7 @@ export interface LoadsRead {
 	dumbbell_pair: number[];
 	dumbbell_single: number[];
 	kettlebell: number[];
+	barbell: number[];
 }
 
 export interface Capabilities {
@@ -169,6 +170,8 @@ export interface Capabilities {
 	/** Available equipment ids, including `support` when the setup has a support. */
 	equipment: string[];
 	support: Stability | null;
+	/** Every support with its stability and optional label. */
+	supports: { stability: Stability; label: string | null }[];
 	loads: LoadsRead;
 }
 
