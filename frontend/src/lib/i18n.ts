@@ -14,6 +14,18 @@ export function label(prefix: string, id: string): string {
 	return typeof message === 'function' ? message() : id;
 }
 
+/** `<prefix>_<id>` with parameters, or null when there is no such key (the caller falls back). */
+export function labelWith(
+	prefix: string,
+	id: string,
+	params: Record<string, string>
+): string | null {
+	const message = messages[`${prefix}_${id}`];
+	return typeof message === 'function'
+		? (message as (p: Record<string, string>) => string)(params)
+		: null;
+}
+
 export const patternLabel = (id: string) => label('pattern', id);
 export const muscleLabel = (id: string) => label('muscle', id);
 export const equipmentLabel = (id: string) => label('equipment', id);

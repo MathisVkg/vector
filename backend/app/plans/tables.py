@@ -9,7 +9,7 @@ from datetime import date, datetime
 from typing import Any
 
 from fastapi_users_db_sqlalchemy.generics import GUID, TIMESTAMPAware, now_utc
-from sqlalchemy import Date, Float, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Date, Float, ForeignKey, Index, Integer, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -93,3 +93,10 @@ class PlanItemRow(Base):
     load_hint: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     reasons: Mapped[list[Any]] = mapped_column(JsonType)
     candidates: Mapped[list[Any]] = mapped_column(JsonType)  # top 3 ids with scores
+    # Accepted LLM "Why this one" text (TASK-009); cleared when the exercise is swapped.
+    explanation: Mapped[str | None] = mapped_column(Text, default=None)
+    explanation_model: Mapped[str | None] = mapped_column(String(200), default=None)
+    explanation_prompt_version: Mapped[str | None] = mapped_column(String(64), default=None)
+    explanation_at: Mapped[datetime | None] = mapped_column(
+        TIMESTAMPAware(timezone=True), default=None
+    )

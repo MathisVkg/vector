@@ -10,9 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
 from app.exercises import get_catalogue
+from app.explain import llm as explain_llm
 from app.explain.templates import sentence
+from app.llm_gateway import client as llm_client
+from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, PlanRejected
 from app.plans import store
+from app.plans.parse import ParseResult, parse_request
 from app.plans.schema import PlanDraft, PlanItem, PlanSession, RemovedSlot
 from app.plans.service import (
     GenerateOptions,
@@ -22,7 +26,7 @@ from app.plans.service import (
     generate,
     swap,
 )
-from app.plans.tables import Plan, PlanSessionRow
+from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
 from app.profiles.tables import Profile, User
 from app.profiles.users import CurrentUser, current_user, default_profile
 from app.rules import get_rules
@@ -40,6 +44,19 @@ class GenerateBody(BaseModel):
     goal_mode: str | None = None
     days: list[str] | None = None
     days_since_last_session: int | Literal["unknown"] | None = None
+
+
+class ParseBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=1, max_length=500)
+    week_start: date | None = None
+
+
+class ExplainRead(BaseModel):
+    text: str
+    source: Literal["llm", "template"]
+    model: str | None = None
 
 
 class SwapBody(BaseModel):
@@ -375,7 +392,70 @@ async def _store_swap(session: AsyncSession, plan: Plan, rows, updated: PlanDraf
         new_items = {i.slot_id: i for i in new.items}
         for irow in items:
             item = new_items[irow.slot_id]
+            if item.exercise_id != irow.exercise_id:
+                _clear_explanation(irow)  # the cached text was about the old exercise
             for key, value in store.item_columns(item).items():
                 setattr(irow, key, value)
     plan.volume = {k: v.model_dump(mode="json") for k, v in updated.volume.items()}
     await session.flush()
+
+
+def _clear_explanation(irow: PlanItemRow) -> None:
+    irow.explanation = None
+    irow.explanation_model = None
+    irow.explanation_prompt_version = None
+    irow.explanation_at = None
+
+
+@router.post("/plans/parse-request", response_model=ParseResult)
+async def parse_plan_request(body: ParseBody, user: CurrentUser) -> ParseResult:
+    """Free text -> generate options + notes (the user confirms before generating). Nothing
+    from the text is stored except in the LLM call log. `source: unavailable` when the
+    assistant is off, down, slow or gave an invalid answer."""
+    return await parse_request(body.text, body.week_start, date.today(), get_rules(), user.id)
+
+
+@router.post("/plans/{plan_id}/items/{item_id}/explain", response_model=ExplainRead)
+async def explain_item(
+    plan_id: int, item_id: int, user: CurrentUser, session: Session
+) -> ExplainRead:
+    """'Why this one' for a card: the cached LLM text, a new checked LLM text, or the template
+    sentences (`source: template`) when the assistant is off or its text fails a check."""
+    plan = await _owned(session, user, plan_id)
+    irow = await session.scalar(
+        select(PlanItemRow)
+        .join(PlanSessionRow, PlanSessionRow.id == PlanItemRow.session_id)
+        .where(PlanSessionRow.plan_id == plan.id, PlanItemRow.id == item_id)
+    )
+    if irow is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="item not found")
+    if irow.explanation:
+        return ExplainRead(text=irow.explanation, source="llm", model=irow.explanation_model)
+    rules, cat = get_rules(), get_catalogue()
+    item = store.row_item(irow)
+    template = explain_llm.template_text(item, rules)
+    ex = cat.get(item.exercise_id)
+    if ex is None or not llm_client.configured():
+        return ExplainRead(text=template, source="template")
+    facts = explain_llm.build_facts(
+        item, ex, rules, str(plan.inputs.get("goal_mode", "")), str(plan.inputs.get("level", ""))
+    )
+    prompt = load_prompt(explain_llm.FEATURE)
+    result = await llm_client.call(
+        feature=explain_llm.FEATURE,
+        prompt=prompt,
+        system=prompt.render(),
+        user=explain_llm.facts_message(facts),
+        schema=explain_llm.Explanation,
+        log_input=facts,
+        user_id=user.id,
+        check=lambda v: explain_llm.check_text(v.text, ex.name, cat),
+    )
+    if result.value is None:
+        return ExplainRead(text=template, source="template")
+    irow.explanation = result.value.text.strip()
+    irow.explanation_model = result.model
+    irow.explanation_prompt_version = prompt.version
+    irow.explanation_at = datetime.now(UTC)
+    await session.commit()
+    return ExplainRead(text=irow.explanation, source="llm", model=result.model)

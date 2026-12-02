@@ -4,9 +4,20 @@
 	// does nothing: only buttons and links act, so scrolling never triggers an action.
 	import { resolve } from '$app/paths';
 	import { ArrowLeftRight, Info, RotateCcw } from '@lucide/svelte';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
+	import { api } from '../api/client.js';
 	import type { Exercise, PlanItemRead, PlanRead } from '../api/types.js';
 	import { exerciseDetail } from '../exercises/cache.js';
+	import {
+		failed,
+		initialExplain,
+		loading,
+		resolved,
+		shouldLoad,
+		toggleReasons,
+		whyView,
+		type ExplainState
+	} from '../explain.js';
 	import { muscleLabel, patternLabel } from '../i18n.js';
 	import { m } from '../paraglide/messages.js';
 	import { cardModel } from '../today.js';
@@ -42,6 +53,32 @@
 	let infoButton: HTMLButtonElement | undefined = $state();
 	let backButton: HTMLButtonElement | undefined = $state();
 
+	// "Why this one": the assistant's text, requested on the first flip (reasons meanwhile).
+	let why = $state<ExplainState>(initialExplain());
+	const whyShown = $derived(whyView(why));
+	let whyFor = $state(untrack(() => item.exercise_id)); // the exercise `why` belongs to
+	$effect(() => {
+		// A swap keeps the item id but changes the exercise: start again.
+		if (item.exercise_id !== whyFor) {
+			whyFor = item.exercise_id;
+			why = initialExplain();
+			detail = null;
+			if (flipped) loadWhy();
+		}
+	});
+
+	function loadWhy() {
+		if (!shouldLoad(why)) return;
+		why = loading(why);
+		const exerciseId = item.exercise_id;
+		api.explainItem(planId, item.id).then(
+			(r) => {
+				if (exerciseId === item.exercise_id) why = resolved(why, r);
+			},
+			() => (why = failed(why)) // silent: the reasons stay
+		);
+	}
+
 	async function flip(toBack: boolean) {
 		flipped = toBack;
 		if (toBack && !detail) {
@@ -50,6 +87,7 @@
 				() => (detailError = true)
 			);
 		}
+		if (toBack) loadWhy();
 		await tick();
 		(toBack ? backButton : infoButton)?.focus();
 	}
@@ -188,12 +226,33 @@
 					<p class="muted small">{m.common_loading()}</p>
 				{/if}
 			</section>
-			{#if item.reasons_text.length}
-				<section>
-					<h3 class="eyebrow">{m.card_why()}</h3>
-					<ul>
-						{#each item.reasons_text as r, i (i)}<li>{r.sentence}</li>{/each}
-					</ul>
+			{#if item.reasons_text.length || whyShown.mode === 'ai'}
+				<section aria-busy={whyShown.busy}>
+					<h3 class="eyebrow why-head">
+						{m.card_why()}
+						{#if whyShown.mode === 'ai'}
+							<span class="ai" title={m.card_ai_hint({ model: why.model ?? '' })}>
+								{m.card_ai()}
+							</span>
+						{/if}
+					</h3>
+					{#if whyShown.mode === 'ai'}
+						<p class="ai-text">{whyShown.text}</p>
+					{:else}
+						<ul>
+							{#each item.reasons_text as r, i (i)}<li>{r.sentence}</li>{/each}
+						</ul>
+					{/if}
+					{#if whyShown.canToggle}
+						<button
+							type="button"
+							class="link-btn"
+							aria-pressed={why.showReasons}
+							onclick={() => (why = toggleReasons(why))}
+						>
+							{why.showReasons ? m.card_show_ai() : m.card_show_reasons()}
+						</button>
+					{/if}
 				</section>
 			{/if}
 			{#if detail}
@@ -414,6 +473,44 @@
 		margin: 0;
 		font-size: 13px;
 		color: var(--muted);
+	}
+
+	.why-head {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.ai {
+		padding: 1px 6px;
+		border-radius: var(--radius-small);
+		border: 1px solid var(--accent);
+		color: var(--accent);
+		font-size: 10px;
+		letter-spacing: 0.06em;
+	}
+
+	.ai-text {
+		margin: 0;
+		font-size: 14px;
+		line-height: 1.5;
+		color: var(--text-2);
+	}
+
+	.link-btn {
+		align-self: flex-start;
+		min-height: 32px;
+		padding: 0;
+		border: none;
+		background: none;
+		color: var(--text-2);
+		font-size: 13px;
+		text-decoration: underline;
+		cursor: pointer;
+	}
+
+	.link-btn:hover {
+		color: var(--text);
 	}
 
 	/* --- compact (phone stack) -------------------------------------------------------- */

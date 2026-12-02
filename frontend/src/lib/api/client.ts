@@ -20,6 +20,10 @@ import type {
 	SetupItemIn,
 	UserListItem,
 	GenerateRequest,
+	ExplainRead,
+	LlmCallRead,
+	LlmStatus,
+	ParseResult,
 	PlanListItem,
 	PlanRead
 } from './types.js';
@@ -192,11 +196,22 @@ export const api = {
 	deletePlan: (id: number) => request<void>('DELETE', `/plans/${id}`),
 	swapItem: (planId: number, itemId: number, exerciseId: string) =>
 		request<PlanRead>('POST', `/plans/${planId}/items/${itemId}/swap`, { exercise_id: exerciseId }),
+	parseRequest: (text: string, weekStart?: string) =>
+		request<ParseResult>('POST', '/plans/parse-request', {
+			text,
+			...(weekStart ? { week_start: weekStart } : {})
+		}),
+	explainItem: (planId: number, itemId: number) =>
+		request<ExplainRead>('POST', `/plans/${planId}/items/${itemId}/explain`),
+
+	// LLM assistant
+	llmStatus: (f?: Fetch) => getJson<LlmStatus>('/llm/status', f),
 
 	// admin
 	invites: (f?: Fetch) => getJson<InviteRead[]>('/admin/invites', f),
 	createInvite: (email: string | null) =>
 		request<InviteRead>('POST', '/admin/invites', email ? { email } : {}),
 	revokeInvite: (id: number) => request<void>('DELETE', `/admin/invites/${id}`),
-	users: (f?: Fetch) => getJson<UserListItem[]>('/admin/users', f)
+	users: (f?: Fetch) => getJson<UserListItem[]>('/admin/users', f),
+	llmCalls: (limit = 20, f?: Fetch) => getJson<LlmCallRead[]>(`/admin/llm-calls?limit=${limit}`, f)
 };

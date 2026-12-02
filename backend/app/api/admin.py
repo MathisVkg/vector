@@ -1,15 +1,20 @@
-"""Admin routes: invites and the user list. All require an admin (`is_superuser`)."""
+"""Admin routes: invites, the user list and the LLM call log.
+
+All require an admin (`is_superuser`).
+"""
 
 import secrets
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.db import get_async_session
+from app.llm_gateway.tables import LlmCall
 from app.profiles.schemas import InviteCreate, InviteRead, InviteStatus, UserListItem
 from app.profiles.tables import Invite, Profile, User
 from app.profiles.users import CurrentAdmin, current_admin
@@ -97,3 +102,26 @@ async def list_users(session: Session) -> list[UserListItem]:
         )
         for u, name in rows.all()
     ]
+
+
+class LlmCallRead(BaseModel):
+    id: int
+    feature: str
+    model: str
+    prompt_version: str
+    valid: bool
+    fallback: bool
+    latency_ms: int
+    error: str | None
+    created_at: datetime
+    input: dict[str, Any]
+    output: str | None
+
+
+@router.get("/llm-calls", response_model=list[LlmCallRead])
+async def list_llm_calls(
+    session: Session, limit: Annotated[int, Query(ge=1, le=500)] = 50
+) -> list[LlmCallRead]:
+    """The newest LLM calls first (debugging; the log keeps 30 days / 2,000 rows)."""
+    rows = await session.scalars(select(LlmCall).order_by(LlmCall.id.desc()).limit(limit))
+    return [LlmCallRead.model_validate(r, from_attributes=True) for r in rows]

@@ -1,5 +1,7 @@
 """FastAPI application factory."""
 
+import asyncio
+import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -8,11 +10,14 @@ from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api import admin, auth, catalogue, health, me, plans, rules, setups
+from app.api import admin, auth, catalogue, health, llm, me, plans, rules, setups
 from app.config import get_settings
 from app.db import get_async_engine, get_engine
 from app.exercises import Catalogue, CatalogueError, get_catalogue
 from app.exercises.sync import sync_catalogue
+from app.llm_gateway import client as llm_client
+from app.llm_gateway import retention
+from app.llm_gateway import status as llm_status
 from app.profiles.users import bootstrap_admin, current_user
 from app.rules import RulesError, get_rules
 
@@ -107,8 +112,27 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception:
         # Like the catalogue sync: logged, the app keeps running (e.g. migrations not applied).
         logger.exception("Creating the bootstrap admin failed")
-    yield
-    await get_async_engine().dispose()
+    settings = get_settings()
+    if llm_client.configured(settings):
+        logger.info(
+            "LLM assistant on: %s model %s (timeout %g s, health data %s)",
+            llm_status.host_of(settings.LLM_BASE_URL),
+            settings.LLM_MODEL,
+            settings.LLM_TIMEOUT_S,
+            "allowed" if settings.LLM_ALLOW_HEALTH_DATA else "not sent",
+        )
+    else:
+        logger.info("LLM assistant off: the app uses its deterministic fallbacks")
+    # Prune the LLM call log now and once a day.
+    await retention.prune_once()
+    pruner = asyncio.create_task(retention.run_daily())
+    try:
+        yield
+    finally:
+        pruner.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pruner
+        await get_async_engine().dispose()
 
 
 def create_app() -> FastAPI:
@@ -134,6 +158,7 @@ def create_app() -> FastAPI:
     app.include_router(me.router, dependencies=logged_in)
     app.include_router(setups.router)  # its router requires login itself
     app.include_router(plans.router)  # its router requires login itself
+    app.include_router(llm.router, dependencies=logged_in)
     app.include_router(admin.router)  # admin only
     return app
 

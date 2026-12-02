@@ -2,9 +2,11 @@
 	// The generate form (shown in a Sheet from "Plan next week"). Defaults come from the profile.
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { Sparkles } from '@lucide/svelte';
 	import { ApiError, api } from '../../api/client.js';
-	import type { Profile, RulesContent, Weekday } from '../../api/types.js';
-	import { label, modeLabel } from '../../i18n.js';
+	import type { ParseNote, Profile, RulesContent, Weekday } from '../../api/types.js';
+	import { label, labelWith, modeLabel } from '../../i18n.js';
+	import { applyParsed, type FormField } from '../../plans/parse.js';
 	import { m } from '../../paraglide/messages.js';
 	import {
 		defaultWeekStart,
@@ -46,6 +48,45 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
+	// "Describe your week": the assistant pre-fills the form; the user still presses Generate.
+	let describe = $state('');
+	let filling = $state(false);
+	let offline = $state(false);
+	let notes = $state<ParseNote[]>([]);
+	let changed = $state<FormField[]>([]);
+	const isChanged = (f: FormField) => changed.includes(f);
+
+	async function fillIn() {
+		const text = describe.trim();
+		if (!text) return;
+		filling = true;
+		offline = false;
+		notes = [];
+		changed = [];
+		try {
+			const res = await api.parseRequest(
+				text,
+				isMonday(form.weekStart) ? form.weekStart : undefined
+			);
+			if (res.source === 'unavailable') {
+				offline = true;
+				return;
+			}
+			const pre = applyParsed($state.snapshot(form), res.options, rules.templates.weekly_layouts);
+			form = pre.form;
+			changed = pre.changed;
+			notes = res.notes;
+		} catch {
+			offline = true;
+		} finally {
+			filling = false;
+		}
+	}
+
+	function noteText(n: ParseNote): string {
+		return labelWith('parse_note', n.code, n.params) ?? n.message;
+	}
+
 	function range(min: number, max: number, step = 1): number[] {
 		const out = [];
 		for (let n = min; n <= max; n += step) out.push(n);
@@ -55,10 +96,12 @@
 	function setSessions(n: number) {
 		form.sessions = n;
 		form.days = layoutDays(rules.templates.weekly_layouts, n);
+		changed = changed.filter((f) => f !== 'sessions' && f !== 'days');
 	}
 
 	function toggleDay(day: Weekday) {
 		form.days = form.days.includes(day) ? form.days.filter((d) => d !== day) : [...form.days, day];
+		changed = changed.filter((f) => f !== 'days');
 	}
 
 	function explain(err: unknown): string {
@@ -94,13 +137,45 @@
 	}
 </script>
 
+<div class="describe">
+	<label for="describe-week">{m.parse_label()}</label>
+	<textarea
+		id="describe-week"
+		rows="2"
+		maxlength="500"
+		placeholder={m.parse_placeholder()}
+		bind:value={describe}></textarea>
+	<div class="describe-row">
+		<Button
+			onclick={fillIn}
+			disabled={filling || !describe.trim()}
+			aria-describedby="describe-help"
+		>
+			<Sparkles aria-hidden="true" />{filling ? m.parse_filling() : m.parse_fill()}
+		</Button>
+		<small id="describe-help" class="muted">{m.parse_help()}</small>
+	</div>
+	<div aria-live="polite">
+		{#if offline}
+			<p class="offline">{m.parse_offline()}</p>
+		{:else if changed.length || notes.length}
+			{#if changed.length}<p class="filled">{m.parse_filled()}</p>{/if}
+			{#if notes.length}
+				<ul class="notes">
+					{#each notes as n, i (i)}<li>{noteText(n)}</li>{/each}
+				</ul>
+			{/if}
+		{/if}
+	</div>
+</div>
+
 <form class="gen" onsubmit={submit}>
 	<label>
 		<span>{m.plan_week_start()}</span>
 		<input type="date" bind:value={form.weekStart} required />
 	</label>
 	<div class="two">
-		<label>
+		<label class:changed={isChanged('sessions')}>
 			<span>{m.profile_sessions_per_week()}</span>
 			<select value={form.sessions} onchange={(e) => setSessions(Number(e.currentTarget.value))}>
 				{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
@@ -108,7 +183,7 @@
 				{/each}
 			</select>
 		</label>
-		<label>
+		<label class:changed={isChanged('minutes')}>
 			<span>{m.profile_max_session_min()}</span>
 			<select bind:value={form.minutes}>
 				{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
@@ -117,7 +192,7 @@
 			</select>
 		</label>
 	</div>
-	<label>
+	<label class:changed={isChanged('goalMode')}>
 		<span>{m.profile_goal_mode()}</span>
 		<select bind:value={form.goalMode}>
 			{#each rules.rule_set.goal_modes as mode (mode)}
@@ -125,7 +200,7 @@
 			{/each}
 		</select>
 	</label>
-	<fieldset>
+	<fieldset class:changed={isChanged('days')}>
 		<legend>{m.plan_days({ n: String(form.sessions) })}</legend>
 		<div class="days">
 			{#each WEEKDAYS as day (day)}
@@ -135,7 +210,7 @@
 			{/each}
 		</div>
 	</fieldset>
-	<fieldset>
+	<fieldset class:changed={isChanged('daysSince')}>
 		<legend>{m.plan_days_since()}</legend>
 		<label class="check">
 			<input type="checkbox" bind:checked={form.unknownBreak} />
@@ -157,6 +232,64 @@
 </form>
 
 <style>
+	.describe {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding-bottom: var(--space-4);
+		margin-bottom: var(--space-4);
+		border-bottom: 1px solid var(--border);
+	}
+
+	.describe label {
+		font-weight: 600;
+		font-size: 0.85rem;
+		color: var(--text-2);
+	}
+
+	textarea {
+		resize: vertical;
+		min-height: 64px;
+	}
+
+	.describe-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-3);
+	}
+
+	.offline,
+	.filled {
+		margin: 0;
+		font-size: 14px;
+	}
+
+	.offline {
+		color: var(--muted);
+	}
+
+	.filled {
+		color: var(--accent);
+	}
+
+	.notes {
+		margin: 0;
+		padding-left: 18px;
+		font-size: 14px;
+		color: var(--text-2);
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	/* a field the assistant filled in: accent bar on the left until the user changes it */
+	.changed {
+		box-shadow: -3px 0 0 var(--accent);
+		padding-left: var(--space-2);
+		border-radius: 2px;
+	}
+
 	.gen {
 		display: grid;
 		gap: var(--space-4);

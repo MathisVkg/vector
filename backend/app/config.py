@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import SecretStr, ValidationInfo, field_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -51,9 +51,16 @@ class Settings(BaseSettings):
     # Exercise catalogue (catalogue/). Empty CATALOGUE_DIR = auto-detect.
     CATALOGUE_DIR: Path = default_catalogue_dir()
 
-    # Placeholders for the LLM gateway (unused for now).
-    LLM_BASE_URL: str = "http://127.0.0.1:11434/v1"
+    # LLM gateway (TASK-009): any OpenAI-compatible server (LM Studio, Ollama, a hosted API).
+    # Off by default; when off, slow or wrong, the app behaves exactly as without it.
+    LLM_ENABLED: bool = False
+    LLM_BASE_URL: str = "http://127.0.0.1:1234/v1"
     LLM_MODEL: str = ""
+    LLM_API_KEY: SecretStr = SecretStr("")
+    # Total time for one feature call, including the wait for the one-at-a-time slot.
+    LLM_TIMEOUT_S: float = Field(30.0, gt=0, le=600)
+    # Send limitation details (health data) to the model. Off: only "a joint you protect".
+    LLM_ALLOW_HEALTH_DATA: bool = False
 
     @field_validator("RULES_DIR", "CATALOGUE_DIR", mode="before")
     @classmethod

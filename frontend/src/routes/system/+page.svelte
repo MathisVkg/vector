@@ -80,7 +80,92 @@
 			<ErrorBox error={data.catalogue.error} />
 		{/if}
 	</section>
+
+	<section class="card" aria-labelledby="llm-title">
+		<h2 id="llm-title">{m.llm_title()}</h2>
+		{#await data.llm}
+			<p class="muted small">{m.llm_checking()}</p>
+		{:then llm}
+			{#if !llm.ok}
+				<ErrorBox error={llm.error} />
+			{:else}
+				{@const s = llm.data}
+				<dl class="fields">
+					<dt>{m.llm_enabled()}</dt>
+					<dd>
+						<span class="badge {s.enabled ? 'ok' : ''}">
+							{s.enabled ? m.llm_on() : m.llm_off()}
+						</span>
+					</dd>
+					{#if s.enabled}
+						<dt>{m.llm_reachable()}</dt>
+						<dd>
+							<span class="badge {s.reachable ? 'ok' : 'danger'}">
+								{s.reachable ? m.llm_reachable_yes() : m.llm_reachable_no()}
+							</span>
+							<span class="muted small">{s.base_url_host}</span>
+						</dd>
+						<dt>{m.llm_model()}</dt>
+						<dd>
+							<span class="mono">{s.model}</span>
+							{#if s.model_available === false}
+								<span class="badge warn">{m.llm_model_missing()}</span>
+							{/if}
+						</dd>
+						<dt>{m.llm_latency()}</dt>
+						<dd>{s.last_latency_ms === null ? '–' : `${s.last_latency_ms} ms`}</dd>
+						{#if s.models.length}
+							<dt>{m.llm_models()}</dt>
+							<dd class="mono small">{s.models.join(', ')}</dd>
+						{/if}
+					{/if}
+				</dl>
+				{#if !s.enabled}<p class="muted small">{m.llm_off_help()}</p>{/if}
+			{/if}
+		{/await}
+	</section>
 </div>
+
+{#if data.llmCalls}
+	{#await data.llmCalls then calls}
+		{#if calls.ok}
+			<section class="card coverage" aria-labelledby="llm-calls-title">
+				<h2 id="llm-calls-title">{m.llm_calls_title()}</h2>
+				{#if calls.data.length === 0}
+					<p class="muted small">{m.llm_calls_none()}</p>
+				{:else}
+					<div class="table-wrap">
+						<table>
+							<thead>
+								<tr>
+									<th>{m.llm_call_time()}</th>
+									<th>{m.llm_call_feature()}</th>
+									<th>{m.llm_call_result()}</th>
+									<th class="num">{m.llm_call_latency()}</th>
+								</tr>
+							</thead>
+							<tbody>
+								{#each calls.data as c (c.id)}
+									<tr>
+										<td>{new Date(c.created_at).toLocaleString()}</td>
+										<td>{label('llm_feature', c.feature)}</td>
+										<td>
+											<span class="badge {c.valid ? 'ok' : 'warn'}" title={c.error ?? ''}>
+												{c.valid ? m.llm_call_valid() : m.llm_call_fallback()}
+											</span>
+											{#if c.error}<span class="muted small">{c.error}</span>{/if}
+										</td>
+										<td class="num">{c.latency_ms} ms</td>
+									</tr>
+								{/each}
+							</tbody>
+						</table>
+					</div>
+				{/if}
+			</section>
+		{/if}
+	{/await}
+{/if}
 
 {#if data.catalogue.ok}
 	{@const cov = data.catalogue.data.coverage}

@@ -518,3 +518,56 @@ export interface GenerateRequest {
 	days?: Weekday[];
 	days_since_last_session?: number | 'unknown';
 }
+
+// --- LLM assistant (TASK-009) ---------------------------------------------------------------
+
+export interface ParsedOptions {
+	sessions_per_week: number | null;
+	max_session_min: number | null;
+	goal_mode: GoalMode | null;
+	days: Weekday[] | null;
+	days_since_last_session: number | null;
+}
+
+export interface ParseNote {
+	code: string; // translated as parse_note_<code>
+	params: Record<string, string>;
+	message: string;
+}
+
+export interface ParseResult {
+	options: ParsedOptions;
+	notes: ParseNote[];
+	source: 'llm' | 'unavailable';
+}
+
+export interface ExplainRead {
+	text: string;
+	source: 'llm' | 'template';
+	model: string | null;
+}
+
+export interface LlmStatus {
+	enabled: boolean;
+	base_url_host: string;
+	model: string;
+	reachable: boolean;
+	models: string[];
+	model_available: boolean | null;
+	last_latency_ms: number | null;
+	checked_at: number;
+}
+
+export interface LlmCallRead {
+	id: number;
+	feature: string;
+	model: string;
+	prompt_version: string;
+	valid: boolean;
+	fallback: boolean;
+	latency_ms: number;
+	error: string | null;
+	created_at: string;
+	input: Record<string, unknown>;
+	output: string | null;
+}
