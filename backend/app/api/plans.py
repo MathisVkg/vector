@@ -111,6 +111,9 @@ class SessionRead(BaseModel):
     # TASK-010: the session's log, if any (completed wins over in progress; abandoned is ignored)
     log_id: int | None = None
     log_status: Literal["in_progress", "completed"] | None = None
+    # TASK-011: LLMPlanner sessions have a title and a focus
+    title: str | None = None
+    focus: str | None = None
 
 
 class PlanRead(BaseModel):
@@ -127,6 +130,9 @@ class PlanRead(BaseModel):
     volume: dict[str, Any]
     warnings: list[dict[str, Any]]
     sessions: list[SessionRead]
+    block_id: int | None = None  # TASK-011: the week of an LLMPlanner block
+    week_index: int | None = None
+    planner_meta: dict[str, Any] | None = None
     logged_sessions: int = 0  # session logs that deleting the plan would delete
     logged_sets: int = 0
 
@@ -139,6 +145,8 @@ class PlanListItem(BaseModel):
     created_at: datetime
     goal_mode: str
     sessions: int
+    block_id: int | None = None
+    week_index: int | None = None
     logged_sessions: int = 0
     logged_sets: int = 0
 
@@ -214,6 +222,8 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
                 removed=[RemovedSlot.model_validate(r) for r in s.removed],
                 log_id=logs.get(s.id, (None, None))[0],
                 log_status=logs.get(s.id, (None, None))[1],
+                title=s.title,
+                focus=s.focus,
             )
         )
     return PlanRead(
@@ -229,6 +239,9 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
         modifier=plan.modifier,
         volume=plan.volume,
         warnings=plan.warnings,
+        block_id=plan.block_id,
+        week_index=plan.week_index,
+        planner_meta=plan.planner_meta,
         **(await _log_counts(session, [plan.id])).get(plan.id, {}),
         sessions=sessions,
     )
@@ -322,6 +335,8 @@ async def list_plans(
             created_at=p.created_at,
             goal_mode=p.inputs.get("goal_mode", ""),
             sessions=counts.get(p.id, 0),
+            block_id=p.block_id,
+            week_index=p.week_index,
             **logs.get(p.id, {}),
         )
         for p in plans

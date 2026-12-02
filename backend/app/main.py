@@ -10,7 +10,19 @@ from fastapi import Depends, FastAPI
 from sqlalchemy.orm import Session
 from starlette.types import ASGIApp, Receive, Scope, Send
 
-from app.api import admin, auth, catalogue, health, llm, me, plans, rules, setups, training
+from app.api import (
+    admin,
+    auth,
+    blocks,
+    catalogue,
+    health,
+    llm,
+    me,
+    plans,
+    rules,
+    setups,
+    training,
+)
 from app.config import get_settings
 from app.db import get_async_engine, get_engine
 from app.exercises import Catalogue, CatalogueError, get_catalogue
@@ -18,6 +30,7 @@ from app.exercises.sync import sync_catalogue
 from app.llm_gateway import client as llm_client
 from app.llm_gateway import retention
 from app.llm_gateway import status as llm_status
+from app.plans import jobs as planner_jobs
 from app.profiles.users import bootstrap_admin, current_user
 from app.rules import RulesError, get_rules
 
@@ -123,6 +136,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         )
     else:
         logger.info("LLM assistant off: the app uses its deterministic fallbacks")
+    # Planner jobs left running by a restart can't finish (TASK-011).
+    await planner_jobs.fail_interrupted()
     # Prune the LLM call log now and once a day.
     await retention.prune_once()
     pruner = asyncio.create_task(retention.run_daily())
@@ -159,6 +174,7 @@ def create_app() -> FastAPI:
     app.include_router(setups.router)  # its router requires login itself
     app.include_router(plans.router)  # its router requires login itself
     app.include_router(training.router)  # its router requires login itself
+    app.include_router(blocks.router)  # its router requires login itself
     app.include_router(llm.router, dependencies=logged_in)
     app.include_router(admin.router)  # admin only
     return app

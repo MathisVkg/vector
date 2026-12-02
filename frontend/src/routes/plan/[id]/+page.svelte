@@ -7,6 +7,7 @@
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
 	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
+	import { report } from '#lib/plans/assistant.js';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
 	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
 	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
@@ -71,6 +72,30 @@
 		{/snippet}
 	</PlanHeader>
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+	{#if plan.planner_meta && plan.planner_meta.planner !== 'rule'}
+		{@const r = report(plan.planner_meta)}
+		<aside class="assistant">
+			{#if plan.block_id}
+				<a href={resolve('/blocks/[id]', { id: String(plan.block_id) })}>
+					{m.plan_block_week({ n: String(plan.week_index ?? '') })}
+				</a>
+			{/if}
+			{#if plan.planner_meta.week_note}<p>{plan.planner_meta.week_note}</p>{/if}
+			{#if r}
+				<p class="small" class:rules={r.byRules}>
+					{r.byRules
+						? m.block_report_rules({ reason: r.fallbackReason ?? '' })
+						: m.block_report({
+								model: r.model ?? '',
+								seconds: String(r.seconds ?? 0),
+								issues: String(r.issues),
+								rounds: String(r.repairRounds),
+								fixes: String(r.fixes)
+							})}
+				</p>
+			{/if}
+		</aside>
+	{/if}
 
 	<div class="stack">
 		<PlanColumns {plan} today={localIsoDate(new Date())} />
@@ -113,6 +138,26 @@
 <DeletePlanSheet bind:open={deleteOpen} {plan} ondeleted={deleted} />
 
 <style>
+	.assistant {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		margin: 0 0 var(--space-4);
+		padding: var(--space-3) var(--space-4);
+		border-radius: var(--radius-control);
+		background: var(--surface);
+		border: 1px solid var(--border);
+	}
+
+	.assistant p {
+		margin: 0;
+		color: var(--text-2);
+	}
+
+	.assistant .rules {
+		color: var(--warn);
+	}
+
 	.back {
 		margin: 0 0 var(--space-3);
 	}

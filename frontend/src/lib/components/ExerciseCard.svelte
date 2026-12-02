@@ -8,7 +8,8 @@
 	import { api } from '../api/client.js';
 	import type { Exercise, PlanItemRead, PlanRead, PlanSessionRead } from '../api/types.js';
 	import type { Training } from '../training/controller.svelte.js';
-	import { formatClock, setText, type LocalSet } from '../training/logic.js';
+	import { formatClock, needsLoadPick, setText, type LocalSet } from '../training/logic.js';
+	import Sheet from './ui/Sheet.svelte';
 	import { exerciseDetail } from '../exercises/cache.js';
 	import {
 		failed,
@@ -74,8 +75,20 @@
 		if (last && last.load_kg !== null) selectedLoad = last.load_kg;
 	});
 
+	// TASK-011 fix: a loaded exercise with no load to log asks for one first (once).
+	let pickOpen = $state(false);
 	function logSet() {
-		if (training && planSession) training.log(item, planSession, selectedLoad);
+		if (!training || !planSession) return;
+		if (needsLoadPick(item, training.sets, selectedLoad, training.lastLoads)) {
+			pickOpen = true;
+			return;
+		}
+		training.log(item, planSession, selectedLoad);
+	}
+	function pickLoad(kg: number) {
+		selectedLoad = kg; // pre-selected for the next sets
+		pickOpen = false;
+		if (training && planSession) training.log(item, planSession, kg);
 	}
 	let detail = $state<Exercise | null>(null);
 	let detailError = $state(false);
@@ -356,6 +369,17 @@
 
 {#if swapCandidates}
 	<SwapSheet bind:open={swapOpen} {planId} {item} {onswapped} />
+{/if}
+
+{#if card.loads.length && logState === 'active'}
+	<Sheet bind:open={pickOpen} title={m.load_pick_title({ name: item.name })}>
+		<p class="muted small pick-help">{m.load_pick_help()}</p>
+		<div class="loads pick" role="group" aria-label={m.plan_loads()}>
+			{#each card.loads as kg (kg)}
+				<Chip onclick={() => pickLoad(kg)} label={`${kg} kg`}>{kg} kg</Chip>
+			{/each}
+		</div>
+	</Sheet>
 {/if}
 
 <style>

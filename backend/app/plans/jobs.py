@@ -1,0 +1,356 @@
+"""Planner jobs (TASK-011): slow LLMPlanner runs in the background with visible steps.
+
+Jobs run in-process as asyncio tasks (they share the gateway's one-at-a-time model slot). One
+queued / running job per user; the last 50 jobs per user are kept. A job keeps running when
+the client leaves; the steps and the result are stored on the job row.
+
+Kinds:
+- block_start      a 4-week block: outline + week 1 (a draft plan)
+- block_next_week  the next week of a block, from the outline and last week's logs
+- compare          a RulePlanner draft and an LLMPlanner draft for the same week
+"""
+
+import asyncio
+import logging
+import uuid
+from datetime import UTC, date, datetime, timedelta
+from typing import Any
+
+from sqlalchemy import delete, func, select, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db import get_async_sessionmaker
+from app.exercises import get_catalogue
+from app.planner.base import InvalidRequest, PlanRejected
+from app.planner.llm_planner import LLMPlanner, WeekResult, meta_json, planner_model
+from app.plans import store
+from app.plans.service import GenerateOptions, PlanInvalid, build_context, generate
+from app.plans.tables import Plan, PlanBlock, PlanItemRow, PlannerJob, PlanSessionRow
+from app.profiles.tables import Profile, User
+from app.profiles.users import default_profile
+from app.rules import get_rules
+from app.tracking.tables import SessionLog, SetLog
+
+logger = logging.getLogger(__name__)
+
+KEEP_JOBS = 50
+FALLBACK_MESSAGE = (
+    "The assistant's plan could not be validated; this week was planned by the rules."
+)
+_tasks: set[asyncio.Task] = set()  # strong references while running
+
+
+class JobBusy(Exception):
+    def __init__(self, job_id: int):
+        self.job_id = job_id
+        super().__init__(f"job {job_id} is running")
+
+
+# --- creating and listing ------------------------------------------------------------------
+
+
+async def create_job(
+    session: AsyncSession, user_id: uuid.UUID, kind: str, request: dict[str, Any]
+) -> PlannerJob:
+    busy = await session.scalar(
+        select(PlannerJob.id).where(
+            PlannerJob.user_id == user_id, PlannerJob.status.in_(("queued", "running"))
+        )
+    )
+    if busy is not None:
+        raise JobBusy(busy)
+    job = PlannerJob(user_id=user_id, kind=kind, status="queued", request=request, steps=[])
+    session.add(job)
+    await session.flush()
+    # keep the newest KEEP_JOBS per user
+    cutoff = await session.scalar(
+        select(PlannerJob.id)
+        .where(PlannerJob.user_id == user_id)
+        .order_by(PlannerJob.id.desc())
+        .offset(KEEP_JOBS)
+        .limit(1)
+    )
+    if cutoff is not None:
+        await session.execute(
+            delete(PlannerJob).where(PlannerJob.user_id == user_id, PlannerJob.id <= cutoff)
+        )
+    await session.commit()
+    return job
+
+
+def launch(job_id: int) -> None:
+    task = asyncio.create_task(run_job(job_id))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
+async def fail_interrupted() -> None:
+    """At startup: jobs left queued / running by a restart can't finish."""
+    try:
+        async with get_async_sessionmaker()() as s:
+            await s.execute(
+                update(PlannerJob)
+                .where(PlannerJob.status.in_(("queued", "running")))
+                .values(
+                    status="failed",
+                    error="Interrupted by a restart.",
+                    finished_at=datetime.now(UTC),
+                )  # fmt: skip
+            )
+            await s.commit()
+    except Exception:  # migrations not applied yet: nothing to do
+        logger.exception("Could not mark interrupted planner jobs")
+
+
+# --- running ------------------------------------------------------------------------------
+
+
+class Steps:
+    """Writes the job's steps as they happen (own short sessions: never holds a lock)."""
+
+    def __init__(self, job_id: int) -> None:
+        self.job_id = job_id
+
+    async def __call__(self, key: str, status: str, detail: str | None) -> None:
+        async with get_async_sessionmaker()() as s:
+            job = await s.get(PlannerJob, self.job_id)
+            if job is None:
+                return
+            steps = [dict(x) for x in job.steps or []]
+            entry = {"key": key, "status": status, "detail": detail,
+                     "at": datetime.now(UTC).isoformat()}  # fmt: skip
+            for i, x in enumerate(steps):
+                if x["key"] == key:
+                    steps[i] = entry
+                    break
+            else:
+                steps.append(entry)
+            job.steps = steps
+            await s.commit()
+
+
+async def _finish(job_id: int, status: str, result: dict | None, error: str | None) -> None:
+    async with get_async_sessionmaker()() as s:
+        job = await s.get(PlannerJob, job_id)
+        if job is None:
+            return
+        job.status = status
+        job.result = result
+        job.error = error
+        job.finished_at = datetime.now(UTC)
+        await s.commit()
+
+
+async def run_job(job_id: int) -> None:
+    async with get_async_sessionmaker()() as s:
+        job = await s.get(PlannerJob, job_id)
+        if job is None:
+            return
+        job.status = "running"
+        job.started_at = datetime.now(UTC)
+        kind, request, user_id = job.kind, dict(job.request), job.user_id
+        await s.commit()
+    steps = Steps(job_id)
+    try:
+        runner = {"block_start": _block_start, "block_next_week": _block_next_week,
+                  "compare": _compare}[kind]  # fmt: skip
+        result = await runner(user_id, request, steps)
+        await steps("done", "done", None)
+        await _finish(job_id, "done", result, None)
+    except (InvalidRequest, PlanRejected, PlanInvalid, ValueError) as exc:
+        await _finish(job_id, "failed", None, _message(exc))
+    except Exception as exc:  # never leave a job running
+        logger.exception("Planner job %s failed", job_id)
+        await _finish(job_id, "failed", None, f"Unexpected error: {type(exc).__name__}")
+
+
+def _message(exc: Exception) -> str:
+    if isinstance(exc, InvalidRequest):
+        return f"{exc.field}: {exc.message}"
+    if isinstance(exc, PlanRejected):
+        return f"No plan fits these options ({exc.code})."
+    if isinstance(exc, PlanInvalid):
+        return "The plan failed the rules check."
+    return str(exc)
+
+
+def options_from(request: dict[str, Any]) -> GenerateOptions:
+    since = request.get("days_since_last_session")
+    return GenerateOptions(
+        week_start=date.fromisoformat(request["week_start"]) if request.get("week_start") else None,
+        sessions_per_week=request.get("sessions_per_week"),
+        max_session_min=request.get("max_session_min"),
+        goal_mode=request.get("goal_mode"),
+        days=tuple(request["days"]) if request.get("days") else None,
+        days_since_last_session=None if since in (None, "unknown") else int(since),
+    )
+
+
+async def _context(user_id: uuid.UUID, request: dict[str, Any]):
+    """Build the planner context in a short session (nothing stays open during model calls)."""
+    async with get_async_sessionmaker()() as s:
+        user = await s.get(User, user_id)
+        profile = await s.get(Profile, user_id) or default_profile(user)
+        ctx = await build_context(
+            s, user_id, profile, options_from(request), get_rules(), get_catalogue(), date.today()
+        )
+        await s.rollback()
+    return ctx
+
+
+async def _save_week(
+    user_id: uuid.UUID, week: WeekResult, *, block_id: int | None, week_index: int | None
+) -> int:
+    async with get_async_sessionmaker()() as s:
+        plan = await store.save_draft(
+            s, user_id, week.draft, block_id=block_id, week_index=week_index,
+            meta=meta_json(week.meta), session_info=week.sessions, notes=week.notes,
+            notes_model=week.meta.get("model"),
+        )  # fmt: skip
+        await s.commit()
+        return plan.id
+
+
+def _week_result(week: WeekResult, plan_id: int) -> dict[str, Any]:
+    out: dict[str, Any] = {"plan_id": plan_id, "fallback": week.fallback}
+    if week.fallback:
+        out["message"] = FALLBACK_MESSAGE
+        out["reason"] = week.meta.get("fallback_reason")
+    return out
+
+
+async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
+    ctx = await _context(user_id, request)
+    planner = LLMPlanner(user_id=user_id, on_step=steps)
+    goal = request["goal"]
+    outline = await planner.outline(ctx, goal)
+    week = await planner.week(ctx, goal, outline=outline.outline, week_index=1)
+    await steps("save", "running", None)
+    options = {
+        "week_start": ctx.request.week_start.isoformat(),
+        "sessions_per_week": ctx.request.sessions_per_week,
+        "max_session_min": ctx.request.max_session_min,
+        "goal_mode": ctx.request.goal_mode.value,
+        "days": list(ctx.request.days),
+    }
+    async with get_async_sessionmaker()() as s:
+        block = PlanBlock(
+            user_id=user_id, goal=goal, start_week=ctx.request.week_start, weeks=4,
+            outline=outline.outline, options=options, planner="llm", model=planner_model(),
+            prompt_versions=week.meta.get("prompt_versions", {}), status="active",
+        )  # fmt: skip
+        s.add(block)
+        await s.commit()
+        block_id = block.id
+    week.meta["outline"] = meta_json(outline.meta) | {"from_model": outline.from_model}
+    plan_id = await _save_week(user_id, week, block_id=block_id, week_index=1)
+    await steps("save", "done", None)
+    return {"block_id": block_id, **_week_result(week, plan_id)}
+
+
+async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]:
+    """What the previous week of a block looked like: planned vs. done, efforts."""
+    rows = await store.plan_rows(session, plan)
+    cat = get_catalogue()
+    logs = (await session.scalars(select(SessionLog).where(SessionLog.plan_id == plan.id))).all()
+    done = {
+        item_id: n
+        for item_id, n in (
+            await session.execute(
+                select(SetLog.plan_item_id, func.count())
+                .join(SessionLog, SessionLog.id == SetLog.session_log_id)
+                .where(SessionLog.plan_id == plan.id, SessionLog.status == "completed")
+                .group_by(SetLog.plan_item_id)
+            )
+        ).all()
+    }
+    sessions = []
+    for srow, items in rows:
+        status = next((lg.status for lg in logs if lg.plan_session_id == srow.id
+                       and lg.status == "completed"), "not logged")  # fmt: skip
+        sessions.append({
+            "day": srow.weekday,
+            "status": status,
+            "items": [
+                {"id": i.exercise_id, "name": (cat.get(i.exercise_id).name
+                                               if cat.get(i.exercise_id) else i.exercise_id),
+                 "sets_planned": i.sets, "sets_done": done.get(i.id, 0)}
+                for i in items
+            ],
+        })  # fmt: skip
+    return {
+        "week_index": plan.week_index,
+        "sessions": sessions,
+        "efforts": [lg.effort for lg in logs if lg.status == "completed" and lg.effort],
+    }
+
+
+async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
+    block_id = int(request["block_id"])
+    async with get_async_sessionmaker()() as s:
+        block = await s.get(PlanBlock, block_id)
+        if block is None or block.user_id != user_id:
+            raise ValueError("Block not found.")
+        prev = await s.scalar(
+            select(Plan).where(Plan.block_id == block.id).order_by(Plan.week_index.desc()).limit(1)
+        )
+        if prev is None:
+            raise ValueError("The previous week has no plan.")
+        n = (prev.week_index or 0) + 1
+        if n > block.weeks:
+            raise ValueError("The block is complete.")
+        last_week = await last_week_summary(s, prev)
+        options = dict(block.options)
+        outline, goal = dict(block.outline), block.goal
+        options["week_start"] = (block.start_week + timedelta(weeks=n - 1)).isoformat()
+        await s.rollback()
+    ctx = await _context(user_id, options)
+    planner = LLMPlanner(user_id=user_id, on_step=steps)
+    week = await planner.week(ctx, goal, outline=outline, week_index=n, last_week=last_week)
+    await steps("save", "running", None)
+    plan_id = await _save_week(user_id, week, block_id=block_id, week_index=n)
+    if n == 4:
+        async with get_async_sessionmaker()() as s:
+            await s.execute(
+                update(PlanBlock).where(PlanBlock.id == block_id).values(status="completed")
+            )
+            await s.commit()
+    await steps("save", "done", None)
+    return {"block_id": block_id, "week_index": n, **_week_result(week, plan_id)}
+
+
+async def _compare(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
+    ctx = await _context(user_id, request)
+    await steps("rules", "running", None)
+    rule_draft = generate(ctx)
+    async with get_async_sessionmaker()() as s:
+        rule_plan = await store.save_draft(s, user_id, rule_draft,
+                                           meta={"planner": "rule", "compare": True})  # fmt: skip
+        await s.commit()
+        rule_id = rule_plan.id
+    await steps("rules", "done", None)
+    goal = (request.get("goal") or "").strip() or "A balanced week for my profile goal."
+    planner = LLMPlanner(user_id=user_id, on_step=steps)
+    week = await planner.week(ctx, goal)
+    week.meta["compare"] = True
+    llm_id = await _save_week(user_id, week, block_id=None, week_index=None)
+    return {"rule_plan_id": rule_id, "llm_plan_id": llm_id, **{
+        k: v for k, v in _week_result(week, llm_id).items() if k != "plan_id"}}  # fmt: skip
+
+
+async def delete_counts(session: AsyncSession, plan_ids: list[int]) -> dict[str, int]:
+    if not plan_ids:
+        return {"logged_sessions": 0, "logged_sets": 0}
+    sessions = await session.scalar(
+        select(func.count()).select_from(SessionLog).where(SessionLog.plan_id.in_(plan_ids))
+    )
+    sets = await session.scalar(
+        select(func.count())
+        .select_from(SetLog)
+        .join(SessionLog, SessionLog.id == SetLog.session_log_id)
+        .where(SessionLog.plan_id.in_(plan_ids))
+    )
+    return {"logged_sessions": sessions or 0, "logged_sets": sets or 0}
+
+
+__all__ = ["JobBusy", "PlanItemRow", "PlanSessionRow", "create_job", "delete_counts", "launch"]

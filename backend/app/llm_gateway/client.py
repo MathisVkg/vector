@@ -125,9 +125,10 @@ async def _ask(
     messages: list[dict[str, str]],
     schema: type[BaseModel],
     structured: bool,
+    model: str,
 ) -> str:
     body: dict[str, Any] = {
-        "model": settings.LLM_MODEL,
+        "model": model,
         "temperature": 0,
         "messages": messages,
         "stream": False,
@@ -159,12 +160,16 @@ async def call[T: BaseModel](
     log_input: dict[str, Any],
     user_id: uuid.UUID | None,
     check: Callable[[T], str | None] | None = None,
+    model: str | None = None,
+    timeout: float | None = None,
 ) -> CallResult[T]:
     """One feature call. `system` is the rendered prompt, `user` the facts or the user's text,
     `log_input` what is stored in `llm_calls`. `check` returns a rejection reason or None."""
     global _last_latency_ms
     settings = get_settings()
-    model = settings.LLM_MODEL.strip()
+    # The planner may use a bigger model and a longer timeout (TASK-011).
+    model = (model or settings.LLM_MODEL).strip()
+    timeout = timeout or settings.LLM_TIMEOUT_S
     if not configured(settings):
         return CallResult(value=None, model=model, latency_ms=0, error="disabled")
 
@@ -174,8 +179,8 @@ async def call[T: BaseModel](
     value: T | None = None
     schema_ok = False
     try:
-        async with asyncio.timeout(settings.LLM_TIMEOUT_S), _semaphore():
-            async with http_client(settings, settings.LLM_TIMEOUT_S) as client:
+        async with asyncio.timeout(timeout), _semaphore():
+            async with http_client(settings, timeout) as client:
                 messages = [
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
@@ -188,7 +193,7 @@ async def call[T: BaseModel](
                             messages[1],
                         ]
                     try:
-                        raw = await _ask(client, settings, msgs, schema, structured)
+                        raw = await _ask(client, settings, msgs, schema, structured, model)
                         _last_latency_ms = int((time.monotonic() - start) * 1000)
                         value = _parse(raw, schema)
                         schema_ok = True
@@ -198,7 +203,7 @@ async def call[T: BaseModel](
                     except (ValidationError, ValueError) as exc:
                         errors.append(f"invalid output: {_short(exc)}")
     except TimeoutError:
-        errors.append(f"timeout after {settings.LLM_TIMEOUT_S:g} s")
+        errors.append(f"timeout after {timeout:g} s")
     except httpx.HTTPStatusError as exc:
         errors.append(f"server error {exc.response.status_code}")
     except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:

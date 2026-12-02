@@ -195,6 +195,7 @@ DROP_ON_SWAP = {
     "progression_ladder",
     "load_down",
     "pain_substitute",
+    "llm_choice",  # TASK-011: the user chose instead of the assistant
 }
 
 

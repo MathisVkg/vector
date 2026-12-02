@@ -46,7 +46,7 @@ class Settings(BaseSettings):
 
     # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
     RULES_DIR: Path = default_rules_dir()
-    RULES_VERSION: str = "0.1.1"
+    RULES_VERSION: str = "0.2.0"
 
     # Exercise catalogue (catalogue/). Empty CATALOGUE_DIR = auto-detect.
     CATALOGUE_DIR: Path = default_catalogue_dir()
@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     LLM_API_KEY: SecretStr = SecretStr("")
     # Total time for one feature call, including the wait for the one-at-a-time slot.
     LLM_TIMEOUT_S: float = Field(30.0, gt=0, le=600)
+    # LLMPlanner (TASK-011): may use a bigger model than the explanations (default: LLM_MODEL)
+    # and gets much more time (a week plan can take minutes).
+    LLM_PLANNER_MODEL: str = ""
+    LLM_PLANNER_TIMEOUT_S: float = Field(600.0, gt=0, le=3600)
     # Send limitation details (health data) to the model. Off: only "a joint you protect".
     LLM_ALLOW_HEALTH_DATA: bool = False
 

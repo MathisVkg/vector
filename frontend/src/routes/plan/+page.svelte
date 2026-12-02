@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { CalendarDays, ChevronRight, History, Mountain, Trash2 } from '@lucide/svelte';
-	import type { PlanListItem } from '#lib/api/types.js';
+	import { CalendarDays, ChevronRight, History, Mountain, Sparkles, Trash2 } from '@lucide/svelte';
+	import type { JobRead, PlanListItem } from '#lib/api/types.js';
+	import BlockForm from '#lib/components/plan/BlockForm.svelte';
+	import JobProgress from '#lib/components/plan/JobProgress.svelte';
+	import { jobActive } from '#lib/plans/assistant.js';
 	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { suggestClimbingMode } from '#lib/plans/delete.js';
@@ -33,6 +36,23 @@
 		suggestClimbingMode(profile?.goal_mode ?? null, data.activities, today)
 	);
 
+	// TASK-011: assistant blocks and compare mode run as background jobs
+	let blockOpen = $state(false);
+	let compareOpen = $state(false);
+	let job = $state<JobRead | null>(null);
+	// show the latest job while it runs, or for 10 minutes after it finished
+	$effect(() => {
+		const j = data.latestJob;
+		if (!j || job) return;
+		const recent = j.finished_at && Date.now() - Date.parse(j.finished_at) < 10 * 60_000;
+		if (jobActive(j) || recent) job = j;
+	});
+	function started(j: JobRead) {
+		blockOpen = false;
+		compareOpen = false;
+		job = j;
+	}
+
 	let deleting = $state<PlanListItem | null>(null);
 	let deleteOpen = $state(false);
 	function askDelete(p: PlanListItem) {
@@ -45,6 +65,18 @@
 	<Button variant="primary" onclick={() => (generating = true)} disabled={!rules}>
 		{m.plan_next_week()}
 	</Button>
+	{#if data.assistant}
+		<Button onclick={() => (blockOpen = true)} disabled={!rules || jobActive(job)}>
+			<Sparkles aria-hidden="true" />{m.block_action()}
+		</Button>
+		<Button
+			variant="ghost"
+			onclick={() => (compareOpen = true)}
+			disabled={!rules || jobActive(job)}
+		>
+			{m.compare_action()}
+		</Button>
+	{/if}
 {/snippet}
 
 {#if suggestClimbing}
@@ -56,6 +88,16 @@
 		</div>
 		<Button href={resolve('/profile')}>{m.climbing_suggest_action()}</Button>
 	</aside>
+{/if}
+
+{#if !data.assistant}
+	<p class="muted small assistant-off">{m.block_assistant_off()}</p>
+{/if}
+
+{#if job}
+	<div class="job-wrap">
+		<JobProgress {job} onfinish={() => invalidate('app:plans')} />
+	</div>
 {/if}
 
 {#if current}
@@ -137,11 +179,28 @@
 	</Sheet>
 {/if}
 
+{#if rules}
+	<Sheet bind:open={blockOpen} title={m.block_title()}>
+		<BlockForm mode="block" {rules} {profile} onstarted={started} />
+	</Sheet>
+	<Sheet bind:open={compareOpen} title={m.compare_title()}>
+		<BlockForm mode="compare" {rules} {profile} onstarted={started} />
+	</Sheet>
+{/if}
+
 <DeletePlanSheet bind:open={deleteOpen} plan={deleting} ondeleted={() => invalidate('app:plans')} />
 
 <style>
 	.plans {
 		margin-top: var(--space-6);
+	}
+
+	.job-wrap {
+		margin-bottom: var(--space-4);
+	}
+
+	.assistant-off {
+		margin: 0 0 var(--space-3);
 	}
 
 	.plans-head {

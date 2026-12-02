@@ -135,6 +135,20 @@ export function prefill(
 	return { reps, seconds: null, load_kg: load, rir: rirOf(item) };
 }
 
+/**
+ * TASK-011 fix: a loaded exercise with no load to log (no highlighted chip, no prescription, no
+ * earlier load) must not log a set without a load: the card asks for a load first.
+ */
+export function needsLoadPick(
+	item: PlanItemRead,
+	sessionSets: LocalSet[],
+	selectedLoad: number | null,
+	lastLoads: Record<string, number>
+): boolean {
+	if (item.block === 'finisher' || !item.load_hint?.loads_kg.length) return false;
+	return prefill(item, sessionSets, selectedLoad, lastLoads).load_kg === null;
+}
+
 function rirOf(item: Pick<PlanItemRead, 'rir_min'>): number | null {
 	return item.rir_min === null ? null : Math.min(3, Math.max(0, item.rir_min));
 }

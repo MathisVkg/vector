@@ -27,7 +27,7 @@
 					{/if}
 				</h3>
 				<span class="muted small">
-					{m.plan_session({ name: s.template })} · ≈ {m.plan_minutes({
+					{s.title ?? m.plan_session({ name: s.template })} · ≈ {m.plan_minutes({
 						n: String(Math.round(s.estimated_min))
 					})}
 				</span>

@@ -579,6 +579,49 @@ def check_reason_codes(r: RuleSet, out: list[Issue]) -> None:
             out.append(Issue(file, key, f"unknown reason code {code!r} (reason_codes.yaml)"))
 
 
+def check_structure(r: RuleSet, out: list[Issue]) -> None:
+    """structure.yaml: the model roles name existing dosing profiles in every mode."""
+    f = "structure.yaml"
+    s = r.structure.llm_structure
+    for required in ("main", "finisher"):
+        if required not in s.roles:
+            out.append(Issue(f, "llm_structure.roles", f"role {required!r} is required"))
+    for name, mapping in s.roles.items():
+        if (mapping.role.value == "finisher") != (mapping.dosing is None):
+            out.append(
+                Issue(f, f"llm_structure.roles.{name}", "only the finisher has no dosing profile")
+            )
+        for mode in r.rule_set.goal_modes:
+            if mapping.dosing and mapping.dosing not in r.dosing.profiles(mode):
+                out.append(
+                    Issue(
+                        f,
+                        f"llm_structure.roles.{name}.dosing",
+                        f"unknown dosing profile {mapping.dosing!r} in {mode.value}",
+                    )
+                )
+    for mode, roles in s.mode_dosing.items():
+        for role, by_pattern in roles.items():
+            if role not in s.roles:
+                out.append(
+                    Issue(f, f"llm_structure.mode_dosing.{mode.value}", f"unknown role {role!r}")
+                )
+            for pattern, profile in by_pattern.items():
+                if profile not in r.dosing.profiles(mode):
+                    out.append(
+                        Issue(
+                            f,
+                            f"llm_structure.mode_dosing.{mode.value}.{role}.{pattern.value}",
+                            f"unknown dosing profile {profile!r}",
+                        )
+                    )
+    if s.work_items_per_session.min < s.min_main_items_per_session:
+        out.append(Issue(f, "llm_structure.work_items_per_session", "fewer items than mains"))
+    ids = [g.id for g in s.weekly_coverage]
+    if len(set(ids)) != len(ids):
+        out.append(Issue(f, "llm_structure.weekly_coverage", "duplicate group id"))
+
+
 # Order matters: structural reference checks run before checks that resolve templates.
 STRUCTURAL_CHECKS: tuple[Check, ...] = (
     check_vocabularies,
@@ -594,6 +637,7 @@ DEPENDENT_CHECKS: tuple[Check, ...] = (
     check_deload,
     check_selection,
     check_reason_codes,
+    check_structure,
 )
 
 

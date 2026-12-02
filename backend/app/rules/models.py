@@ -795,6 +795,58 @@ class ReasonCodesFile(Frozen):
         return next((c for c in self.codes if c.code == code), None)
 
 
+# --- structure.yaml (§3.4, plans without a template) ------------------------
+
+
+class CoverageGroup(Frozen):
+    id: Name
+    patterns: tuple[Pattern, ...] = Field(min_length=1)
+    role: Literal["main", "any"]
+    use_fallbacks: bool = False
+
+
+class SameExercise(Frozen):
+    max_per_session: StrictInt = Field(ge=1)
+    max_per_week: StrictInt = Field(ge=1)
+
+
+class RoleMapping(Frozen):
+    role: Role
+    dosing: str | None = None  # dosing.yaml profile; None for the finisher
+
+
+class ClimbingStructure(Frozen):
+    min_push_items_per_session: StrictInt = Field(ge=0)
+
+
+class LlmStructure(Frozen):
+    work_items_per_session: Range
+    min_main_items_per_session: StrictInt = Field(ge=0)
+    max_finishers_per_session: StrictInt = Field(ge=0)
+    weekly_coverage: tuple[CoverageGroup, ...]
+    same_exercise: SameExercise
+    roles: dict[str, RoleMapping] = Field(min_length=1)
+    # mode -> model role -> pattern -> dosing profile
+    mode_dosing: dict[GoalMode, dict[str, dict[Pattern, str]]] = {}
+    climbing_complement: ClimbingStructure
+
+    def dosing_for(self, mode: GoalMode, model_role: str, pattern: str) -> str | None:
+        """The §5 dosing profile of a model item (None: the role has none, e.g. finisher)."""
+        mapping = self.roles.get(model_role)
+        if mapping is None:
+            return None
+        override = self.mode_dosing.get(mode, {}).get(model_role, {})
+        for p, profile in override.items():
+            if p.value == pattern:
+                return profile
+        return mapping.dosing
+
+
+class StructureFile(Frozen):
+    version: str
+    llm_structure: LlmStructure
+
+
 # --- RuleSet ----------------------------------------------------------------
 
 
@@ -815,3 +867,4 @@ class RuleSet(Frozen):
     deload: DeloadFile
     selection: SelectionFile
     reason_codes: ReasonCodesFile
+    structure: StructureFile

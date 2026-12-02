@@ -51,6 +51,12 @@ class Plan(Base):
     warnings: Mapped[list[Any]] = mapped_column(JsonType)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
     activated_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
+    # TASK-011: the week of a 4-week block (LLMPlanner), and how the plan was made
+    block_id: Mapped[int | None] = mapped_column(
+        ForeignKey("plan_blocks.id", ondelete="CASCADE"), index=True, default=None
+    )
+    week_index: Mapped[int | None] = mapped_column(Integer, default=None)  # 1..4
+    planner_meta: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
 
 
 class PlanSessionRow(Base):
@@ -64,6 +70,8 @@ class PlanSessionRow(Base):
     template: Mapped[str] = mapped_column(String(16))  # A / B
     estimated_min: Mapped[float] = mapped_column(Float)
     removed: Mapped[list[Any]] = mapped_column(JsonType)  # slots without an item, and why
+    title: Mapped[str | None] = mapped_column(String(40), default=None)  # LLMPlanner sessions
+    focus: Mapped[str | None] = mapped_column(String(80), default=None)
 
 
 class PlanItemRow(Base):
@@ -101,3 +109,81 @@ class PlanItemRow(Base):
     explanation_at: Mapped[datetime | None] = mapped_column(
         TIMESTAMPAware(timezone=True), default=None
     )
+
+
+# --- TASK-011: blocks, planner jobs, compare ratings ---------------------------------------
+
+BLOCK_STATUSES = ("active", "completed", "archived")
+JOB_KINDS = ("block_start", "block_next_week", "compare")
+JOB_STATUSES = ("queued", "running", "done", "failed")
+
+
+class PlanBlock(Base):
+    """A 4-week block designed by the LLMPlanner: the goal, the outline, and its week plans."""
+
+    __tablename__ = "plan_blocks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    goal: Mapped[str] = mapped_column(String(1000))
+    start_week: Mapped[date] = mapped_column(Date)
+    weeks: Mapped[int] = mapped_column(Integer, default=4)
+    outline: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    options: Mapped[dict[str, Any]] = mapped_column(JsonType)  # sessions, minutes, mode, days
+    planner: Mapped[str] = mapped_column(String(16), default="llm")
+    model: Mapped[str] = mapped_column(String(200))
+    prompt_versions: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    status: Mapped[str] = mapped_column(String(16), default="active")
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
+
+
+class PlannerJob(Base):
+    """A slow planner run (minutes) with visible steps; runs in-process (one per user)."""
+
+    __tablename__ = "planner_jobs"
+    __table_args__ = (
+        Index(
+            "ix_planner_jobs_one_running",
+            "user_id",
+            unique=True,
+            postgresql_where=text("status IN ('queued', 'running')"),
+            sqlite_where=text("status IN ('queued', 'running')"),
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[str] = mapped_column(String(16))
+    request: Mapped[dict[str, Any]] = mapped_column(JsonType)
+    steps: Mapped[list[Any]] = mapped_column(JsonType)  # [{key, status, detail, at}]
+    result: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
+    error: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
+    started_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
+    finished_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
+
+
+class PlannerRating(Base):
+    """The owner's rating of a compare run (rule vs. llm draft)."""
+
+    __tablename__ = "planner_ratings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("planner_jobs.id", ondelete="SET NULL"), index=True
+    )
+    rule_plan_id: Mapped[int | None] = mapped_column(Integer)  # plans may be deleted later
+    llm_plan_id: Mapped[int | None] = mapped_column(Integer)
+    preferred: Mapped[str] = mapped_column(String(8))  # rule | llm | none
+    rule_rating: Mapped[int | None] = mapped_column(Integer)
+    llm_rating: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(1000))
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)

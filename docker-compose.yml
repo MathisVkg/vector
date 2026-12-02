@@ -28,13 +28,15 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       APP_ENV: ${APP_ENV:-dev}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      RULES_VERSION: ${RULES_VERSION:-0.1.1}   # RULES_DIR and CATALOGUE_DIR are set in the image
+      RULES_VERSION: ${RULES_VERSION:-0.2.0}   # RULES_DIR and CATALOGUE_DIR are set in the image
       # LLM gateway (off unless LLM_ENABLED=true): an OpenAI-compatible server, e.g. LM Studio on a PC
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_BASE_URL: ${LLM_BASE_URL:-}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-30}
+      LLM_PLANNER_MODEL: ${LLM_PLANNER_MODEL:-}
+      LLM_PLANNER_TIMEOUT_S: ${LLM_PLANNER_TIMEOUT_S:-600}
       LLM_ALLOW_HEALTH_DATA: ${LLM_ALLOW_HEALTH_DATA:-false}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}

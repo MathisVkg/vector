@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §7
 # Minimum rest days per weekly layout are in templates.yaml (§3.2).
 
-version: 0.1.1
+version: 0.2.0
 
 spacing:
   no_consecutive_full_body_days: true          # §7 [HARD]

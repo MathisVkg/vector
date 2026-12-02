@@ -22,6 +22,11 @@ import type {
 	GenerateRequest,
 	Activity,
 	ActivityCreate,
+	BlockRead,
+	BlockRequest,
+	CompareRequest,
+	JobRead,
+	RatingCreate,
 	ExerciseHistory,
 	FinishBody,
 	HistorySummary,
@@ -205,6 +210,18 @@ export const api = {
 	activatePlan: (id: number) => request<PlanRead>('POST', `/plans/${id}/activate`),
 	deletePlan: (id: number, confirm = false) =>
 		request<void>('DELETE', `/plans/${id}${confirm ? '?confirm=true' : ''}`),
+
+	// LLMPlanner (TASK-011): jobs run in the background; poll `job(id)`
+	startBlock: (body: BlockRequest) => request<JobRead>('POST', '/blocks', body),
+	nextBlockWeek: (blockId: number) => request<JobRead>('POST', `/blocks/${blockId}/next-week`),
+	blocks: (f?: Fetch) => getJson<BlockRead[]>('/blocks', f),
+	block: (id: number, f?: Fetch) => getJson<BlockRead>(`/blocks/${id}`, f),
+	deleteBlock: (id: number, confirm = false) =>
+		request<void>('DELETE', `/blocks/${id}${confirm ? '?confirm=true' : ''}`),
+	comparePlans: (body: CompareRequest) => request<JobRead>('POST', '/plans/compare', body),
+	job: (id: number, f?: Fetch) => getJson<JobRead>(`/jobs/${id}`, f),
+	jobs: (limit = 5, f?: Fetch) => getJson<JobRead[]>(`/jobs?limit=${limit}`, f),
+	rate: (body: RatingCreate) => request<unknown>('POST', '/ratings', body),
 
 	// training (TASK-010)
 	startSession: (planSessionId: number) =>

@@ -13,18 +13,20 @@ export const load: PageLoad = async ({ fetch, depends, parent }) => {
 	monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
 	const sunday = new Date(monday);
 	sunday.setDate(monday.getDate() + 6);
-	const [current, session, summary, activities, { me }] = await Promise.all([
+	const [current, session, summary, activities, { me }, jobs] = await Promise.all([
 		attempt(api.currentPlan(fetch)),
 		api.currentSession(fetch).catch(() => null as SessionRead | null),
 		attempt(api.historySummary(fetch)),
 		attempt(api.activities({ from: localIsoDate(monday), to: localIsoDate(sunday) }, fetch)),
-		parent()
+		parent(),
+		attempt(api.jobs(1, fetch))
 	]);
 	return {
 		current,
 		session,
 		lastLoads: summary.ok ? summary.data.last_loads : {},
 		activities: activities.ok ? activities.data : [],
-		consent: Boolean(me?.profile.health_consent_at)
+		consent: Boolean(me?.profile.health_consent_at),
+		planning: jobs.ok && jobs.data.length > 0 && ['queued', 'running'].includes(jobs.data[0].status)
 	};
 };

@@ -151,6 +151,100 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     return out
 
 
+def check_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """Templates for the RulePlanner (check 2); `llm_structure` for plans without a template."""
+    if plan.planner == "rule":
+        return check_slots_filled(plan, ctx)
+    return check_llm_structure(plan, ctx)
+
+
+def check_llm_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """structure.yaml `llm_structure` (§3.4): items per session, roles and their dosing
+    profiles, repeats, weekly coverage, climbing push items."""
+    s = ctx.rules.structure.llm_structure
+    out: list[Violation] = []
+    v = lambda session, slot, msg: out.append(Violation("structure", session, slot, msg))  # noqa: E731
+    week_counts: dict[str, int] = {}
+    for sess in plan.sessions:
+        work = [it for it in sess.items if it.role != "finisher"]
+        finishers = [it for it in sess.items if it.role == "finisher"]
+        if len(work) not in s.work_items_per_session:
+            v(
+                sess.order,
+                None,
+                f"{len(work)} work items; a session needs "
+                f"{s.work_items_per_session.min}-{s.work_items_per_session.max}",
+            )
+        if sum(it.role == "main" for it in work) < s.min_main_items_per_session:
+            v(sess.order, None, f"needs at least {s.min_main_items_per_session} main item")
+        if len(finishers) > s.max_finishers_per_session:
+            v(
+                sess.order,
+                None,
+                f"{len(finishers)} finishers; at most {s.max_finishers_per_session}",
+            )
+        seen: dict[str, int] = {}
+        for it in sess.items:
+            seen[it.exercise_id] = seen.get(it.exercise_id, 0) + 1
+            if seen[it.exercise_id] == s.same_exercise.max_per_session + 1:
+                v(sess.order, it.slot_id, f"{it.exercise_id} is used more than once in a session")
+            week_counts[it.exercise_id] = week_counts.get(it.exercise_id, 0) + 1
+            if not _role_allowed(it, ctx):
+                v(
+                    sess.order,
+                    it.slot_id,
+                    f"role {it.role!r} with dosing {it.dosing_profile!r} is not allowed "
+                    f"for a {it.pattern} item",
+                )
+        if ctx.goal_mode is GoalMode.climbing_complement:
+            push = {p.value for p in ctx.rules.templates.climbing_complement.push_patterns}
+            n = sum(it.pattern in push for it in work)
+            need = s.climbing_complement.min_push_items_per_session
+            if n < need:
+                v(sess.order, None, f"{n} push items; climbing complement needs {need} per session")
+    for exercise_id, n in sorted(week_counts.items()):
+        if n > s.same_exercise.max_per_week:
+            v(
+                None,
+                None,
+                f"{exercise_id} is used {n} times; at most {s.same_exercise.max_per_week}",
+            )
+    for group in s.weekly_coverage:
+        patterns = {p.value for p in group.patterns}
+        if group.use_fallbacks and not _any_eligible(patterns, ctx):
+            chains = ctx.rules.selection.slot_fallbacks
+            patterns |= {c for p in list(patterns) for c in chains.chain(p)}
+        hit = any(
+            it.pattern in patterns and (group.role == "any" or it.role == group.role)
+            for sess in plan.sessions
+            for it in sess.items
+            if it.role != "finisher"
+        )
+        if not hit:
+            what = "a main item" if group.role == "main" else "an item"
+            v(None, None, f"the week needs {what} from {'/'.join(sorted(patterns))} ({group.id})")
+    return out
+
+
+def _role_allowed(it, ctx: RuleContext) -> bool:
+    s = ctx.rules.structure.llm_structure
+    for name, mapping in s.roles.items():
+        if mapping.role.value != it.role:
+            continue
+        if s.dosing_for(ctx.goal_mode, name, it.pattern) == it.dosing_profile:
+            return it.role != "finisher" or it.block == "finisher"
+    return False
+
+
+def _any_eligible(patterns: set[str], ctx: RuleContext) -> bool:
+    """Some catalogue exercise of these patterns passes the §10.1 filters for this setup."""
+    return any(
+        exclusion(ex, ex.pattern, ctx) is None
+        for ex in ctx.catalogue.exercises
+        if ex.pattern in patterns
+    )
+
+
 def _time_budget_removable(ctx: RuleContext):
     steps = [
         s
@@ -261,11 +355,19 @@ def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                     dose.seconds.min,
                     dose.seconds.max,
                 ):
-                    v("seconds do not match the dose")
+                    want = f"{dose.seconds.min}-{dose.seconds.max}" if dose.seconds else "none"
+                    v(
+                        f"seconds {it.seconds_min}-{it.seconds_max} do not match the dose: "
+                        f"use exactly {want} ({it.dosing_profile})"
+                    )
             else:
                 reps = allowed_reps(ctx.rules, dose, it)  # §8.2: extended on ladder rungs 1–2
                 if reps is None or (it.reps_min, it.reps_max) != (reps.min, reps.max):
-                    v("reps do not match the dose")
+                    want = f"{reps.min}-{reps.max}" if reps else "none"
+                    v(
+                        f"reps {it.reps_min}-{it.reps_max} do not match the dose: "
+                        f"use exactly {want} ({it.dosing_profile})"
+                    )
                 elif (
                     it.progression
                     and it.progression.target_reps is not None
@@ -378,7 +480,7 @@ def check_support(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
 
 CHECKS: tuple[Check, ...] = (
     check_exercises,
-    check_slots_filled,
+    check_structure,  # templates (rule) or llm_structure (other planners)
     check_session_time,
     check_volume,
     check_spacing,

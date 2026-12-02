@@ -465,6 +465,8 @@ export interface PlanSessionRead {
 	removed: { slot_id: string; pattern: string; reason: string }[];
 	log_id?: number | null;
 	log_status?: 'in_progress' | 'completed' | null;
+	title?: string | null;
+	focus?: string | null;
 }
 
 export interface VolumeLine {
@@ -501,6 +503,9 @@ export interface PlanRead {
 	volume: Record<string, VolumeLine>;
 	warnings: { code: string; params: Record<string, string> }[];
 	sessions: PlanSessionRead[];
+	block_id?: number | null;
+	week_index?: number | null;
+	planner_meta?: PlannerMeta | null;
 	logged_sessions?: number;
 	logged_sets?: number;
 }
@@ -689,4 +694,109 @@ export interface ActivityCreate {
 	sport: Sport;
 	intensity: number;
 	minutes: number | null;
+}
+
+// --- LLMPlanner: blocks, jobs, compare, ratings (TASK-011) ------------------------------------
+
+export interface OutlineWeek {
+	focus: string;
+	intent: string;
+	volume_level: 'low' | 'normal' | 'high';
+	deload: boolean;
+}
+
+export interface BlockOutline {
+	title: string;
+	summary: string;
+	weeks: OutlineWeek[];
+	session_pattern: string;
+	key_exercises: string[];
+}
+
+export interface PlannerMeta {
+	planner: 'llm' | 'rule_fallback' | 'rule';
+	model?: string;
+	brief_chars?: number;
+	brief_tokens_est?: number;
+	calls?: { feature: string; latency_ms: number; ok: boolean; error: string | null }[];
+	repair_rounds?: number;
+	violations_before_repair?: { count: number; codes: string[] };
+	deterministic_repairs?: string[];
+	texts_replaced?: number;
+	fallback_reason?: string | null;
+	week_note?: string | null;
+	total_ms?: number;
+	compare?: boolean;
+}
+
+export interface BlockWeek {
+	week_index: number;
+	plan_id: number;
+	status: PlanStatus;
+	week_start: string;
+	planner_meta: PlannerMeta | null;
+}
+
+export interface BlockRead {
+	id: number;
+	goal: string;
+	start_week: string;
+	weeks: number;
+	outline: BlockOutline;
+	options: Record<string, unknown>;
+	model: string;
+	status: 'active' | 'completed' | 'archived';
+	created_at: string;
+	plans: BlockWeek[];
+	logged_sessions: number;
+	logged_sets: number;
+}
+
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+
+export interface JobStep {
+	key: string;
+	status: 'running' | 'done' | 'failed';
+	detail: string | null;
+	at: string;
+}
+
+export interface JobRead {
+	id: number;
+	kind: 'block_start' | 'block_next_week' | 'compare';
+	status: JobStatus;
+	request: Record<string, unknown>;
+	steps: JobStep[];
+	result: {
+		block_id?: number;
+		plan_id?: number;
+		week_index?: number;
+		rule_plan_id?: number;
+		llm_plan_id?: number;
+		fallback?: boolean;
+		message?: string;
+		reason?: string | null;
+	} | null;
+	error: string | null;
+	created_at: string;
+	started_at: string | null;
+	finished_at: string | null;
+}
+
+export interface BlockRequest extends GenerateRequest {
+	goal: string;
+}
+
+export interface CompareRequest extends GenerateRequest {
+	goal?: string | null;
+}
+
+export interface RatingCreate {
+	job_id: number | null;
+	rule_plan_id: number | null;
+	llm_plan_id: number | null;
+	preferred: 'rule' | 'llm' | 'none';
+	rule_rating: number | null;
+	llm_rating: number | null;
+	note: string | null;
 }

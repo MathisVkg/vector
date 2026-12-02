@@ -1,0 +1,42 @@
+# structure.yaml – hard structure rules for plans without a template (LLMPlanner, TASK-011)
+# Source: docs/training-rules-v0.1.md §3.4
+# The RulePlanner's plans are checked against the A / B templates (§3) instead.
+
+version: 0.2.0
+
+llm_structure:
+  # Per session (the finisher is not a work item)
+  work_items_per_session: [4, 8]
+  min_main_items_per_session: 1
+  max_finishers_per_session: 1
+
+  # Per week: at least one item of each group (role `any` = any work role)
+  weekly_coverage:
+    - { id: legs_main,  patterns: [squat, lunge],     role: main }
+    - { id: hinge_main, patterns: [hinge],            role: main }
+    - { id: push_main,  patterns: [h_push, v_push],   role: main }
+    # §2 slot fallbacks apply when the setup can do no pull at all
+    - { id: pull_main,  patterns: [h_pull, v_pull],   role: main, use_fallbacks: true }
+    - { id: core,       patterns: [core_ext, core_rot], role: any }
+    - { id: shoulder,   patterns: [shoulder],         role: any }
+
+  same_exercise:
+    max_per_session: 1
+    max_per_week: 3
+
+  # Roles the model may use -> structural role (§4 time budget, main minimum sets) and the
+  # §5 dosing profile. In climbing_complement, main push / pull items use the §5.2 profiles.
+  roles:
+    main:      { role: main,      dosing: main }
+    secondary: { role: secondary, dosing: secondary }
+    accessory: { role: accessory, dosing: accessory }
+    shoulder:  { role: accessory, dosing: shoulder }
+    core:      { role: accessory, dosing: core }
+    finisher:  { role: finisher }
+  mode_dosing:
+    climbing_complement:
+      main: { h_push: main_push, v_push: main_push, h_pull: main_pull, v_pull: main_pull }
+
+  # climbing_complement: §3.3 "≥ 2 push items per session" (the §6 caps apply as for all plans)
+  climbing_complement:
+    min_push_items_per_session: 2

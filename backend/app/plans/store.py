@@ -2,11 +2,12 @@
 
 import uuid
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.llm_gateway.prompts import load_prompt
 from app.planner.base import PreviousPlan, previous_from_draft
 from app.plans.schema import (
     PlanDraft,
@@ -23,8 +24,21 @@ from app.tracking.tables import SessionLog, SetLog
 ITEM_FIELDS = tuple(PlanItem.model_fields)
 
 
-async def save_draft(session: AsyncSession, user_id: uuid.UUID, draft: PlanDraft) -> Plan:
-    """Store a validated draft (the caller commits)."""
+async def save_draft(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    draft: PlanDraft,
+    *,
+    block_id: int | None = None,
+    week_index: int | None = None,
+    meta: dict | None = None,
+    session_info: dict[int, dict] | None = None,
+    notes: dict[tuple[int, str], str] | None = None,
+    notes_model: str | None = None,
+) -> Plan:
+    """Store a validated draft (the caller commits). LLMPlanner weeks (TASK-011) also carry the
+    block, the planner meta, session titles / focus and the model's notes, which become the
+    items' "Why this one" text."""
     plan = Plan(
         user_id=user_id,
         week_start=draft.week_start,
@@ -38,6 +52,9 @@ async def save_draft(session: AsyncSession, user_id: uuid.UUID, draft: PlanDraft
         modifier=draft.modifier.model_dump(mode="json") if draft.modifier else None,
         volume={k: v.model_dump(mode="json") for k, v in draft.volume.items()},
         warnings=[w.model_dump(mode="json") for w in draft.warnings],
+        block_id=block_id,
+        week_index=week_index,
+        planner_meta=meta,
     )
     session.add(plan)
     await session.flush()
@@ -50,11 +67,22 @@ async def save_draft(session: AsyncSession, user_id: uuid.UUID, draft: PlanDraft
             template=s.template,
             estimated_min=s.estimated_min,
             removed=[r.model_dump(mode="json") for r in s.removed],
+            title=(session_info or {}).get(s.order, {}).get("title"),
+            focus=(session_info or {}).get(s.order, {}).get("focus"),
         )
         session.add(row)
         await session.flush()
         for it in s.items:
-            session.add(PlanItemRow(session_id=row.id, **item_columns(it)))
+            note = (notes or {}).get((s.order, it.slot_id))
+            extra = {}
+            if note:
+                extra = {
+                    "explanation": note,
+                    "explanation_model": notes_model,
+                    "explanation_prompt_version": load_prompt("explain_item").version,
+                    "explanation_at": datetime.now(UTC),
+                }
+            session.add(PlanItemRow(session_id=row.id, **item_columns(it), **extra))
     await session.flush()
     return plan
 

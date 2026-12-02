@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.1.1
+version: 0.2.0
 
 codes:
   - code: fits_equipment
@@ -88,3 +88,8 @@ codes:
     key: reason.pain_substitute
     meaning: replaces an exercise flagged as painful, with lower joint stress (§7)
     sentence: Chosen instead of an exercise that hurt last time, with less stress on the joints.
+  # --- 0.2.0: LLMPlanner (TASK-011) ---
+  - code: llm_choice
+    key: reason.llm_choice
+    meaning: chosen by the assistant (LLMPlanner) for the week's focus
+    sentence: Chosen by the assistant for this week's focus.

@@ -332,6 +332,10 @@
 
 	{#if training.error}<p class="form-error" role="alert">{training.error}</p>{/if}
 
+	{#if data.planning}
+		<a class="planning" href={resolve('/plan')}>{m.job_planning_today()}</a>
+	{/if}
+
 	{#if training.active}
 		<RestBar {training} onfinish={openFinish} />
 	{/if}
@@ -546,6 +550,17 @@
 	.work-head h2 {
 		margin: 0;
 		flex: 1;
+	}
+
+	.planning {
+		display: inline-block;
+		margin-top: var(--space-4);
+		padding: 6px 12px;
+		border-radius: var(--radius-pill);
+		border: 1px solid var(--accent);
+		color: var(--accent);
+		font-size: 13px;
+		text-decoration: none;
 	}
 
 	.finish-row {

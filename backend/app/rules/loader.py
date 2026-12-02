@@ -23,6 +23,7 @@ from app.rules.models import (
     RuleSetFile,
     SelectionFile,
     SessionFile,
+    StructureFile,
     TemplatesFile,
     VolumeFile,
 )
@@ -40,6 +41,7 @@ RULE_FILES: dict[str, tuple[str, type[BaseModel]]] = {
     "deload.yaml": ("deload", DeloadFile),
     "selection.yaml": ("selection", SelectionFile),
     "reason_codes.yaml": ("reason_codes", ReasonCodesFile),
+    "structure.yaml": ("structure", StructureFile),
 }
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
@@ -67,6 +69,19 @@ class UniqueKeyLoader(yaml.SafeLoader):
                 )
             seen.add(key)
         return super().construct_mapping(node, deep=deep)
+
+
+def _declaring_folder(rules_dir: Path, version: str) -> Path | None:
+    m = _VERSION_RE.match(version)
+    if not m or not rules_dir.is_dir():
+        return None
+    for candidate in sorted(rules_dir.glob(f"v{m[1]}.*"), reverse=True):
+        head = candidate / "rule_set.yaml"
+        if head.is_file():
+            data = yaml.safe_load(head.read_text(encoding="utf-8")) or {}
+            if str(data.get("version")) == version:
+                return candidate
+    return None
 
 
 def folder_for(version: str) -> str:
@@ -137,6 +152,11 @@ def load_rules(rules_dir: Path | str, version: str) -> RuleSet:
     """
     folder = folder_for(version)
     directory = Path(rules_dir) / folder
+    if not directory.is_dir():
+        # A newer minor version may live in an older folder of the same major (0.2.0 is kept
+        # in rules/v0.1, TASK-011): use it when its rule_set.yaml declares this version.
+        directory = _declaring_folder(Path(rules_dir), version) or directory
+        folder = directory.name
     if not directory.is_dir():
         raise RulesError([Issue(str(directory), "", "rule folder not found")])
 
