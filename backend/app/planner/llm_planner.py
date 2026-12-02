@@ -3,10 +3,13 @@
     outline(ctx, goal)        -> a 4-week block outline (focus, intent, volume, deload)
     week(ctx, goal, outline)  -> one validated week
 
-A week goes: brief → model plan → validate (every §12 check + `llm_structure`) → up to two model
-repair rounds with the violations → deterministic repair → loads and targets from the logs
-(`progression.py`) → validate. If anything is still wrong, or the model is off, slow or returns
-garbage, the RulePlanner plans the week (`rule_fallback`). Nothing unvalidated is returned.
+A week goes: brief → model plan (exercises, roles, sets; the app doses) → validate (every §12
+check + `llm_structure`) → model repair rounds (`LLM_PLANNER_REPAIR_ROUNDS`, default 1) only for
+the issues the model fixes better than code (exercise choice, coverage, duplicates, item counts,
+structure) → deterministic repair for everything left (doses, time, volume …) → loads and
+targets from the logs (`progression.py`) → time fill (0.2.1, soft) → validate. If anything is
+still wrong, or the model is off, slow or returns garbage, the RulePlanner plans the week
+(`rule_fallback`). Nothing unvalidated is returned.
 """
 
 import asyncio
@@ -36,7 +39,9 @@ from app.planner.rule_planner import RulePlanner, _Run
 from app.plans.schema import PlanDraft, PlanWarning, WeekModifier
 from app.validator import validate_plan
 
-MAX_REPAIR_ROUNDS = 2
+# Violations the model is asked to fix (TASK-011b). Everything else (dose, time, volume, load)
+# goes straight to the deterministic repair: the code fixes those reliably.
+MODEL_CODES = {"exercise", "structure", "pain", "support"}
 Step = Callable[[str, str, str | None], Awaitable[None]]  # (key, status, detail)
 
 
@@ -170,10 +175,14 @@ class LLMPlanner:
                 )
         return mod
 
-    def _validate(self, conv: Converted, ctx: PlanContext) -> list[str]:
+    def _validate(self, conv: Converted, ctx: PlanContext) -> tuple[list[str], list[str]]:
+        """All problems, and the ones for the model (missing sessions + MODEL_CODES)."""
         violations = validate_plan(conv.draft, ctx.rules, ctx.catalogue)
         self._codes = sorted({v.code for v in violations})
-        return [*conv.problems, *(violation_text(v, conv.draft) for v in violations)]
+        texts = [(v.code, violation_text(v, conv.draft)) for v in violations]
+        every = [*conv.problems, *(x for _, x in texts)]
+        model = [*conv.problems, *(x for c, x in texts if c in MODEL_CODES)]
+        return every, model
 
     async def week(
         self,
@@ -204,8 +213,10 @@ class LLMPlanner:
             "brief_tokens_est": len(text) // 4,
             "calls": calls,
             "repair_rounds": 0,
+            "repair_rounds_allowed": get_settings().LLM_PLANNER_REPAIR_ROUNDS,
             "violations_before_repair": {"count": 0, "codes": []},
             "deterministic_repairs": [],
+            "time_fill": [],
             "texts_replaced": 0,
             "week_index": week_index,
         }
@@ -220,39 +231,47 @@ class LLMPlanner:
         await self.step("week", "done", None)
         week_plan = res.value
         conv = convert(week_plan, ctx, rctx, run.modifier)
-        problems = self._validate(conv, ctx)
-        meta["violations_before_repair"] = {"count": len(problems), "codes": self._codes,
-                                            "messages": problems[:20]}  # fmt: skip
+        problems, for_model = self._validate(conv, ctx)
+        before = {"count": len(problems), "for_model": len(for_model), "codes": self._codes,
+                  "messages": problems[:20]}  # fmt: skip
+        meta["violations_before_repair"] = before
         await self.step("check", "done", f"{len(problems)} issues")
 
-        for rnd in range(1, MAX_REPAIR_ROUNDS + 1):
-            if not problems:
-                break
-            await self.step(f"repair_{rnd}", "running", f"{len(problems)} issues")
+        rounds = get_settings().LLM_PLANNER_REPAIR_ROUNDS
+        for rnd in range(1, rounds + 1):
+            if not for_model:
+                break  # nothing the model fixes better than the code
+            await self.step(f"repair_{rnd}", "running", f"{len(for_model)} issues")
             meta["repair_rounds"] = rnd
             user = (
                 text
                 + "\n\nYour previous plan:\n"
                 + week_plan.model_dump_json()
                 + "\n\nProblems to fix:\n"
-                + "\n".join(f"- {p}" for p in problems[:40])
+                + "\n".join(f"- {p}" for p in for_model[:40])
             )
-            log = {"goal": goal, "week": week_index, "problems": problems[:40]}
+            log = {"goal": goal, "week": week_index, "problems": for_model[:40]}
             fix = await self._call("planner_repair", user, WeekPlan, calls, log)
             if fix.value is None:
                 await self.step(f"repair_{rnd}", "failed", fix.error)
                 break
             new_conv = convert(fix.value, ctx, rctx, run.modifier)
-            new_problems = self._validate(new_conv, ctx)
+            new_problems, new_for_model = self._validate(new_conv, ctx)
             if new_conv.problems and not conv.problems:
                 await self.step(
                     f"repair_{rnd}", "done", "the fix lost a session; kept the earlier plan"
                 )
                 continue
-            week_plan, conv, problems = fix.value, new_conv, new_problems
-            await self.step(f"repair_{rnd}", "done", f"{len(problems)} issues left")
+            week_plan, conv = fix.value, new_conv
+            problems, for_model = new_problems, new_for_model
+            await self.step(f"repair_{rnd}", "done", f"{len(for_model)} issues left")
+        meta["violations_after_model"] = {"count": len(problems), "for_model": len(for_model)}
+        meta["model_fixed"] = max(0, before["for_model"] - len(for_model))
 
-        repair = Repair(ctx=ctx, run=run)
+        titles = {i: " ".join(filter(None, [m.get("title"), m.get("focus")]))
+                  for i, m in conv.sessions.items()}  # fmt: skip
+        repair = Repair(ctx=ctx, run=run, titles=titles)
+        meta["code_fixed"] = 0
         if problems:
             if conv.problems:
                 await self.step("fix", "failed", conv.problems[0])
@@ -260,7 +279,9 @@ class LLMPlanner:
             await self.step("fix", "running", f"{len(problems)} issues")
             conv.draft = repair.repair(conv.draft)
             meta["deterministic_repairs"] = list(repair.actions)
-            problems = self._validate(conv, ctx)
+            left, _ = self._validate(conv, ctx)
+            meta["code_fixed"] = len(problems) - len(left) if not left else 0
+            problems = left
             await self.step("fix", "done" if not problems else "failed",
                             f"{len(repair.actions)} changes")  # fmt: skip
             if problems:
@@ -269,6 +290,14 @@ class LLMPlanner:
 
         # loads, targets and ladder state from the logs; texts; swap options
         conv.draft = apply_progression(conv.draft, ctx, rctx, run._break_load_steps())
+        filler = Repair(ctx=ctx, run=run, titles=titles)
+        filled = filler.fill_time(conv.draft)
+        if validate_plan(filled, ctx.rules, ctx.catalogue):
+            filler.actions = ["skipped: the filled plan failed a check"]  # soft rule: never fatal
+        else:
+            conv.draft = filled
+        meta["time_fill"] = list(filler.actions)
+        meta["session_minutes"] = [s.estimated_min for s in conv.draft.sessions]
         conv.draft = with_candidates(conv.draft, repair)
         conv = safe_texts(conv, ctx)
         meta["texts_replaced"] = conv.texts_replaced

@@ -816,7 +816,30 @@ class RoleMapping(Frozen):
 
 
 class ClimbingStructure(Frozen):
-    min_push_items_per_session: StrictInt = Field(ge=0)
+    """0.2.1: weekly push sets ≥ ratio × weekly pull sets (work items, by pattern)."""
+
+    push_patterns: tuple[Pattern, ...] = Field(min_length=1)
+    pull_patterns: tuple[Pattern, ...] = Field(min_length=1)
+    min_push_to_pull_ratio: float = Field(ge=0)
+
+
+TimeFillStep = Literal["main_sets", "secondary_sets", "finisher", "accessory"]
+
+
+class TimeFill(Frozen):
+    """0.2.1 soft rule: fill short sessions up to `target` × max_session_min."""
+
+    below: float = Field(gt=0, le=1)
+    target: float = Field(gt=0, le=1)
+    steps: tuple[TimeFillStep, ...] = Field(min_length=1)
+    accessory_patterns: tuple[Pattern, ...] = ()
+    reason_code: Name
+
+    @model_validator(mode="after")
+    def _order(self) -> "TimeFill":
+        if self.target < self.below:
+            raise ValueError("time_fill.target must be at least time_fill.below")
+        return self
 
 
 class LlmStructure(Frozen):
@@ -828,7 +851,10 @@ class LlmStructure(Frozen):
     roles: dict[str, RoleMapping] = Field(min_length=1)
     # mode -> model role -> pattern -> dosing profile
     mode_dosing: dict[GoalMode, dict[str, dict[Pattern, str]]] = {}
+    max_items_per_pattern_per_session: StrictInt = Field(ge=1)
+    no_linked_variants_in_session: bool
     climbing_complement: ClimbingStructure
+    time_fill: TimeFill
 
     def dosing_for(self, mode: GoalMode, model_role: str, pattern: str) -> str | None:
         """The §5 dosing profile of a model item (None: the role has none, e.g. finisher)."""

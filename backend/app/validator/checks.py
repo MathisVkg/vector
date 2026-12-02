@@ -16,8 +16,13 @@ from app.validator.rules_math import (
     RuleContext,
     achievable_loads,
     allowed_reps,
+    allowed_roles,
     dose_for,
     exclusion,
+    linked,
+    measure_fits,
+    model_role_of,
+    push_pull_sets,
     rir_range,
     session_seconds,
     sets_range,
@@ -91,13 +96,27 @@ def check_exercises(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 )
             dose = dose_for(ctx, it.dosing_profile) if it.dosing_profile else None
             why = exclusion(ex, it.pattern, ctx, dose)
-            if why is not None:
+            if why == "measure":
+                out.append(
+                    Violation("exercise", s.order, it.slot_id, role_measure_text(ex, it, ctx))
+                )
+            elif why is not None:
                 out.append(
                     Violation(
                         "exercise", s.order, it.slot_id, f"{ex.id} fails the §10.1 filter {why!r}"
                     )
                 )
     return out
+
+
+def role_measure_text(ex, it, ctx: RuleContext) -> str:
+    """TASK-011b: a role whose dose doesn't fit the exercise's measure (reps vs. seconds)."""
+    role = model_role_of(it, ctx) or it.role
+    options = [r for r in allowed_roles(ex, ctx) if r != role]
+    use = " or ".join(f"`{r}`" for r in options[:3])
+    return f"Role `{role}` can't be used for `{ex.id}` (measured in {ex.measure}); " + (
+        f"use {use} or another exercise." if use else "use another exercise."
+    )
 
 
 # 2 ---------------------------------------------------------------------------------------
@@ -196,12 +215,39 @@ def check_llm_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                     f"role {it.role!r} with dosing {it.dosing_profile!r} is not allowed "
                     f"for a {it.pattern} item",
                 )
-        if ctx.goal_mode is GoalMode.climbing_complement:
-            push = {p.value for p in ctx.rules.templates.climbing_complement.push_patterns}
-            n = sum(it.pattern in push for it in work)
-            need = s.climbing_complement.min_push_items_per_session
-            if n < need:
-                v(sess.order, None, f"{n} push items; climbing complement needs {need} per session")
+        by_pattern: dict[str, int] = {}
+        for it in work:
+            by_pattern[it.pattern] = by_pattern.get(it.pattern, 0) + 1
+        for pattern, n in sorted(by_pattern.items()):
+            if n > s.max_items_per_pattern_per_session:
+                v(
+                    sess.order,
+                    None,
+                    f"{n} {pattern} items; at most {s.max_items_per_pattern_per_session} "
+                    "of one pattern per session",
+                )
+        if s.no_linked_variants_in_session:
+            for i, a in enumerate(work):
+                ea = ctx.exercise(a.exercise_id)
+                for b in work[i + 1 :]:
+                    eb = ctx.exercise(b.exercise_id)
+                    if ea is not None and eb is not None and linked(ea, eb):
+                        v(
+                            sess.order,
+                            b.slot_id,
+                            f"{eb.id} is a variant of {ea.id} in the same session; "
+                            "use a different exercise",
+                        )
+    if ctx.goal_mode is GoalMode.climbing_complement:
+        push, pull = push_pull_sets(plan.sessions, ctx.rules)
+        ratio = s.climbing_complement.min_push_to_pull_ratio
+        if push < ratio * pull - 1e-9:
+            v(
+                None,
+                None,
+                f"climbing complement: {push} push sets < {pull} pull sets this week; "
+                "add push work or reduce pull work",
+            )
     for exercise_id, n in sorted(week_counts.items()):
         if n > s.same_exercise.max_per_week:
             v(
@@ -350,7 +396,9 @@ def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
             if it.sets not in allowed:
                 v(f"{it.sets} sets outside {allowed.min}-{allowed.max}")
             ex = ctx.exercise(it.exercise_id)
-            if ex is not None and ex.measure == "seconds":
+            if ex is not None and not measure_fits(ex, dose):
+                pass  # reported by check 1 (role / measure)
+            elif ex is not None and ex.measure == "seconds":
                 if dose.seconds is None or (it.seconds_min, it.seconds_max) != (
                     dose.seconds.min,
                     dose.seconds.max,

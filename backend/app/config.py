@@ -46,7 +46,7 @@ class Settings(BaseSettings):
 
     # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
     RULES_DIR: Path = default_rules_dir()
-    RULES_VERSION: str = "0.2.0"
+    RULES_VERSION: str = "0.2.1"
 
     # Exercise catalogue (catalogue/). Empty CATALOGUE_DIR = auto-detect.
     CATALOGUE_DIR: Path = default_catalogue_dir()
@@ -63,6 +63,8 @@ class Settings(BaseSettings):
     # and gets much more time (a week plan can take minutes).
     LLM_PLANNER_MODEL: str = ""
     LLM_PLANNER_TIMEOUT_S: float = Field(600.0, gt=0, le=3600)
+    # TASK-011b: model repair rounds per week (only for issues the model fixes better than code)
+    LLM_PLANNER_REPAIR_ROUNDS: int = Field(1, ge=0, le=2)
     # Send limitation details (health data) to the model. Off: only "a joint you protect".
     LLM_ALLOW_HEALTH_DATA: bool = False
 

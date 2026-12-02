@@ -15,6 +15,7 @@
 	import { m } from '#lib/paraglide/messages.js';
 	import { blockView, jobActive, type Report } from '#lib/plans/assistant.js';
 	import { deleteInfo } from '#lib/plans/delete.js';
+	import type { ModifierMessage } from '#lib/plans/modifier.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -35,6 +36,12 @@
 		} catch (err) {
 			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
 		}
+	}
+
+	function modifierText(mod: ModifierMessage): string {
+		if (mod.key === 'plan_modifier_deload') return m.plan_modifier_deload(mod.params);
+		if (mod.key === 'plan_modifier_break') return m.plan_modifier_break(mod.params);
+		return m.plan_modifier_break_sets(mod.params);
 	}
 
 	function reportText(r: Report): string {
@@ -104,6 +111,9 @@
 						</Button>
 						<span class="muted small">{label('plan_status', w.planStatus ?? 'draft')}</span>
 					</div>
+					{#if w.modifier}
+						<p class="muted small">{modifierText(w.modifier)}</p>
+					{/if}
 					{#if w.report}
 						<p class="report small" class:rules={w.report.byRules}>{reportText(w.report)}</p>
 					{/if}

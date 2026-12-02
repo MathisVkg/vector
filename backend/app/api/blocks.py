@@ -60,6 +60,7 @@ class BlockWeek(BaseModel):
     status: str
     week_start: date
     planner_meta: dict[str, Any] | None
+    modifier: dict[str, Any] | None = None  # §9 week modifier (break / deload)
 
 
 class BlockRead(BaseModel):
@@ -145,6 +146,7 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
                 status=p.status,
                 week_start=p.week_start,
                 planner_meta=p.planner_meta,
+                modifier=p.modifier,
             )  # fmt: skip
             for p in plans
         ],

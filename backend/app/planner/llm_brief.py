@@ -1,7 +1,7 @@
 """The brief the LLMPlanner sends to the model (compact JSON, aim ≤ 8k tokens, TASK-011).
 
 Only facts the model needs: the goal, the profile, the days, the setup's capabilities, the rules
-summary (doses per role already scaled by the week's modifier), the exercises that pass every
+summary (set ranges per role already scaled by the week's modifier), the exercises that pass every
 hard filter for this person, and recent training. No email, name or health details beyond the
 joints a candidate list already respects.
 """
@@ -17,36 +17,42 @@ from app.rules.models import Role
 from app.validator.rules_math import (
     RuleContext,
     achievable_loads,
+    allowed_roles,
     exclusion,
     fixed_block_seconds,
-    rir_range,
     sets_range,
     volume_maximum,
 )
 
 CANDIDATE_COLUMNS = [
-    "id", "name", "pattern", "difficulty", "load", "unilateral", "measure", "primary_muscles",
-    "joint_stress",
+    "id", "name", "pattern", "roles", "difficulty", "load", "unilateral", "measure",
+    "primary_muscles", "joint_stress", "variants",
 ]  # fmt: skip
 
 
 def candidates(ctx: PlanContext, rctx: RuleContext) -> list[Exercise]:
-    """Every exercise passing the §10.1 hard filters for this person (pattern = its own)."""
+    """Every exercise passing the §10.1 hard filters for this person (pattern = its own) that
+    can take at least one role (TASK-011b: its measure fits that role's dose)."""
+    finisher = ctx.profile.finisher != "off"
     return [ex for ex in sorted(ctx.catalogue.exercises, key=lambda e: e.id)
-            if exclusion(ex, ex.pattern, rctx) is None]  # fmt: skip
+            if exclusion(ex, ex.pattern, rctx) is None
+            and allowed_roles(ex, rctx, finisher=finisher)]  # fmt: skip
 
 
-def _row(ex: Exercise) -> list[Any]:
+def _row(ex: Exercise, rctx: RuleContext, finisher: bool, ids: set[str]) -> list[Any]:
+    variants = {*ex.substitutes, ex.easier, ex.harder} & ids
     return [
         ex.id,
         ex.name,
         ex.pattern,
+        "|".join(allowed_roles(ex, rctx, finisher=finisher)),
         ex.difficulty,
         ex.load,
         int(ex.unilateral),
         ex.measure,
         ",".join(ex.muscles.primary),
         ",".join(f"{j}:{v}" for j, v in sorted(ex.joint_stress.items()) if v),
+        ",".join(sorted(v for v in variants if v)),
     ]
 
 
@@ -63,14 +69,13 @@ def doses(ctx: PlanContext, rctx: RuleContext, modifier: WeekModifier | None) ->
         dose = ctx.rules.dosing.lookup(rctx.goal_mode, profile, rctx.level)
         if dose is None:
             return None
-        row = {
-            "sets": _range(sets_range(dose, role.value, modifier)),
-            "reps": _range(dose.reps),
-            "rir": _range(rir_range(dose, modifier)),
-            "rest_s": _range(dose.rest),
-        }
+        # v3: the model only chooses the sets; the app sets reps / seconds, RIR and rest.
+        per_rep = ctx.rules.session.set_time.default_sec_per_rep
+        row: dict[str, Any] = {"sets": _range(sets_range(dose, role.value, modifier))}
+        if dose.reps is not None:
+            row["set_seconds"] = dose.reps.max * per_rep + dose.rest.min
         if dose.seconds is not None:
-            row["seconds"] = _range(dose.seconds)
+            row["timed_set_seconds"] = dose.seconds.max + dose.rest.min
         return row
 
     for name, mapping in s.roles.items():
@@ -96,9 +101,7 @@ def rules_summary(ctx: PlanContext, rctx: RuleContext, modifier: WeekModifier | 
         "time": {
             "max_minutes": rctx.max_session_min,
             "warmup_cooldown_s": fixed_block_seconds(rules),
-            "item_seconds": "sets * (reps_max * sec_per_rep * (2 if unilateral) + rest_s)",
-            "sec_per_rep": rules.session.set_time.default_sec_per_rep,
-            "timed_item_seconds": "sets * (seconds_max * (2 if unilateral) + rest_s)",
+            "item_seconds": "about sets * set_seconds of the role (unilateral: a bit more)",
             "finisher": f"rounds * {fin.formats.intervals.work + fin.formats.intervals.rest} s, "
             f"total {fin.duration.min}-{fin.duration.max} s",
         },
@@ -116,8 +119,19 @@ def rules_summary(ctx: PlanContext, rctx: RuleContext, modifier: WeekModifier | 
                 {"patterns": [p.value for p in g.patterns], "role": g.role}
                 for g in s.weekly_coverage
             ],
+            "max_items_per_pattern_per_session": s.max_items_per_pattern_per_session,
+            "no_linked_variants_in_session": (
+                "two exercises listed in each other's `variants` never share a session"
+                if s.no_linked_variants_in_session
+                else None
+            ),
             **(
-                {"min_push_items_per_session": s.climbing_complement.min_push_items_per_session}
+                {
+                    "climbing_push_vs_pull": (
+                        "weekly sets of push items (h_push, v_push) at least the weekly sets "
+                        "of pull items (h_pull, v_pull)"
+                    )
+                }
                 if rctx.goal_mode.value == "climbing_complement"
                 else {}
             ),
@@ -183,6 +197,9 @@ def build_brief(
     last_week: dict | None = None,
 ) -> dict[str, Any]:
     req = ctx.request
+    finisher = ctx.profile.finisher != "off"
+    cands = candidates(ctx, rctx)
+    ids = {ex.id for ex in cands}
     brief: dict[str, Any] = {
         "goal": goal,
         "profile": {
@@ -203,7 +220,7 @@ def build_brief(
         "rules": rules_summary(ctx, rctx, modifier),
         "candidates": {
             "columns": CANDIDATE_COLUMNS,
-            "rows": [_row(ex) for ex in candidates(ctx, rctx)],
+            "rows": [_row(ex, rctx, finisher, ids) for ex in cands],
         },
         "recent_training": recent_training(ctx),
     }

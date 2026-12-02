@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.2.0
+version: 0.2.1
 
 codes:
   - code: fits_equipment
@@ -93,3 +93,8 @@ codes:
     key: reason.llm_choice
     meaning: chosen by the assistant (LLMPlanner) for the week's focus
     sentence: Chosen by the assistant for this week's focus.
+  # --- 0.2.1: LLMPlanner tuning (TASK-011b) ---
+  - code: time_fill
+    key: reason.time_fill
+    meaning: work added by the app so the session uses the available time
+    sentence: Added work to use your session time.

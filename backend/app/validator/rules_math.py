@@ -247,3 +247,60 @@ def volume_lines(sessions: Iterable[PlanSession], ctx: RuleContext) -> dict[str,
         )
         for muscle in sorted(volume)
     }
+
+
+# --- 0.2.1 structure helpers (LLMPlanner plans, TASK-011b) ---------------------------------
+
+
+def linked(a: Exercise, b: Exercise) -> bool:
+    """Substitutes of each other, or adjacent rungs of one ladder (easier / harder)."""
+    if a.id == b.id:
+        return False
+    return (
+        b.id in a.substitutes
+        or a.id in b.substitutes
+        or a.harder == b.id
+        or a.easier == b.id
+        or b.harder == a.id
+        or b.easier == a.id
+    )
+
+
+def push_pull_sets(sessions, rules: RuleSet) -> tuple[int, int]:
+    """Weekly hard sets of push and pull work items (climbing complement, §3.4)."""
+    c = rules.structure.llm_structure.climbing_complement
+    push = {p.value for p in c.push_patterns}
+    pull = {p.value for p in c.pull_patterns}
+    items = [it for s in sessions for it in s.items if it.role != "finisher"]
+    return (
+        sum(it.sets for it in items if it.pattern in push),
+        sum(it.sets for it in items if it.pattern in pull),
+    )
+
+
+def model_role_of(item: PlanItem, ctx: "RuleContext") -> str | None:
+    """The §3.4 model role (main, secondary, accessory, shoulder, core, finisher) of an item."""
+    s = ctx.rules.structure.llm_structure
+    for name, mapping in s.roles.items():
+        if mapping.role.value != item.role:
+            continue
+        if s.dosing_for(ctx.goal_mode, name, item.pattern) == item.dosing_profile:
+            return name
+    return None
+
+
+def allowed_roles(ex: Exercise, ctx: "RuleContext", finisher: bool = True) -> list[str]:
+    """Model roles an exercise can take: its measure fits the role's dose (reps vs. seconds)
+    and it passes every §10.1 filter; `finisher` for conditioning exercises."""
+    s = ctx.rules.structure.llm_structure
+    out = []
+    for name, mapping in s.roles.items():
+        if mapping.dosing is None:
+            if finisher and ex.pattern == "conditioning" and exclusion(ex, ex.pattern, ctx) is None:
+                out.append(name)
+            continue
+        profile = s.dosing_for(ctx.goal_mode, name, ex.pattern)
+        dose = dose_for(ctx, profile) if profile else None
+        if dose is not None and exclusion(ex, ex.pattern, ctx, dose) is None:
+            out.append(name)
+    return out

@@ -492,6 +492,7 @@
 	"plan_volume": "Weekly volume",
 	"plan_volume_help": "Sets per muscle this week (secondary muscles count half). Green band: target; red line: maximum.",
 	"plan_modifier_break": "Easier week after a break: {percent} % fewer sets and RIR +{rir} (stop further from failure).",
+	"plan_modifier_break_sets": "Easier week after a break: {percent} % fewer sets.",
 	"plan_modifier_deload": "Deload week: fewer sets, every set at RIR {rir}.",
 	"plan_status_draft": "draft",
 	"plan_status_active": "active",

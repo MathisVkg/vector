@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §3.4
 # The RulePlanner's plans are checked against the A / B templates (§3) instead.
 
-version: 0.2.0
+version: 0.2.1
 
 llm_structure:
   # Per session (the finisher is not a work item)
@@ -37,6 +37,25 @@ llm_structure:
     climbing_complement:
       main: { h_push: main_push, v_push: main_push, h_pull: main_pull, v_pull: main_pull }
 
-  # climbing_complement: §3.3 "≥ 2 push items per session" (the §6 caps apply as for all plans)
+  # 0.2.1: per session, at most this many work items of one pattern, and no linked variants
+  # (two exercises that are substitutes of each other, or adjacent rungs of one ladder).
+  max_items_per_pattern_per_session: 2
+  no_linked_variants_in_session: true
+
+  # climbing_complement (0.2.1): weekly push work ≥ weekly pull work, counted in hard sets of
+  # the work items whose pattern is push / pull (the finisher is not counted). The §6 climbing
+  # caps (lats, biceps) apply as for all plans. The RulePlanner keeps its template rule (§3.3).
   climbing_complement:
-    min_push_items_per_session: 2
+    push_patterns: [h_push, v_push]
+    pull_patterns: [h_pull, v_pull]
+    min_push_to_pull_ratio: 1.0
+
+  # 0.2.1: use the time the user gave (soft rule, applied by the app, not a validator check).
+  # Below `below` × max_session_min the app adds work in `steps` order, re-estimating after each
+  # change, until `target` × max_session_min. Never past the time budget or a volume cap.
+  time_fill:
+    below: 0.75
+    target: 0.90
+    steps: [main_sets, secondary_sets, finisher, accessory]
+    accessory_patterns: [shoulder, core_ext, core_rot]
+    reason_code: time_fill

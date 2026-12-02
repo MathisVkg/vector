@@ -620,6 +620,19 @@ def check_structure(r: RuleSet, out: list[Issue]) -> None:
     ids = [g.id for g in s.weekly_coverage]
     if len(set(ids)) != len(ids):
         out.append(Issue(f, "llm_structure.weekly_coverage", "duplicate group id"))
+    climb = s.climbing_complement
+    if set(climb.push_patterns) & set(climb.pull_patterns):
+        out.append(Issue(f, "llm_structure.climbing_complement", "a pattern is both push and pull"))
+    if r.reason_codes.get(s.time_fill.reason_code) is None:
+        out.append(
+            Issue(
+                f,
+                "llm_structure.time_fill.reason_code",
+                f"unknown reason code {s.time_fill.reason_code!r}",
+            )
+        )
+    if "finisher" in s.time_fill.steps and "finisher" not in s.roles:
+        out.append(Issue(f, "llm_structure.time_fill.steps", "finisher step without the role"))
 
 
 # Order matters: structural reference checks run before checks that resolve templates.

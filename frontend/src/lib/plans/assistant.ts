@@ -3,6 +3,7 @@
 // components translate them.
 
 import type { BlockRead, JobRead, PlanRead, PlannerMeta, PlanSessionRead } from '../api/types.js';
+import { modifierMessage, type ModifierMessage } from './modifier.js';
 import { doseText } from './view.js';
 
 // --- job progress -------------------------------------------------------------------------------
@@ -110,6 +111,7 @@ export interface BlockWeekView {
 	planId: number | null;
 	planStatus: string | null;
 	report: Report | null;
+	modifier: ModifierMessage | null; // §9 break / deload notice of the planned week
 	state: 'planned' | 'next' | 'later';
 }
 
@@ -131,6 +133,7 @@ export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: num
 			planId: plan?.plan_id ?? null,
 			planStatus: plan?.status ?? null,
 			report: report(plan?.planner_meta),
+			modifier: modifierMessage(plan?.modifier ?? null),
 			state: plan ? 'planned' : index === next ? 'next' : 'later'
 		} satisfies BlockWeekView;
 	});

@@ -6,6 +6,7 @@
 	import type { PlanRead } from '../../api/types.js';
 	import { label, labelWith, levelLabel, modeLabel, muscleLabel } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
+	import { modifierMessage } from '../../plans/modifier.js';
 	import { dateParts } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
 
@@ -16,6 +17,8 @@
 		const name = new Date(year, month - 1, day).toLocaleDateString('en-GB', { month: 'long' });
 		return m.plan_week_of({ date: `${day} ${name}` });
 	}
+
+	const modifier = $derived(modifierMessage(plan.modifier));
 
 	const tone = $derived(
 		plan.status === 'active' ? 'accent' : plan.status === 'draft' ? 'warn' : 'neutral'
@@ -43,14 +46,13 @@
 	{#if actions}<div class="row actions">{@render actions()}</div>{/if}
 </div>
 
-{#if plan.modifier}
+{#if modifier}
 	<p class="notice">
-		{plan.modifier.kind === 'deload_week'
-			? m.plan_modifier_deload({ rir: String(plan.modifier.rir_fixed ?? '') })
-			: m.plan_modifier_break({
-					percent: String(Math.round((1 - plan.modifier.sets_factor) * 100)),
-					rir: String(plan.modifier.rir_delta)
-				})}
+		{modifier.key === 'plan_modifier_deload'
+			? m.plan_modifier_deload(modifier.params)
+			: modifier.key === 'plan_modifier_break'
+				? m.plan_modifier_break(modifier.params)
+				: m.plan_modifier_break_sets(modifier.params)}
 	</p>
 {/if}
 

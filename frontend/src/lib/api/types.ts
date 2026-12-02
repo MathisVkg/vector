@@ -735,6 +735,7 @@ export interface BlockWeek {
 	status: PlanStatus;
 	week_start: string;
 	planner_meta: PlannerMeta | null;
+	modifier?: PlanRead['modifier'];
 }
 
 export interface BlockRead {

@@ -1,8 +1,10 @@
 """LLMPlanner: the model's `WeekPlan` → a `PlanDraft` the validator can check, text safety, the
 violation messages sent back to the model, and the final step (loads from `progression.py`).
 
-The model chooses exercises, roles and doses; the app adds everything deterministic: dates,
-slot ids, dosing profiles, load hints, loads and targets from the logs, and reason codes.
+The model chooses exercises, roles and the number of sets (v3, TASK-011b); the app adds
+everything deterministic: the dose (rep or second range as given, RIR, rest = lower bound, as
+the RulePlanner picks), dates, slot ids, dosing profiles, load hints, loads and targets from the
+logs, and reason codes.
 """
 
 import re
@@ -14,6 +16,7 @@ from app.explain.llm import BLOCKLIST, WRONG_VOICE, _name_patterns
 from app.planner import progression
 from app.planner.base import PlanContext
 from app.planner.llm_schema import WeekItem, WeekPlan
+from app.planner.rule_planner import _rir  # the RulePlanner's RIR pick (§5 + §9)
 from app.plans.schema import (
     WEEKDAYS,
     LoadHint,
@@ -155,6 +158,10 @@ def item_from(
     dosing = s.dosing_for(rctx.goal_mode, w.role, pattern)
     seconds = ex is not None and ex.measure == "seconds"
     loads = achievable_loads(ctx.capabilities, ex.load) if ex else None
+    dose = dose_for(rctx, dosing) if dosing else None
+    reps = dose.reps if dose and not seconds else None
+    secs = dose.seconds if dose and seconds else None
+    rir = _rir(dose, modifier) if dose else (None, None)
     return PlanItem(
         block="main" if mapping.role.value in ("main", "secondary") else "accessory",
         order=order,
@@ -165,13 +172,13 @@ def item_from(
         dosing_profile=dosing,
         exercise_id=w.exercise_id,
         sets=w.sets,
-        reps_min=None if seconds else w.reps_min,
-        reps_max=None if seconds else w.reps_max,
-        seconds_min=w.seconds_min if seconds else None,
-        seconds_max=w.seconds_max if seconds else None,
-        rir_min=w.rir_min,
-        rir_max=w.rir_max,
-        rest_sec=w.rest_s,
+        reps_min=reps.min if reps else None,
+        reps_max=reps.max if reps else None,
+        seconds_min=secs.min if secs else None,
+        seconds_max=secs.max if secs else None,
+        rir_min=rir[0],
+        rir_max=rir[1],
+        rest_sec=dose.rest.min if dose else 0,
         load_hint=LoadHint(load_type=ex.load, loads_kg=list(loads)) if ex and loads else None,
         reasons=base_reasons(pattern, ctx, rctx, modifier),
     )

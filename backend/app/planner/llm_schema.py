@@ -49,16 +49,12 @@ class BlockOutline(BaseModel):
 
 
 class WeekItem(BaseModel):
+    """v3 (TASK-011b): the model chooses; the app doses (reps / seconds, RIR and rest come from
+    dosing.yaml for the role, level and mode, like the RulePlanner's picks)."""
+
     exercise_id: str
     role: ModelRole
     sets: int = Field(ge=1, le=10)
-    reps_min: int | None = Field(default=None, ge=1, le=100)
-    reps_max: int | None = Field(default=None, ge=1, le=100)
-    seconds_min: int | None = Field(default=None, ge=1, le=600)
-    seconds_max: int | None = Field(default=None, ge=1, le=600)
-    rir_min: int | None = Field(default=None, ge=0, le=5)
-    rir_max: int | None = Field(default=None, ge=0, le=5)
-    rest_s: int = Field(ge=0, le=600)
     note: Text(160) = ""
 
 
