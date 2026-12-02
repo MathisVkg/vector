@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.1.0
+version: 0.1.1
 
 codes:
   - code: fits_equipment
@@ -63,3 +63,28 @@ codes:
     key: reason.volume_limit
     meaning: sets reduced to stay within the weekly volume limits (§6)
     sentence: Sets reduced to keep your weekly volume within a safe range.
+  # --- 0.1.1: progression from logs (§7, §8) ---
+  - code: progression_reps
+    key: reason.progression_reps
+    meaning: same load as last session, aim for one more rep (§8.1)
+    sentence: Same load as last time; aim for one more rep.
+  - code: progression_range_extended
+    key: reason.progression_range_extended
+    meaning: top of the range reached at the heaviest load, rep range extended (§8.2 rung 1)
+    sentence: Rep range extended because you reached the top of it at your heaviest load.
+  - code: progression_tempo
+    key: reason.progression_tempo
+    meaning: slower tempo with a pause added at the heaviest load (§8.2 rung 2)
+    sentence: Slower lowering with a pause added, because the extended range was reached at your heaviest load.
+  - code: stall_sets_reduced
+    key: reason.stall_sets_reduced
+    meaning: no progress for three sessions, one set less for a week (§8.4)
+    sentence: One set less this week to get past a plateau.
+  - code: load_down
+    key: reason.load_down
+    meaning: reps fell below the range at no reps left, load lowered one step (§8.4)
+    sentence: Load lowered one step because the last session fell short of the rep range.
+  - code: pain_substitute
+    key: reason.pain_substitute
+    meaning: replaces an exercise flagged as painful, with lower joint stress (§7)
+    sentence: Chosen instead of an exercise that hurt last time, with less stress on the joints.

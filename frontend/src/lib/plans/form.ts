@@ -33,6 +33,20 @@ export function sortDays(days: Weekday[]): Weekday[] {
 	return [...days].sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b));
 }
 
+/**
+ * Days between the last completed session and the first training day of the planned week
+ * (TASK-010: pre-fills "days since your last session"). Null when the week has no days.
+ */
+export function daysSince(lastSession: string, weekStart: string, days: Weekday[]): number | null {
+	if (!days.length || !/^\d{4}-\d{2}-\d{2}$/.test(weekStart)) return null;
+	const first = Math.min(...days.map((d) => WEEKDAYS.indexOf(d)));
+	const [y, m, d] = weekStart.split('-').map(Number);
+	const [ly, lm, ld] = lastSession.split('-').map(Number);
+	const start = Date.UTC(y, m - 1, d + first);
+	const last = Date.UTC(ly, lm - 1, ld);
+	return Math.max(0, Math.round((start - last) / 86_400_000));
+}
+
 export interface GenerateForm {
 	weekStart: string;
 	sessions: number;

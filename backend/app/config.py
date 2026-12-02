@@ -46,7 +46,7 @@ class Settings(BaseSettings):
 
     # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
     RULES_DIR: Path = default_rules_dir()
-    RULES_VERSION: str = "0.1.0"
+    RULES_VERSION: str = "0.1.1"
 
     # Exercise catalogue (catalogue/). Empty CATALOGUE_DIR = auto-detect.
     CATALOGUE_DIR: Path = default_catalogue_dir()

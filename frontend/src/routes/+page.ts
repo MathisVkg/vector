@@ -1,8 +1,30 @@
 import { api, attempt } from '#lib/api/client.js';
+import type { SessionRead } from '#lib/api/types.js';
+import { localIsoDate } from '#lib/today.js';
 import type { PageLoad } from './$types';
 
-// Today: the active plan of the current week (404 = no active plan).
-export const load: PageLoad = async ({ fetch, depends }) => {
+// Today: the active plan of the current week (404 = no active plan), the session in progress
+// (resume after a reload), the last loads (prefill) and this week's activity days.
+export const load: PageLoad = async ({ fetch, depends, parent }) => {
 	depends('app:plans');
-	return { current: await attempt(api.currentPlan(fetch)) };
+	depends('app:training');
+	const today = new Date();
+	const monday = new Date(today);
+	monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+	const sunday = new Date(monday);
+	sunday.setDate(monday.getDate() + 6);
+	const [current, session, summary, activities, { me }] = await Promise.all([
+		attempt(api.currentPlan(fetch)),
+		api.currentSession(fetch).catch(() => null as SessionRead | null),
+		attempt(api.historySummary(fetch)),
+		attempt(api.activities({ from: localIsoDate(monday), to: localIsoDate(sunday) }, fetch)),
+		parent()
+	]);
+	return {
+		current,
+		session,
+		lastLoads: summary.ok ? summary.data.last_loads : {},
+		activities: activities.ok ? activities.data : [],
+		consent: Boolean(me?.profile.health_consent_at)
+	};
 };

@@ -6,6 +6,8 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { ladderLookup, walkLadder, type LadderLinks } from '#lib/exercises/ladder.js';
 	import { setupFit } from '#lib/exercises/setup-fit.js';
+	import { historyLines } from '#lib/training/history.js';
+	import { setText } from '#lib/training/logic.js';
 	import {
 		equipmentText,
 		jointLabel,
@@ -47,6 +49,11 @@
 		} catch {
 			prefError = true;
 		}
+	}
+
+	function shortDate(iso: string): string {
+		const [y, mo, d] = iso.split('-').map(Number);
+		return new Date(y, mo - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 	}
 
 	// On a narrow screen the ladder may scroll sideways: keep the current step visible.
@@ -182,6 +189,24 @@
 					: ''}
 			</p>
 		</section>
+
+		{#if data.history && data.history.sessions.length}
+			{@const h = data.history}
+			<section class="box">
+				<h2 class="eyebrow">{m.detail_your_history()}</h2>
+				<ul class="hist">
+					{#each historyLines(h) as line, i (i)}
+						<li><span class="muted">{shortDate(line.date)}</span> {line.text}</li>
+					{/each}
+				</ul>
+				{#if h.best}
+					<p class="line">
+						{m.detail_best_set({ text: setText(h.best) })}
+						{#if h.trend}<span class="muted"> · {label('trend', h.trend)}</span>{/if}
+					</p>
+				{/if}
+			</section>
+		{/if}
 
 		{#if ex.substitutes.length}
 			<section class="box">
@@ -443,6 +468,16 @@
 	}
 
 	.line {
+		font-size: 14px;
+	}
+
+	.hist {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
 		font-size: 14px;
 	}
 

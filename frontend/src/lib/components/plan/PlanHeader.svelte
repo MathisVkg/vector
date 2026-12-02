@@ -4,7 +4,7 @@
 	import { CircleAlert } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import type { PlanRead } from '../../api/types.js';
-	import { label, levelLabel, modeLabel, muscleLabel } from '../../i18n.js';
+	import { label, labelWith, levelLabel, modeLabel, muscleLabel } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
 	import { dateParts } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
@@ -20,6 +20,12 @@
 	const tone = $derived(
 		plan.status === 'active' ? 'accent' : plan.status === 'draft' ? 'warn' : 'neutral'
 	);
+
+	// Warnings with parameters (e.g. climbing_day_session: day, session) use them in the text.
+	function warningText(w: { code: string; params: Record<string, string> }): string {
+		const params = { ...w.params, day: w.params.day ? label('weekday', w.params.day) : '' };
+		return labelWith('plan_warning', w.code, params) ?? w.code;
+	}
 </script>
 
 <div class="page-head">
@@ -54,7 +60,7 @@
 			<li>
 				<CircleAlert aria-hidden="true" />
 				<span>
-					{label('plan_warning', w.code)}{w.params.muscle
+					{warningText(w)}{w.params.muscle
 						? `: ${muscleLabel(w.params.muscle)} (${w.params.sets})`
 						: ''}{w.params.slot ? ` (${w.params.slot})` : ''}
 				</span>

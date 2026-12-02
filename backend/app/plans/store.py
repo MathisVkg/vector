@@ -1,6 +1,7 @@
 """Plan storage: PlanDraft <-> rows, and the history a planner needs (previous plans)."""
 
 import uuid
+from dataclasses import replace
 from datetime import date
 
 from sqlalchemy import select
@@ -17,6 +18,7 @@ from app.plans.schema import (
     WeekModifier,
 )
 from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
+from app.tracking.tables import SessionLog, SetLog
 
 ITEM_FIELDS = tuple(PlanItem.model_fields)
 
@@ -115,7 +117,8 @@ def to_draft(plan: Plan, rows: list[tuple[PlanSessionRow, list[PlanItemRow]]]) -
 async def previous_plans(
     session: AsyncSession, user_id: uuid.UUID, before: date, limit: int = 8
 ) -> tuple[PreviousPlan, ...]:
-    """Active plans of earlier weeks, newest first: the planner's history (no logs yet)."""
+    """Active plans of earlier weeks, newest first: the planner's history (from the logs when
+    the week has completed sessions, else from the plan)."""
     plans = (
         await session.scalars(
             select(Plan)
@@ -126,5 +129,20 @@ async def previous_plans(
     ).all()
     out = []
     for plan in plans:
-        out.append(previous_from_draft(to_draft(plan, await plan_rows(session, plan))))
+        prev = previous_from_draft(to_draft(plan, await plan_rows(session, plan)))
+        # With completed logs, the week's history is what was actually trained (TASK-010).
+        logged = (
+            await session.execute(
+                select(SessionLog.date, SetLog.exercise_id)
+                .join(SetLog, SetLog.session_log_id == SessionLog.id)
+                .where(SessionLog.plan_id == plan.id, SessionLog.status == "completed")
+            )
+        ).all()
+        if logged:
+            prev = replace(
+                prev,
+                exercises=frozenset(e for _, e in logged),
+                last_session_date=max(d for d, _ in logged),
+            )
+        out.append(prev)
     return tuple(out)

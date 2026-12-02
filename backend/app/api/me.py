@@ -36,6 +36,8 @@ from app.profiles.users import (
     transport,
 )
 from app.rules import get_rules
+from app.tracking.history import export_logs
+from app.tracking.tables import PainFlag
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -112,13 +114,16 @@ async def update_profile(body: ProfileUpdate, user: CurrentUser, session: Sessio
 
 @router.put("/consent", response_model=ProfileRead)
 async def set_consent(body: ConsentUpdate, user: CurrentUser, session: Session) -> Profile:
-    """Give or withdraw consent to store health data. Withdrawing deletes all limitations."""
+    """Give or withdraw consent to store health data. Withdrawing deletes all limitations and
+    pain flags."""
     profile = await get_profile(session, user)
     if body.consent:
         profile.health_consent_at = profile.health_consent_at or datetime.now(UTC)
     else:
         profile.health_consent_at = None
         await session.execute(delete(UserLimitation).where(UserLimitation.user_id == user.id))
+        # pain flags are health data too (§7, TASK-010)
+        await session.execute(delete(PainFlag).where(PainFlag.user_id == user.id))
     await session.commit()
     return profile
 
@@ -246,6 +251,7 @@ async def export(user: CurrentUser, session: Session) -> dict[str, Any]:
             }
             for i in invites
         ],
+        **await export_logs(session, user.id),
     }
 
 

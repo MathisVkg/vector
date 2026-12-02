@@ -14,7 +14,8 @@ from app.rules.models import Dose, GoalMode, Level, Range, RuleSet
 
 LOADED = ("dumbbell_pair", "dumbbell_single", "kettlebell", "barbell")
 MAIN_MIN_SETS_ROLE = "main"
-TRIM_REASONS = ("time_budget_trim", "volume_limit")
+# Each allows one set below the range: §4 time budget, §6 volume limit, §8.4 stall (one week).
+TRIM_REASONS = ("time_budget_trim", "volume_limit", "stall_sets_reduced")
 
 
 def trims_of(reasons) -> int:
@@ -130,6 +131,36 @@ def rir_range(dose: Dose, modifier: WeekModifier | None) -> Range:
     return Range(min=dose.rir.min + delta, max=dose.rir.max + delta)
 
 
+# --- §8.2 load-cap ladder rungs --------------------------------------------------------------
+
+EXTENDED_RUNGS = ("extended", "tempo")
+
+
+def _rung(rules: RuleSet, rung_id: str):
+    return next((r for r in rules.progression.load_cap_ladder.rungs if r.id == rung_id), None)
+
+
+def extended_range(rules: RuleSet, base: Range) -> Range:
+    """§8.2 rung 1: the extended rep range of a base range (8-12 -> 12-20)."""
+    rung = _rung(rules, "extend_rep_range")
+    return rung.extension.apply(base) if rung and rung.extension else base
+
+
+def tempo_seconds(rules: RuleSet) -> tuple[int, int]:
+    """§8.2 rung 2: (eccentric, pause) seconds added to every rep."""
+    rung = _rung(rules, "tempo_or_pause")
+    return (rung.tempo.eccentric, rung.tempo.pause) if rung and rung.tempo else (0, 0)
+
+
+def allowed_reps(rules: RuleSet, dose: Dose, item: PlanItem) -> Range | None:
+    """The rep range an item may prescribe: the dose's, or its extension on rungs 1–2."""
+    if dose.reps is None:
+        return None
+    if item.progression is not None and item.progression.rung in EXTENDED_RUNGS:
+        return extended_range(rules, dose.reps)
+    return dose.reps
+
+
 # --- §4 time ------------------------------------------------------------------------------
 
 
@@ -149,6 +180,8 @@ def item_seconds(item: PlanItem, ex: Exercise | None, rules: RuleSet) -> int:
         per_rep = (ex.sec_per_rep if ex and ex.sec_per_rep else None) or (
             rules.session.set_time.default_sec_per_rep
         )
+        if item.progression is not None and item.progression.rung == "tempo":
+            per_rep += sum(tempo_seconds(rules))  # slower lowering and a pause (§8.2)
         work = (item.reps_max or 0) * per_rep
     return item.sets * (work * sides + item.rest_sec)
 

@@ -478,6 +478,7 @@ class PainSubstitute(Frozen):
 class PainFlag(Frozen):
     exclude_days: StrictInt = Field(ge=1)
     substitute: PainSubstitute
+    reason_code: str | None = None
 
 
 class RecoveryFile(Frozen):

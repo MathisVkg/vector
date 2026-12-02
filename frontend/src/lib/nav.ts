@@ -35,6 +35,7 @@ export const TAB_LINKS: readonly NavLink[] = [
 export function sectionOf(pathname: string): NavId {
 	const p = pathname.replace(/\/+$/, '') || '/';
 	if (p === '/') return 'today';
+	if (p === '/history' || p.startsWith('/history/')) return 'plan'; // reached from Plan
 	for (const id of ['plan', 'exercises', 'setups', 'profile', 'admin', 'system'] as const) {
 		if (p === `/${id}` || p.startsWith(`/${id}/`)) return id;
 	}

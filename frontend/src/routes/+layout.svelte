@@ -67,7 +67,10 @@
 	@media (max-width: 799px) {
 		.with-tabs {
 			/* never hide content behind the tab bar */
-			padding-bottom: calc(var(--tabbar-height) + env(safe-area-inset-bottom) + var(--space-5));
+			padding-bottom: calc(
+				var(--tabbar-height) + env(safe-area-inset-bottom) + var(--space-5) +
+					var(--restbar-lift, 0px)
+			);
 		}
 
 		:global(:root) {

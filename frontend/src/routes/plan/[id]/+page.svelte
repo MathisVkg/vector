@@ -6,6 +6,7 @@
 	import type { PlanRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
+	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
 	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
 	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
@@ -43,16 +44,11 @@
 		}
 	}
 
-	async function remove() {
-		if (!plan || !confirm(m.plan_delete_confirm())) return;
-		error = null;
-		try {
-			await api.deletePlan(plan.id);
-			await invalidate('app:plans');
-			await goto(resolve('/plan'));
-		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
-		}
+	// Any status can be deleted (TASK-010); the sheet shows the logs that go with it.
+	let deleteOpen = $state(false);
+	async function deleted() {
+		await invalidate('app:plans');
+		await goto(resolve('/plan'));
 	}
 
 	function swapped(p: PlanRead) {
@@ -68,9 +64,7 @@
 {:else if plan}
 	<PlanHeader {plan}>
 		{#snippet actions()}
-			{#if plan.status === 'draft'}
-				<Button variant="danger" onclick={remove}>{m.plan_delete()}</Button>
-			{/if}
+			<Button variant="danger" onclick={() => (deleteOpen = true)}>{m.plan_delete()}</Button>
 			{#if plan.status !== 'active'}
 				<Button variant="primary" onclick={activate}>{m.plan_activate()}</Button>
 			{/if}
@@ -115,6 +109,8 @@
 {/if}
 
 <Toast bind:message={toast} />
+
+<DeletePlanSheet bind:open={deleteOpen} {plan} ondeleted={deleted} />
 
 <style>
 	.back {

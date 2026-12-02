@@ -446,6 +446,7 @@ export interface PlanItemRead {
 	rest_sec: number;
 	load_kg: number | null;
 	load_hint: { load_type: Load; loads_kg: number[] } | null;
+	progression?: Progression | null;
 	reasons: { code: string; params: Record<string, string> }[];
 	reasons_text: ReasonRead[];
 	candidates: { exercise_id: string; score: number; parts: Record<string, number> }[];
@@ -462,6 +463,8 @@ export interface PlanSessionRead {
 	fixed_blocks: { name: 'warmup' | 'cooldown'; duration_sec: number }[];
 	items: PlanItemRead[];
 	removed: { slot_id: string; pattern: string; reason: string }[];
+	log_id?: number | null;
+	log_status?: 'in_progress' | 'completed' | null;
 }
 
 export interface VolumeLine {
@@ -498,6 +501,8 @@ export interface PlanRead {
 	volume: Record<string, VolumeLine>;
 	warnings: { code: string; params: Record<string, string> }[];
 	sessions: PlanSessionRead[];
+	logged_sessions?: number;
+	logged_sets?: number;
 }
 
 export interface PlanListItem {
@@ -508,6 +513,8 @@ export interface PlanListItem {
 	created_at: string;
 	goal_mode: string;
 	sessions: number;
+	logged_sessions?: number;
+	logged_sets?: number;
 }
 
 export interface GenerateRequest {
@@ -570,4 +577,116 @@ export interface LlmCallRead {
 	created_at: string;
 	input: Record<string, unknown>;
 	output: string | null;
+}
+
+// --- training logs (TASK-010) -----------------------------------------------------------------
+
+/** §8 progression state of a plan item (ladder rung, "aim for" target). */
+export interface Progression {
+	rung: 'base' | 'extended' | 'tempo';
+	target_reps: number | null;
+	tempo_eccentric_s: number | null;
+	tempo_pause_s: number | null;
+	stall_sessions: number;
+}
+
+export interface SetRead {
+	id: number;
+	client_id: string;
+	plan_item_id: number | null;
+	exercise_id: string;
+	name: string;
+	set_index: number;
+	reps: number | null;
+	seconds: number | null;
+	load_kg: number | null;
+	rir: number | null;
+	logged_at: string;
+	warning: 'extra_set' | null;
+}
+
+export type SessionStatus = 'in_progress' | 'completed' | 'abandoned';
+
+export interface SessionRead {
+	id: number;
+	plan_id: number | null;
+	plan_session_id: number | null;
+	template: string | null;
+	date: string;
+	status: SessionStatus;
+	started_at: string;
+	finished_at: string | null;
+	effort: number | null;
+	note: string | null;
+	sets: SetRead[];
+	pain: string[];
+	sets_prescribed: number;
+}
+
+export interface SessionSummary {
+	id: number;
+	plan_id: number | null;
+	plan_session_id: number | null;
+	template: string | null;
+	date: string;
+	status: SessionStatus;
+	started_at: string;
+	finished_at: string | null;
+	duration_min: number | null;
+	effort: number | null;
+	sets_done: number;
+	sets_prescribed: number;
+}
+
+export interface SetValues {
+	reps: number | null;
+	seconds: number | null;
+	load_kg: number | null;
+	rir: number | null;
+}
+
+export interface SetCreate extends SetValues {
+	client_id: string;
+	plan_item_id: number;
+}
+
+export interface FinishBody {
+	effort: number | null;
+	note: string | null;
+	pain: string[];
+}
+
+export interface ExerciseHistory {
+	exercise_id: string;
+	sessions: {
+		session_log_id: number;
+		date: string;
+		sets: SetRead[];
+		best: SetRead | null;
+		estimate: number | null;
+	}[];
+	best: SetRead | null;
+	trend: 'up' | 'flat' | 'down' | null;
+}
+
+export interface HistorySummary {
+	last_completed_date: string | null;
+	last_loads: Record<string, number>;
+}
+
+export type Sport = 'climbing' | 'running' | 'cycling' | 'other';
+
+export interface Activity {
+	id: number;
+	date: string;
+	sport: Sport;
+	intensity: number;
+	minutes: number | null;
+}
+
+export interface ActivityCreate {
+	date: string;
+	sport: Sport;
+	intensity: number;
+	minutes: number | null;
 }

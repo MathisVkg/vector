@@ -20,6 +20,16 @@ import type {
 	SetupItemIn,
 	UserListItem,
 	GenerateRequest,
+	Activity,
+	ActivityCreate,
+	ExerciseHistory,
+	FinishBody,
+	HistorySummary,
+	SessionRead,
+	SessionSummary,
+	SetCreate,
+	SetRead,
+	SetValues,
 	ExplainRead,
 	LlmCallRead,
 	LlmStatus,
@@ -193,7 +203,34 @@ export const api = {
 	currentPlan: (f?: Fetch) => getJson<PlanRead>('/plans/current', f),
 	generatePlan: (body: GenerateRequest) => request<PlanRead>('POST', '/plans/generate', body),
 	activatePlan: (id: number) => request<PlanRead>('POST', `/plans/${id}/activate`),
-	deletePlan: (id: number) => request<void>('DELETE', `/plans/${id}`),
+	deletePlan: (id: number, confirm = false) =>
+		request<void>('DELETE', `/plans/${id}${confirm ? '?confirm=true' : ''}`),
+
+	// training (TASK-010)
+	startSession: (planSessionId: number) =>
+		request<SessionRead>('POST', '/sessions/start', { plan_session_id: planSessionId }),
+	currentSession: (f?: Fetch) => getJson<SessionRead>('/sessions/current', f),
+	finishSession: (id: number, body: FinishBody) =>
+		request<SessionRead>('POST', `/sessions/${id}/finish`, body),
+	abandonSession: (id: number) => request<SessionRead>('POST', `/sessions/${id}/abandon`),
+	logSet: (sessionId: number, body: SetCreate) =>
+		request<SetRead>('POST', `/sessions/${sessionId}/sets`, body),
+	editSet: (id: number, body: Partial<SetValues>) => request<SetRead>('PATCH', `/sets/${id}`, body),
+	deleteSet: (id: number) => request<void>('DELETE', `/sets/${id}`),
+	historySummary: (f?: Fetch) => getJson<HistorySummary>('/history/summary', f),
+	historySessions: (limit = 30, f?: Fetch) =>
+		getJson<SessionSummary[]>(`/history/sessions?limit=${limit}`, f),
+	historySession: (id: number, f?: Fetch) => getJson<SessionRead>(`/history/sessions/${id}`, f),
+	exerciseHistory: (exerciseId: string, f?: Fetch) =>
+		getJson<ExerciseHistory>(`/history/exercises/${encodeURIComponent(exerciseId)}`, f),
+	activities: (range: { from?: string; to?: string } = {}, f?: Fetch) => {
+		const q = new URLSearchParams();
+		if (range.from) q.set('from', range.from);
+		if (range.to) q.set('to', range.to);
+		return getJson<Activity[]>(`/activities${q.size ? `?${q}` : ''}`, f);
+	},
+	addActivity: (body: ActivityCreate) => request<Activity>('POST', '/activities', body),
+	deleteActivity: (id: number) => request<void>('DELETE', `/activities/${id}`),
 	swapItem: (planId: number, itemId: number, exerciseId: string) =>
 		request<PlanRead>('POST', `/plans/${planId}/items/${itemId}/swap`, { exercise_id: exerciseId }),
 	parseRequest: (text: string, weekStart?: string) =>

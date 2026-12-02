@@ -9,7 +9,7 @@ from datetime import date, timedelta
 from typing import Protocol
 
 from app.exercises.models import Catalogue
-from app.plans.schema import WEEKDAYS, Capabilities, PlanDraft, Weekday, WeekModifier
+from app.plans.schema import WEEKDAYS, Capabilities, PlanDraft, PlanItem, Weekday, WeekModifier
 from app.rules.models import GoalMode, Level, RuleSet
 
 
@@ -64,6 +64,36 @@ class PreviousPlan:
 
 
 @dataclass(frozen=True)
+class LoggedSet:
+    reps: int | None
+    seconds: int | None
+    load_kg: float | None
+    rir: int | None  # 0..3 (3 = "3+"); None = not logged
+
+
+@dataclass(frozen=True)
+class ExerciseLog:
+    """One completed session's work on one exercise, with what had been prescribed."""
+
+    date: date
+    prescribed: PlanItem | None  # the plan item the sets were logged against
+    sets: tuple[LoggedSet, ...]
+
+
+@dataclass(frozen=True)
+class TrainingLog:
+    """What the planner uses from completed session logs (§7, §8, §9). Empty = no logs."""
+
+    by_exercise: dict[str, tuple[ExerciseLog, ...]] = field(default_factory=dict)  # newest first
+    efforts: tuple[tuple[date, int | None], ...] = ()  # completed sessions, newest first
+    last_session_date: date | None = None
+    climbing_days: frozenset[date] = frozenset()  # logged or planned (§7)
+
+    def last(self, exercise_id: str) -> tuple[ExerciseLog, ...]:
+        return self.by_exercise.get(exercise_id, ())
+
+
+@dataclass(frozen=True)
 class PlanContext:
     rules: RuleSet
     catalogue: Catalogue
@@ -74,7 +104,8 @@ class PlanContext:
     limitations: dict[str, str] = field(default_factory=dict)  # joint -> mild / severe
     prefs: dict[str, str] = field(default_factory=dict)  # exercise id -> like / dislike
     previous: tuple[PreviousPlan, ...] = ()  # newest first, all before `request.week_start`
-    pain_flagged: frozenset[str] = frozenset()  # extension point: from session logs (§7)
+    pain_flagged: frozenset[str] = frozenset()  # flagged in the 7 days before the week (§7)
+    log: TrainingLog = field(default_factory=TrainingLog)  # completed session logs (§8)
 
 
 class Planner(Protocol):

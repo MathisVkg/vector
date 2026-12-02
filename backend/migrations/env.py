@@ -9,6 +9,7 @@ import app.exercises.tables  # noqa: F401 – registers the catalogue tables on 
 import app.llm_gateway.tables  # noqa: F401 – llm_calls
 import app.plans.tables  # noqa: F401 – plans
 import app.profiles.tables  # noqa: F401 – users, profiles, setups
+import app.tracking.tables  # noqa: F401 – session / set logs, pain flags, activities
 from app.config import get_settings
 from app.db import Base
 

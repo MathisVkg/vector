@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
@@ -30,6 +30,7 @@ from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
 from app.profiles.tables import Profile, User
 from app.profiles.users import CurrentUser, current_user, default_profile
 from app.rules import get_rules
+from app.tracking.tables import SessionLog, SetLog
 
 router = APIRouter(tags=["plans"], dependencies=[Depends(current_user)])
 Session = Annotated[AsyncSession, Depends(get_async_session)]
@@ -107,6 +108,9 @@ class SessionRead(BaseModel):
     fixed_blocks: list[BlockRead]
     items: list[ItemRead]
     removed: list[RemovedSlot]
+    # TASK-010: the session's log, if any (completed wins over in progress; abandoned is ignored)
+    log_id: int | None = None
+    log_status: Literal["in_progress", "completed"] | None = None
 
 
 class PlanRead(BaseModel):
@@ -123,6 +127,8 @@ class PlanRead(BaseModel):
     volume: dict[str, Any]
     warnings: list[dict[str, Any]]
     sessions: list[SessionRead]
+    logged_sessions: int = 0  # session logs that deleting the plan would delete
+    logged_sets: int = 0
 
 
 class PlanListItem(BaseModel):
@@ -133,6 +139,8 @@ class PlanListItem(BaseModel):
     created_at: datetime
     goal_mode: str
     sessions: int
+    logged_sessions: int = 0
+    logged_sets: int = 0
 
 
 def _fixed_blocks() -> list[BlockRead]:
@@ -148,6 +156,17 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
     rules, cat = get_rules(), get_catalogue()
     rows = await store.plan_rows(session, plan)
     blocks = _fixed_blocks()
+    logs: dict[int, tuple[int, str]] = {}
+    for log_id, ps_id, log_status in await session.execute(
+        select(SessionLog.id, SessionLog.plan_session_id, SessionLog.status)
+        .where(
+            SessionLog.plan_session_id.in_([s.id for s, _ in rows]),
+            SessionLog.status.in_(("in_progress", "completed")),
+        )
+        .order_by(SessionLog.id)
+    ):
+        if logs.get(ps_id, (0, ""))[1] != "completed":
+            logs[ps_id] = (log_id, log_status)
     sessions = []
     for s, items in rows:
         read_items = []
@@ -193,6 +212,8 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
                 fixed_blocks=blocks,
                 items=read_items,
                 removed=[RemovedSlot.model_validate(r) for r in s.removed],
+                log_id=logs.get(s.id, (None, None))[0],
+                log_status=logs.get(s.id, (None, None))[1],
             )
         )
     return PlanRead(
@@ -208,6 +229,7 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
         modifier=plan.modifier,
         volume=plan.volume,
         warnings=plan.warnings,
+        **(await _log_counts(session, [plan.id])).get(plan.id, {}),
         sessions=sessions,
     )
 
@@ -284,6 +306,7 @@ async def list_plans(
         query = query.where(Plan.week_start == _monday(week))
     plans = (await session.scalars(query.order_by(Plan.week_start.desc(), Plan.id.desc()))).all()
     counts = {}
+    logs = await _log_counts(session, [p.id for p in plans])
     if plans:
         rows = await session.execute(
             select(PlanSessionRow.plan_id).where(PlanSessionRow.plan_id.in_([p.id for p in plans]))
@@ -299,6 +322,7 @@ async def list_plans(
             created_at=p.created_at,
             goal_mode=p.inputs.get("goal_mode", ""),
             sessions=counts.get(p.id, 0),
+            **logs.get(p.id, {}),
         )
         for p in plans
     ]
@@ -346,13 +370,31 @@ async def activate_plan(plan_id: int, user: CurrentUser, session: Session) -> Pl
 
 
 @router.delete("/plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_plan(plan_id: int, user: CurrentUser, session: Session) -> None:
-    """Only drafts can be deleted; active plans are archived by activating another."""
+async def delete_plan(
+    plan_id: int, user: CurrentUser, session: Session, confirm: bool = False
+) -> None:
+    """Delete a plan of any status, with its sessions, items and explanations. A plan with
+    session logs needs `?confirm=true` (409 with the counts otherwise): its session logs, set logs
+    and the pain flags of those sessions are deleted too (cascade)."""
     plan = await _owned(session, user, plan_id)
-    if plan.status != "draft":
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="ONLY_DRAFTS_CAN_BE_DELETED")
+    counts = (await _log_counts(session, [plan.id])).get(plan.id)
+    if counts and counts["logged_sessions"] and not confirm:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "PLAN_HAS_LOGS", **counts})
     await session.execute(delete(Plan).where(Plan.id == plan.id))
     await session.commit()
+
+
+async def _log_counts(session: AsyncSession, plan_ids: list[int]) -> dict[int, dict[str, int]]:
+    """Session logs and set logs per plan (what deleting the plan would delete)."""
+    if not plan_ids:
+        return {}
+    rows = await session.execute(
+        select(SessionLog.plan_id, func.count(func.distinct(SessionLog.id)), func.count(SetLog.id))
+        .outerjoin(SetLog, SetLog.session_log_id == SessionLog.id)
+        .where(SessionLog.plan_id.in_(plan_ids))
+        .group_by(SessionLog.plan_id)
+    )
+    return {pid: {"logged_sessions": n, "logged_sets": m} for pid, n, m in rows.all()}
 
 
 @router.post("/plans/{plan_id}/items/{item_id}/swap", response_model=PlanRead)

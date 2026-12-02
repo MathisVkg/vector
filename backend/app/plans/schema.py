@@ -44,6 +44,21 @@ class LoadHint(Model):
     loads_kg: list[float]
 
 
+class Progression(Model):
+    """§8 progression state of an item, read back from the logs by the next plan.
+
+    `rung` is the load-cap ladder position on the current exercise (§8.2 / §8.3): the base rep
+    range, the extended range (`extend_rep_range`), or the extended range with a tempo
+    (`tempo_or_pause`). The next rung after `tempo` is the harder variant (a new exercise).
+    """
+
+    rung: Literal["base", "extended", "tempo"] = "base"
+    target_reps: int | None = None  # "aim for N" (from the last session; None = range bottom)
+    tempo_eccentric_s: int | None = None  # tempo rung: seconds down
+    tempo_pause_s: int | None = None  # tempo rung: pause at the bottom
+    stall_sessions: int = 0  # sessions in a row without progress (§8.4)
+
+
 class PlanItem(Model):
     block: Block
     order: int
@@ -61,8 +76,9 @@ class PlanItem(Model):
     rir_min: int | None = None
     rir_max: int | None = None
     rest_sec: int = Field(ge=0)
-    load_kg: float | None = None  # filled once set logs exist (progression, §8)
+    load_kg: float | None = None  # prescribed from the logs (progression, §8); None = pick
     load_hint: LoadHint | None = None
+    progression: Progression | None = None  # §8 state; None = first time (no logs)
     reasons: list[Reason] = []
     candidates: list[Candidate] = []
 
@@ -134,7 +150,8 @@ class PlanInputs(Model):
     days_since_last_session: int | None
     limitations: dict[str, str] = {}  # joint -> mild / severe
     prefs: dict[str, str] = {}
-    pain_flagged: list[str] = []  # no session logs yet: always empty (extension point)
+    pain_flagged: list[str] = []  # exercises pain-flagged in the 7 days before the week (§7)
+    climbing_days: list[date] = []  # logged / planned climbing days around the week (§7)
     setup_id: int | None = None
     capabilities: Capabilities
 

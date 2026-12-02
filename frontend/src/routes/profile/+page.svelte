@@ -2,6 +2,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import {
 		Activity,
+		History,
 		ChevronRight,
 		Download,
 		Dumbbell,
@@ -184,6 +185,14 @@
 			<li>
 				<a href={resolve('/setups')}>
 					<Dumbbell aria-hidden="true" /><span>{m.nav_setups()}</span><ChevronRight
+						aria-hidden="true"
+						class="chev"
+					/>
+				</a>
+			</li>
+			<li>
+				<a href={resolve('/history')}>
+					<History aria-hidden="true" /><span>{m.history_title()}</span><ChevronRight
 						aria-hidden="true"
 						class="chev"
 					/>

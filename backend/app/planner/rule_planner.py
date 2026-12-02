@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from app.exercises.models import Exercise
-from app.planner import scoring
+from app.planner import progression, scoring
 from app.planner.base import PlanContext, PlanRejected, check_days
 from app.plans.schema import (
     WEEKDAYS,
@@ -31,6 +31,7 @@ from app.rules.models import Dose, GoalMode, Role, Slot
 from app.validator.rules_math import (
     RuleContext,
     achievable_loads,
+    ctx_min_sets,
     dose_for,
     exclusion,
     scale_sets,
@@ -57,6 +58,7 @@ class _Pick:
     dose: Dose | None = None
     trimmed: bool = False  # §4 reduction order touched it
     reasons: list[Reason] = field(default_factory=list)
+    prescription: "progression.Prescription | None" = None  # §8 from the logs
 
 
 class RulePlanner:
@@ -97,6 +99,7 @@ class _Run:
         layout_week = self._layout_week(len(layout.weeks))
         order = list(layout.weeks[layout_week])
         templates = self.rules.templates.resolved(self.mode)
+        order = self._climbing_days(order, days, templates)
         self.multiplicity = Counter(order)
         self.modifier = self._modifier()
 
@@ -142,6 +145,11 @@ class _Run:
             limitations=dict(sorted(self.ctx.limitations.items())),
             prefs=dict(sorted(self.ctx.prefs.items())),
             pain_flagged=sorted(self.ctx.pain_flagged),
+            climbing_days=sorted(
+                c
+                for c in self.ctx.log.climbing_days
+                if req.week_start - timedelta(days=1) <= c <= req.week_start + timedelta(days=7)
+            ),
             setup_id=self.ctx.setup_id,
             capabilities=self.ctx.capabilities,
         )
@@ -157,6 +165,34 @@ class _Run:
             volume=volume,
             warnings=self.warnings,
         )
+
+    def _climbing_days(self, order: list[str], days, templates) -> list[str]:
+        """§7: a climbing day (logged or planned) the day before, of or after a session whose
+        template has a `v_pull` main → that session uses Session B (no `v_pull`)."""
+        rule = self.rules.recovery.climbing_day
+        climbing = self.ctx.log.climbing_days
+        alt = rule.alternative_session
+        if not climbing or alt not in templates:
+            return order
+
+        def avoided(name: str) -> bool:
+            return any(
+                s.pattern == rule.avoid.pattern and s.role == rule.avoid.role
+                for s in templates[name]
+            )
+
+        if avoided(alt):
+            return order
+        out = list(order)
+        for i, (name, day) in enumerate(zip(order, days, strict=True)):
+            when = self.ctx.request.week_start + timedelta(days=WEEKDAYS.index(day))
+            near = any(abs((c - when).days) <= rule.days_around for c in climbing)
+            if near and avoided(name):
+                out[i] = alt
+                self.warnings.append(
+                    PlanWarning(code="climbing_day_session", params={"day": day, "session": alt})
+                )
+        return out
 
     def _layout_week(self, weeks: int) -> int:
         """Alternate A/B/A and B/A/B (§3.2) when last week had a plan."""
@@ -208,6 +244,14 @@ class _Run:
                 break_band=band_index,
                 break_week=week_index,
             )
+        # Reactive deload (§8.4 high effort → §9): effort ≥ 9 on 2 sessions in the last week.
+        if self._high_effort_week():
+            return WeekModifier(
+                kind="deload_week",
+                reason_code=deload.reactive.reason_code or "deload_week",
+                sets_factor=deload.scheduled.sets_factor,  # reactive: same_as scheduled
+                rir_fixed=deload.scheduled.rir,
+            )
         # Scheduled deload: every n-th consecutive planned week.
         streak = self._streak_of_weeks()
         if (streak + 1) % deload.scheduled.every_n_weeks == 0:
@@ -218,6 +262,25 @@ class _Run:
                 rir_fixed=deload.scheduled.rir,
             )
         return None
+
+    def _high_effort_week(self) -> bool:
+        """progression.yaml stall `high_effort`: effort ≥ N logged on M sessions of the week
+        before this plan."""
+        trigger = next(
+            (s.trigger for s in self.rules.progression.stalls if s.trigger.effort_at_least),
+            None,
+        )
+        if trigger is None or not self.ctx.log.efforts:
+            return False
+        start = self.ctx.request.week_start - timedelta(days=7)
+        hard = [
+            d
+            for d, effort in self.ctx.log.efforts
+            if start <= d < self.ctx.request.week_start
+            and effort is not None
+            and effort >= trigger.effort_at_least
+        ]
+        return len(hard) >= (trigger.sessions_in_week or 1)
 
     def _streak_of_weeks(self) -> int:
         """Consecutive weeks with an active plan right before this one."""
@@ -245,6 +308,12 @@ class _Run:
                 continue
             best_ex, _ = ranked[0]
             pick.dose = dose
+            # §8 progression from the logs (may move up the ladder to a harder variant)
+            pick.prescription = self._prescribe(best_ex, pattern, dose)
+            if pick.prescription.exercise.id != best_ex.id:
+                best_ex = pick.prescription.exercise
+                if all(e.id != best_ex.id for e, _ in ranked):
+                    ranked = [(best_ex, self._candidate(pick, best_ex)), *ranked[:-1]]
             if i > 0:
                 pick.reasons.append(
                     Reason(
@@ -290,20 +359,16 @@ class _Run:
         else:
             self.warnings.append(PlanWarning(code="disliked_used", params={"slot": pick.slot.id}))
         history = self._history(pick.slot.id)
-        role = pick.slot.role.value
-        block_max = self.rules.progression.blocks.main_exercise_weeks.max
-        scored = []
-        for ex in passing:
-            parts = {
-                "load_fit": scoring.load_fit(
-                    ex, role, self.level, self.ctx.capabilities, self.rules
-                ),
-                "continuity": scoring.continuity(ex, role, history, block_max),
-                "variety": scoring.variety(ex, role, history),
-                "preference": scoring.preference(ex, self.ctx.prefs),
-                "time_cost": scoring.time_cost(ex, self.ctx.request.max_session_min),
-            }
-            scored.append((ex, parts, scoring.weighted(parts, self.rules)))
+        # §7 pain flag: the slot's last exercise hurt → a substitute with lower joint stress
+        flagged = history.previous_exercise
+        if flagged in self.ctx.pain_flagged and (old := self.ctx.catalogue.get(flagged)):
+            gentler = [e for e in passing if _stress(e) < _stress(old)]
+            if gentler:
+                passing = gentler
+            code = self.rules.recovery.pain_flag.reason_code or "pain_substitute"
+            if Reason(code=code) not in pick.reasons:
+                pick.reasons.append(Reason(code=code))
+        scored = [(ex, *self._score(pick, ex, history)) for ex in passing]
         scored.sort(key=lambda t: (-t[2], t[0].id))
         top = self.rules.selection.scoring.candidates_per_slot
         ranked = [
@@ -314,6 +379,66 @@ class _Run:
             for ex, p, s in scored[:top]
         ]
         return ranked, joints
+
+    def _score(self, pick: _Pick, ex: Exercise, history: scoring.SlotHistory):
+        role = pick.slot.role.value
+        block_max = self.rules.progression.blocks.main_exercise_weeks.max
+        parts = {
+            "load_fit": scoring.load_fit(ex, role, self.level, self.ctx.capabilities, self.rules),
+            "continuity": scoring.continuity(ex, role, history, block_max),
+            "variety": scoring.variety(ex, role, history),
+            "preference": scoring.preference(ex, self.ctx.prefs),
+            "time_cost": scoring.time_cost(ex, self.ctx.request.max_session_min),
+        }
+        return parts, scoring.weighted(parts, self.rules)
+
+    def _candidate(self, pick: _Pick, ex: Exercise) -> Candidate:
+        parts, score = self._score(pick, ex, self._history(pick.slot.id))
+        return Candidate(
+            exercise_id=ex.id, score=score, parts={k: round(v, 3) for k, v in parts.items()}
+        )
+
+    # --- §8 progression from logs ---------------------------------------------------------
+
+    def _prescribe(self, ex: Exercise, pattern: str, dose: Dose) -> progression.Prescription:
+        return progression.prescribe(
+            ex,
+            dose.reps,
+            self.ctx.log.last(ex.id),
+            achievable_loads(self.ctx.capabilities, ex.load),
+            self.rules,
+            self.modifier,
+            harder=lambda cur: self._harder(cur, pattern, dose),
+            load_steps_delta=self._break_load_steps(),
+        )
+
+    def _harder(self, ex: Exercise, pattern: str, dose: Dose) -> Exercise | None:
+        """§8.2 skip rule: the next harder rung the setup allows (status, equipment, support,
+        level cap, limitations, pain, not used in another slot); a jump of more than
+        `max_difficulty_jump` means staying on the current exercise's rungs."""
+        skip = self.rules.progression.ladder_skip
+        seen: set[str] = {ex.id}
+        nxt = self.ctx.catalogue.get(ex.harder) if ex.harder else None
+        while nxt is not None and nxt.id not in seen:
+            seen.add(nxt.id)
+            possible = exclusion(nxt, pattern, self.rctx, dose) is None and self.used.get(
+                nxt.id
+            ) in (None,)
+            if possible:
+                return nxt if nxt.difficulty <= ex.difficulty + skip.max_difficulty_jump else None
+            if not skip.skip_unavailable:
+                return None
+            nxt = self.ctx.catalogue.get(nxt.harder) if nxt.harder else None
+        return None
+
+    def _break_load_steps(self) -> int:
+        """§9: the first week back after a long break is one load step lighter."""
+        mod = self.modifier
+        if mod is None or mod.kind != "return_from_break" or mod.break_band is None:
+            return 0
+        weeks = self.rules.deload.return_after_break.bands[mod.break_band].weeks
+        week = mod.break_week or 0
+        return weeks[week].load_increment_delta if week < len(weeks) else 0
 
     def _history(self, slot_id: str) -> scoring.SlotHistory:
         prev = self.ctx.previous
@@ -350,6 +475,22 @@ class _Run:
         reasons += self._mode_reasons(pick.slot)
         if mod is not None:
             reasons.append(Reason(code=mod.reason_code))
+        # §8 progression from the logs: rep range (ladder rungs), load, target, stall set
+        rx = (
+            pick.prescription
+            if pick.prescription and pick.prescription.exercise.id == ex.id
+            else None
+        )
+        reps = dose.reps
+        load_kg = None
+        state = None
+        if rx is not None:
+            reps = rx.reps or dose.reps
+            load_kg = rx.load_kg
+            state = rx.progression
+            if rx.sets_delta:
+                sets = max(ctx_min_sets(role), sets + rx.sets_delta)
+            reasons += rx.reasons
         return PlanItem(
             block=BLOCK_OF_ROLE[role],
             order=pick.slot_index,
@@ -360,14 +501,16 @@ class _Run:
             dosing_profile=pick.slot.dosing,
             exercise_id=ex.id,
             sets=sets,
-            reps_min=None if seconds else dose.reps.min,
-            reps_max=None if seconds else dose.reps.max,
+            reps_min=None if seconds else reps.min,
+            reps_max=None if seconds else reps.max,
             seconds_min=dose.seconds.min if seconds else None,
             seconds_max=dose.seconds.max if seconds else None,
             rir_min=rir[0],
             rir_max=rir[1],
             rest_sec=dose.rest.min,
+            load_kg=load_kg,
             load_hint=LoadHint(load_type=ex.load, loads_kg=list(loads)) if loads else None,
+            progression=state,
             reasons=_dedupe(reasons),
             candidates=[c for _, c in ranked],
         )
@@ -622,6 +765,11 @@ class _Run:
                     )
                 )
         return lines
+
+
+def _stress(ex: Exercise) -> int:
+    """Total joint stress (§7 pain substitute: "lower joint stress")."""
+    return sum(ex.joint_stress.values())
 
 
 def _band_for(bands, days: int) -> int:

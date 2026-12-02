@@ -6,7 +6,9 @@
 	import { ArrowLeftRight, Info, RotateCcw } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { api } from '../api/client.js';
-	import type { Exercise, PlanItemRead, PlanRead } from '../api/types.js';
+	import type { Exercise, PlanItemRead, PlanRead, PlanSessionRead } from '../api/types.js';
+	import type { Training } from '../training/controller.svelte.js';
+	import { formatClock, setText, type LocalSet } from '../training/logic.js';
 	import { exerciseDetail } from '../exercises/cache.js';
 	import {
 		failed,
@@ -32,7 +34,11 @@
 		planId,
 		compact = false,
 		canSwap = true,
-		onswapped
+		onswapped,
+		training = null,
+		planSession = null,
+		logState = 'none',
+		onedit
 	}: {
 		item: PlanItemRead;
 		index: number;
@@ -40,14 +46,37 @@
 		compact?: boolean;
 		canSwap?: boolean;
 		onswapped?: (plan: PlanRead) => void;
+		/** TASK-010: the training controller and this card's plan session (Today only). */
+		training?: Training | null;
+		planSession?: PlanSessionRead | null;
+		/** active = logging; ready = start the session first; future = its day hasn't come. */
+		logState?: 'active' | 'ready' | 'future' | 'done' | 'none';
+		onedit?: (item: PlanItemRead, set: LocalSet) => void;
 	} = $props();
 
 	const card = $derived(cardModel(item, index));
 	const backId = $derived(`card-back-${item.id}`);
+	const logged = $derived(training ? training.setsOf(item.id) : []);
+	// Finisher rounds get a bar while logging (one segment per round).
+	const segments = $derived(
+		card.isFinisher ? (logState === 'active' ? item.sets : 0) : card.setSegments
+	);
+	const resting = $derived(
+		training?.rest && training.rest.planItemId === item.id ? training.restLeft : null
+	);
 
 	let flipped = $state(false);
 	let swapOpen = $state(false);
-	let selectedLoad = $state<number | null>(null); // local only, nothing is saved yet
+	// The prescribed load is pre-highlighted; after a set, the load just used.
+	let selectedLoad = $state<number | null>(untrack(() => item.load_kg));
+	$effect(() => {
+		const last = logged.at(-1);
+		if (last && last.load_kg !== null) selectedLoad = last.load_kg;
+	});
+
+	function logSet() {
+		if (training && planSession) training.log(item, planSession, selectedLoad);
+	}
 	let detail = $state<Exercise | null>(null);
 	let detailError = $state(false);
 	let infoButton: HTMLButtonElement | undefined = $state();
@@ -160,6 +189,23 @@
 				</div>
 			{/if}
 
+			{#if item.load_kg !== null || item.progression?.target_reps || item.progression?.rung === 'tempo'}
+				<p class="suggest">
+					{#if item.load_kg !== null}{m.card_suggested({ kg: String(item.load_kg) })}{/if}
+					{#if item.progression?.target_reps}
+						{item.load_kg !== null ? ' · ' : ''}{m.card_aim_for({
+							n: String(item.progression.target_reps)
+						})}
+					{/if}
+					{#if item.progression?.rung === 'tempo'}
+						· {m.card_tempo({
+							down: String(item.progression.tempo_eccentric_s ?? 3),
+							pause: String(item.progression.tempo_pause_s ?? 1)
+						})}
+					{/if}
+				</p>
+			{/if}
+
 			{#if card.loads.length}
 				<div class="loads" role="group" aria-label={m.plan_loads()}>
 					{#each card.loads as kg (kg)}
@@ -176,8 +222,14 @@
 
 			<div class="bar-row">
 				<SetBar
-					total={card.setSegments}
-					label={m.card_sets_done({ done: '0', total: String(card.setSegments) })}
+					total={segments}
+					done={logged.length}
+					pending={logged.flatMap((s, i) => (s.status === 'pending' ? [i] : []))}
+					label={m.card_sets_done({ done: String(logged.length), total: String(segments) })}
+					segmentLabel={(i) => m.card_edit_set({ n: String(i + 1) })}
+					onsegment={onedit && logState === 'active'
+						? (i: number) => onedit(item, logged[i])
+						: undefined}
 				/>
 				{#if compact}
 					{#if swapCandidates}
@@ -197,11 +249,48 @@
 				{/if}
 			</div>
 
-			{#if !card.isFinisher}
-				<button type="button" class="log" disabled aria-describedby="log-soon-{item.id}">
-					{m.card_log_set({ n: '1' })}
+			{#if logged.length}
+				<ol class="logged" aria-label={m.card_logged_sets()}>
+					{#each logged as s (s.clientId)}
+						<li class:pending={s.status === 'pending'}>
+							{m.card_set_n({ n: String(s.setIndex) })} · {setText(s)}{#if s.rir !== null}
+								<span class="muted"> · RIR {s.rir === 3 ? '3+' : s.rir}</span>{/if}
+							{#if s.status === 'pending'}<span class="pending-mark">{m.card_pending()}</span>{/if}
+						</li>
+					{/each}
+				</ol>
+			{/if}
+
+			{#if resting !== null && training}
+				<div class="rest" class:over={training.restDone} role="timer" aria-live="off">
+					<span class="rest-label">{m.card_rest()}</span>
+					<span class="rest-clock">{formatClock(resting)}</span>
+					<button type="button" class="rest-btn" onclick={() => training?.moreRest(15)}>
+						+15 s
+					</button>
+					<button type="button" class="rest-btn" onclick={() => training?.skipRest()}>
+						{m.card_rest_skip()}
+					</button>
+				</div>
+			{/if}
+
+			{#if logState === 'active'}
+				<button type="button" class="log live" onclick={logSet}>
+					{card.isFinisher
+						? m.card_log_round({ n: String(logged.length + 1) })
+						: m.card_log_set({ n: String(logged.length + 1) })}
 				</button>
-				<p class="soon" id="log-soon-{item.id}">{m.card_log_soon()}</p>
+			{:else if logState !== 'done' && (!card.isFinisher || logState !== 'none')}
+				<button type="button" class="log" disabled aria-describedby="log-soon-{item.id}">
+					{m.card_log_set({ n: String(logged.length + 1) })}
+				</button>
+				<p class="soon" id="log-soon-{item.id}">
+					{logState === 'future'
+						? m.card_log_future()
+						: logState === 'ready'
+							? m.card_log_start_first()
+							: m.card_log_from_today()}
+				</p>
 			{/if}
 		</article>
 
@@ -433,6 +522,79 @@
 
 	.log:disabled {
 		opacity: 0.35;
+	}
+
+	.log.live:hover {
+		background: var(--accent-hover);
+	}
+
+	.log.live:active {
+		transform: scale(0.99);
+	}
+
+	.suggest {
+		margin: 0;
+		font-size: 13px;
+		color: var(--accent);
+		font-weight: 600;
+	}
+
+	.logged {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		font-size: 13px;
+		color: var(--text-2);
+	}
+
+	.logged li.pending {
+		color: var(--muted);
+	}
+
+	.pending-mark {
+		margin-left: 6px;
+		padding: 0 5px;
+		border: 1px dashed var(--border-strong);
+		border-radius: var(--radius-small);
+		font-size: 11px;
+	}
+
+	/* rest timer on the card (mockup state 3) */
+	.rest {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: 6px 6px 6px 12px;
+		border-radius: var(--radius-control);
+		background: var(--surface-2);
+		transition: background var(--dur-fast) var(--ease);
+	}
+
+	.rest.over {
+		background: var(--accent-soft);
+		outline: 1px solid var(--accent);
+	}
+
+	.rest-label {
+		font-size: 12px;
+		color: var(--muted);
+		text-transform: uppercase;
+		letter-spacing: 0.06em;
+	}
+
+	.rest-clock {
+		flex: 1;
+		font: 700 22px var(--font-display);
+		font-variant-numeric: tabular-nums;
+	}
+
+	.rest-btn {
+		min-height: var(--touch);
+		padding: 0 10px;
+		font-size: 13px;
 	}
 
 	.soon {

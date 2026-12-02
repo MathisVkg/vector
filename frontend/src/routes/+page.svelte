@@ -1,12 +1,27 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { CalendarDays, Moon } from '@lucide/svelte';
+	import { CalendarDays, Mountain, Moon } from '@lucide/svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
-	import type { PlanRead } from '#lib/api/types.js';
+	import type {
+		Activity,
+		PlanItemRead,
+		PlanRead,
+		PlanSessionRead,
+		SetValues
+	} from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
+	import ActivitySheet from '#lib/components/training/ActivitySheet.svelte';
+	import EditSetSheet from '#lib/components/training/EditSetSheet.svelte';
+	import FinishSheet from '#lib/components/training/FinishSheet.svelte';
+	import RestBar from '#lib/components/training/RestBar.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
+	import Toast from '#lib/components/ui/Toast.svelte';
+	import { Training } from '#lib/training/controller.svelte.js';
+	import { setText, summary as finishSummary, type LocalSet } from '#lib/training/logic.js';
 	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
@@ -33,7 +48,96 @@
 	const strip = $derived(plan ? weekStrip(plan, today) : []);
 
 	// Day tapped in the week strip (null = default: today, or the next session on a rest day).
-	let picked = $state<string | null>(null);
+	// A session in progress (page reload) opens on its day.
+	let picked = $state<string | null>(
+		untrack(() => {
+			const s = data.session;
+			const p = data.current.ok ? data.current.data : null;
+			return p?.sessions.find((x) => x.id === s?.plan_session_id)?.date ?? null;
+		})
+	);
+
+	// --- training (TASK-010) ----------------------------------------------------------------
+	const training = new Training(
+		untrack(() => data.session),
+		untrack(() => data.lastLoads)
+	);
+	onDestroy(() => training.dispose());
+
+	type LogState = 'active' | 'ready' | 'future' | 'done' | 'none';
+	function logStateOf(ps: PlanSessionRead): LogState {
+		if (training.isFor(ps.id)) return 'active';
+		const finishedHere =
+			training.session?.plan_session_id === ps.id && training.session.status === 'completed';
+		if (finishedHere || ps.log_status === 'completed') return 'done';
+		if (!plan || plan.status !== 'active') return 'none';
+		if (ps.date > today) return 'future';
+		return 'ready';
+	}
+
+	const trainingSession = $derived(
+		plan?.sessions.find((x) => x.id === training.session?.plan_session_id) ?? null
+	);
+
+	async function startSession(ps: PlanSessionRead) {
+		await training.start(ps.id);
+		if (training.isFor(ps.id)) picked = ps.date;
+	}
+
+	// edit a logged set (tap a filled segment)
+	let editOpen = $state(false);
+	let editItem = $state<PlanItemRead | null>(null);
+	let editing = $state<LocalSet | null>(null);
+	function saveEdit(values: SetValues) {
+		if (editing) void training.edit(editing.clientId, values);
+	}
+	function openEdit(item: PlanItemRead, set: LocalSet) {
+		editItem = item;
+		editing = set;
+		editOpen = true;
+	}
+
+	// finish
+	let finishOpen = $state(false);
+	let toast = $state<string | null>(null);
+	const finishInfo = $derived(
+		trainingSession && training.session
+			? finishSummary(
+					trainingSession,
+					training.sets,
+					Date.parse(training.session.started_at),
+					training.now
+				)
+			: null
+	);
+	function openFinish() {
+		training.now = Date.now();
+		finishOpen = true;
+	}
+	async function finish(body: { effort: number | null; note: string | null; pain: string[] }) {
+		const done = await training.finish(body);
+		if (done) {
+			finishOpen = false;
+			toast = m.session_saved({ n: String(done.sets.length) });
+			await invalidate('app:plans');
+		}
+	}
+
+	// undo toast: "Set 2 logged · 15.65 kg × 10 · Undo"
+	let undoMessage = $state<string | null>(null);
+	$effect(() => {
+		const u = training.undo;
+		undoMessage = u ? m.undo_set_logged({ n: String(u.index), text: setText(u.values) }) : null;
+	});
+
+	// activities (§7): "Log activity", marks in the week strip
+	let activityOpen = $state(false);
+	let activities = $state<Activity[]>(untrack(() => data.activities));
+	const activityDays = $derived(new Set(activities.map((a) => a.date)));
+	function activityAdded(a: Activity) {
+		activities = [...activities, a];
+		toast = m.activity_saved({ sport: label('sport', a.sport) });
+	}
 	const sel = $derived(plan ? selection(plan, today, picked) : null);
 	const shown = $derived(sel?.session ?? null);
 
@@ -104,8 +208,10 @@
 			</div>
 			<div class="hero-actions">
 				<Button href={resolve('/plan/[id]', { id: String(plan.id) })}>{m.today_week_view()}</Button>
-				<Button variant="primary" disabled aria-describedby="start-soon">{m.today_start()}</Button>
-				<p id="start-soon" class="soon">{m.card_log_soon()}</p>
+				<Button onclick={() => (activityOpen = true)}>
+					<Mountain aria-hidden="true" />{m.activity_log()}
+				</Button>
+				{@render sessionAction(s)}
 			</div>
 		</section>
 	{:else}
@@ -125,6 +231,9 @@
 				<Button href={resolve('/plan/[id]', { id: String(plan.id) })}>
 					<Moon aria-hidden="true" size={16} />{m.today_week_view()}
 				</Button>
+				<Button onclick={() => (activityOpen = true)}>
+					<Mountain aria-hidden="true" />{m.activity_log()}
+				</Button>
 			</div>
 		</section>
 	{/if}
@@ -143,9 +252,11 @@
 				>
 					<span class="dow" aria-hidden="true">{label('weekday', d.weekday)}</span>
 					<span class="tpl" aria-hidden="true">{d.template ?? '–'}</span>
+					{#if activityDays.has(d.date)}<span class="act" aria-hidden="true"></span>{/if}
 					<span class="visually-hidden">
 						{shortDay(d.date, d.weekday)} ·
 						{d.template ? m.plan_session({ name: d.template }) : m.today_rest()}
+						{activityDays.has(d.date) ? ' · ' + m.activity_day() : ''}
 					</span>
 				</button>
 			</li>
@@ -157,6 +268,7 @@
 		<section class="work" aria-labelledby="work-title">
 			<div class="work-head">
 				<h2 id="work-title" aria-live="polite">{workTitle}</h2>
+				{#if sel?.mode !== 'today'}{@render sessionAction(shown)}{/if}
 				{#if wide.current}
 					<span class="muted small">
 						{m.today_warmup_cooldown({
@@ -170,7 +282,16 @@
 				<ol class="rail" aria-label={workTitle}>
 					{#each items as item, i (item.id)}
 						<li>
-							<ExerciseCard {item} index={i} planId={plan.id} onswapped={onSwapped} />
+							<ExerciseCard
+								{item}
+								index={i}
+								planId={plan.id}
+								onswapped={onSwapped}
+								{training}
+								planSession={shown}
+								logState={logStateOf(shown)}
+								onedit={openEdit}
+							/>
 						</li>
 					{/each}
 				</ol>
@@ -179,11 +300,27 @@
 				<ol class="stack-list" aria-label={workTitle}>
 					{#each items as item, i (item.id)}
 						<li>
-							<ExerciseCard {item} index={i} planId={plan.id} compact onswapped={onSwapped} />
+							<ExerciseCard
+								{item}
+								index={i}
+								planId={plan.id}
+								compact
+								onswapped={onSwapped}
+								{training}
+								planSession={shown}
+								logState={logStateOf(shown)}
+								onedit={openEdit}
+							/>
 						</li>
 					{/each}
 				</ol>
 				<div class="slim">{m.plan_block_cooldown()} · {fixedMinutes('cooldown')} min</div>
+			{/if}
+			{#if training.isFor(shown.id)}
+				<div class="finish-row">
+					<Button variant="primary" onclick={openFinish}>{m.session_finish()}</Button>
+					<Button variant="ghost" onclick={() => training.abandon()}>{m.session_abandon()}</Button>
+				</div>
 			{/if}
 		</section>
 	{:else}
@@ -192,7 +329,63 @@
 			<Button variant="primary" href={resolve('/plan')}>{m.plan_next_week()}</Button>
 		</section>
 	{/if}
+
+	{#if training.error}<p class="form-error" role="alert">{training.error}</p>{/if}
+
+	{#if training.active}
+		<RestBar {training} onfinish={openFinish} />
+	{/if}
+	<EditSetSheet
+		bind:open={editOpen}
+		item={editItem}
+		set={editing}
+		onsave={saveEdit}
+		onremove={() => editing && training.remove(editing.clientId)}
+	/>
+	{#if finishInfo}
+		<FinishSheet
+			bind:open={finishOpen}
+			summary={finishInfo}
+			consent={data.consent}
+			busy={training.busy}
+			onfinish={finish}
+		/>
+	{/if}
+	<ActivitySheet bind:open={activityOpen} {today} onadded={activityAdded} />
 {/if}
+
+<Toast bind:message={undoMessage} duration={6000}>
+	{#snippet action()}
+		<button type="button" class="undo" onclick={() => training.undoLast()}>{m.undo()}</button>
+	{/snippet}
+</Toast>
+<Toast bind:message={toast} />
+
+{#snippet sessionAction(ps: PlanSessionRead | null)}
+	{#if ps}
+		{@const st = logStateOf(ps)}
+		{#if st === 'active'}
+			<Button variant="primary" onclick={openFinish}>{m.session_finish()}</Button>
+		{:else if st === 'ready'}
+			{#if training.active}
+				<Button
+					onclick={() => (picked = trainingSession?.date ?? picked)}
+					disabled={!trainingSession}
+				>
+					{m.session_back_to_current()}
+				</Button>
+			{:else}
+				<Button variant="primary" disabled={training.busy} onclick={() => startSession(ps)}>
+					{ps.date === today ? m.today_start() : m.session_log_past()}
+				</Button>
+			{/if}
+		{:else if st === 'done'}
+			<span class="badge ok">{m.session_done()}</span>
+		{:else if st === 'future'}
+			<span class="muted small">{m.card_log_future()}</span>
+		{/if}
+	{/if}
+{/snippet}
 
 <style>
 	.hero {
@@ -352,6 +545,38 @@
 
 	.work-head h2 {
 		margin: 0;
+		flex: 1;
+	}
+
+	.finish-row {
+		display: flex;
+		gap: var(--space-3);
+		justify-content: center;
+		padding: var(--space-3) 0 var(--space-6);
+	}
+
+	.undo {
+		min-height: 36px;
+		padding: 0 12px;
+		background: none;
+		border: none;
+		color: var(--accent);
+		font-weight: 700;
+	}
+
+	.strip button {
+		position: relative;
+	}
+
+	/* activity day (§7): a small dot in the corner */
+	.act {
+		position: absolute;
+		top: 6px;
+		right: 8px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--warn);
 	}
 
 	.rail {

@@ -15,6 +15,7 @@ from app.validator.rules_math import (
     LOADED,
     RuleContext,
     achievable_loads,
+    allowed_reps,
     dose_for,
     exclusion,
     rir_range,
@@ -261,8 +262,16 @@ def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                     dose.seconds.max,
                 ):
                     v("seconds do not match the dose")
-            elif dose.reps is None or (it.reps_min, it.reps_max) != (dose.reps.min, dose.reps.max):
-                v("reps do not match the dose")
+            else:
+                reps = allowed_reps(ctx.rules, dose, it)  # §8.2: extended on ladder rungs 1–2
+                if reps is None or (it.reps_min, it.reps_max) != (reps.min, reps.max):
+                    v("reps do not match the dose")
+                elif (
+                    it.progression
+                    and it.progression.target_reps is not None
+                    and not (reps.min <= it.progression.target_reps <= reps.max)
+                ):
+                    v(f"target {it.progression.target_reps} reps outside {reps.min}-{reps.max}")
             rir = rir_range(dose, plan.modifier)
             if (
                 it.rir_min is None

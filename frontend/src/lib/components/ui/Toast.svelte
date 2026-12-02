@@ -35,7 +35,7 @@
 		position: fixed;
 		left: 0;
 		right: 0;
-		bottom: calc(var(--tabbar-offset, 0px) + var(--space-4));
+		bottom: calc(var(--tabbar-offset, 0px) + var(--restbar-lift, 0px) + var(--space-4));
 		display: flex;
 		justify-content: center;
 		pointer-events: none;

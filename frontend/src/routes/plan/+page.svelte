@@ -1,6 +1,11 @@
 <script lang="ts">
+	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { CalendarDays, ChevronRight } from '@lucide/svelte';
+	import { CalendarDays, ChevronRight, History, Mountain, Trash2 } from '@lucide/svelte';
+	import type { PlanListItem } from '#lib/api/types.js';
+	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
+	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import { suggestClimbingMode } from '#lib/plans/delete.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import GenerateForm from '#lib/components/plan/GenerateForm.svelte';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
@@ -22,6 +27,18 @@
 	const rules = $derived(data.rules.ok ? data.rules.data : null);
 	const profile = $derived(data.me.ok ? data.me.data.profile : null);
 	const today = localIsoDate(new Date());
+
+	// §7: never switched automatically, only suggested
+	const suggestClimbing = $derived(
+		suggestClimbingMode(profile?.goal_mode ?? null, data.activities, today)
+	);
+
+	let deleting = $state<PlanListItem | null>(null);
+	let deleteOpen = $state(false);
+	function askDelete(p: PlanListItem) {
+		deleting = p;
+		deleteOpen = true;
+	}
 </script>
 
 {#snippet planNext()}
@@ -29,6 +46,17 @@
 		{m.plan_next_week()}
 	</Button>
 {/snippet}
+
+{#if suggestClimbing}
+	<aside class="suggest" aria-label={m.climbing_suggest_title()}>
+		<Mountain aria-hidden="true" />
+		<div>
+			<strong>{m.climbing_suggest_title()}</strong>
+			<p>{m.climbing_suggest_text()}</p>
+		</div>
+		<Button href={resolve('/profile')}>{m.climbing_suggest_action()}</Button>
+	</aside>
+{/if}
 
 {#if current}
 	<PlanHeader plan={current}>
@@ -58,7 +86,12 @@
 {/if}
 
 <section class="plans">
-	<h2>{m.plan_list()}</h2>
+	<div class="plans-head">
+		<h2>{m.plan_list()}</h2>
+		<Button variant="ghost" href={resolve('/history')}>
+			<History aria-hidden="true" />{m.history_title()}
+		</Button>
+	</div>
 	{#if !data.plans.ok}
 		<ErrorBox error={data.plans.error} />
 	{:else if data.plans.data.length === 0}
@@ -66,7 +99,7 @@
 	{:else}
 		<ul>
 			{#each data.plans.data as p (p.id)}
-				<li>
+				<li class="plan-row">
 					<a href={resolve('/plan/[id]', { id: String(p.id) })}>
 						<span class="when">{m.plan_week_of({ date: p.week_start })}</span>
 						<Badge
@@ -75,8 +108,17 @@
 							{label('plan_status', p.status)}
 						</Badge>
 						<span class="muted small meta">{modeLabel(p.goal_mode)} · {p.sessions}×</span>
+						{#if p.logged_sessions}
+							<span class="muted small">{m.plan_logged({ n: String(p.logged_sessions) })}</span>
+						{/if}
 						<ChevronRight aria-hidden="true" class="chev" />
 					</a>
+					<IconButton
+						label={m.plan_delete_named({ date: p.week_start })}
+						onclick={() => askDelete(p)}
+					>
+						<Trash2 aria-hidden="true" />
+					</IconButton>
 				</li>
 			{/each}
 		</ul>
@@ -86,13 +128,66 @@
 {#if !data.rules.ok}<ErrorBox error={data.rules.error} />{/if}
 {#if rules}
 	<Sheet bind:open={generating} title={m.plan_generate()}>
-		<GenerateForm {rules} {profile} ondone={() => (generating = false)} />
+		<GenerateForm
+			{rules}
+			{profile}
+			lastSession={data.lastSession}
+			ondone={() => (generating = false)}
+		/>
 	</Sheet>
 {/if}
+
+<DeletePlanSheet bind:open={deleteOpen} plan={deleting} ondeleted={() => invalidate('app:plans')} />
 
 <style>
 	.plans {
 		margin-top: var(--space-6);
+	}
+
+	.plans-head {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-3);
+	}
+
+	.plan-row {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+	}
+
+	.plan-row a {
+		flex: 1;
+	}
+
+	.suggest {
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		flex-wrap: wrap;
+		padding: var(--space-3) var(--space-4);
+		margin-bottom: var(--space-4);
+		border-radius: var(--radius-card);
+		border: 1px solid var(--accent);
+		background: var(--accent-soft);
+	}
+
+	.suggest div {
+		flex: 1;
+		min-width: 12rem;
+	}
+
+	.suggest p {
+		margin: 2px 0 0;
+		color: var(--text-2);
+		font-size: 14px;
+	}
+
+	.suggest :global(svg) {
+		width: 20px;
+		height: 20px;
+		color: var(--accent);
 	}
 
 	.plans ul {

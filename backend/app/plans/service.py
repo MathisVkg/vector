@@ -5,7 +5,7 @@ Every plan that reaches the database has passed the validator (`validate_plan`).
 
 import uuid
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -21,11 +21,20 @@ from app.planner.base import (
     default_week_start,
 )
 from app.planner.rule_planner import RulePlanner
-from app.plans.schema import Capabilities, LoadHint, PlanDraft, PlanItem, PlanWarning, Reason
+from app.plans.schema import (
+    WEEKDAYS,
+    Capabilities,
+    LoadHint,
+    PlanDraft,
+    PlanItem,
+    PlanWarning,
+    Reason,
+)
 from app.plans.store import previous_plans
 from app.profiles.setups import Item, setup_capabilities
 from app.profiles.tables import EquipmentSetup, Profile, SetupItem, UserExercisePref, UserLimitation
 from app.rules.models import GoalMode, Level, RuleSet
+from app.tracking.history import pain_flagged, training_log
 from app.validator import Violation, context_for, validate_plan
 from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
 
@@ -120,6 +129,24 @@ async def build_context(
             select(UserExercisePref).where(UserExercisePref.user_id == user_id)
         )
     }
+    # Completed session logs (§8 progression, §9 breaks, §8.4 effort) and climbing days around
+    # the week (§7: the day before the week up to the day after it).
+    log = await training_log(
+        session,
+        user_id,
+        week_start,
+        (week_start - timedelta(days=1), week_start + timedelta(days=7)),
+    )
+    days_since = options.days_since_last_session
+    if days_since is None and log.last_session_date is not None:
+        first_day = week_start + timedelta(days=WEEKDAYS.index(days[0]))
+        days_since = max(0, (first_day - log.last_session_date).days)
+    # §7 pain flags are health data: only with consent.
+    pain = frozenset()
+    if profile.health_consent_at is not None:
+        pain = await pain_flagged(
+            session, user_id, week_start, rules.recovery.pain_flag.exclude_days
+        )
     return PlanContext(
         rules=rules,
         catalogue=catalogue,
@@ -130,13 +157,15 @@ async def build_context(
             sessions_per_week=spw,
             max_session_min=minutes,
             days=days,
-            days_since_last_session=options.days_since_last_session,
+            days_since_last_session=days_since,
         ),
         capabilities=caps,
         setup_id=setup_id,
         limitations=limitations,
         prefs=prefs,
         previous=await previous_plans(session, user_id, week_start),
+        pain_flagged=pain,
+        log=log,
     )
 
 
@@ -153,7 +182,20 @@ def generate(ctx: PlanContext) -> PlanDraft:
 
 # --- swap ---------------------------------------------------------------------------------
 
-DROP_ON_SWAP = {"continuity_block", "variety_rotation", "joint_friendly", "volume_limit"}
+DROP_ON_SWAP = {
+    "continuity_block",
+    "variety_rotation",
+    "joint_friendly",
+    "volume_limit",
+    # §8: the new exercise has no logs yet (its load and ladder rung start over)
+    "progression_load_up",
+    "progression_reps",
+    "progression_range_extended",
+    "progression_tempo",
+    "progression_ladder",
+    "load_down",
+    "pain_substitute",
+}
 
 
 class SwapRefused(Exception):
@@ -234,6 +276,7 @@ def _redo(item: PlanItem, ex, dose, ctx, candidate: bool) -> PlanItem:
     loads = achievable_loads(ctx.capabilities, ex.load)
     update["load_hint"] = LoadHint(load_type=ex.load, loads_kg=list(loads)) if loads else None
     update["load_kg"] = None
+    update["progression"] = None  # base rep range again (set above from the dose)
     reasons = [r for r in item.reasons if r.code not in DROP_ON_SWAP]
     reasons.append(Reason(code="user_swap"))
     update["reasons"] = reasons

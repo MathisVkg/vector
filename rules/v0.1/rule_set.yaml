@@ -1,7 +1,7 @@
 # rule_set.yaml – training rules v0.1, general settings
 # Source: docs/training-rules-v0.1.md, header + §1 (inputs) + §13 (out of scope)
 
-version: 0.1.0
+version: 0.1.1
 status: reviewed          # spec header
 reviewed_on: 2026-11-29   # spec header / §15
 

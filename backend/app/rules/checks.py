@@ -546,6 +546,7 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
     ]
     refs += [
         ("recovery.yaml", "climbing_day.reason_code", r.recovery.climbing_day.reason_code),
+        ("recovery.yaml", "pain_flag.reason_code", r.recovery.pain_flag.reason_code),
         ("deload.yaml", "scheduled.reason_code", r.deload.scheduled.reason_code),
         ("deload.yaml", "reactive.reason_code", r.deload.reactive.reason_code),
         (

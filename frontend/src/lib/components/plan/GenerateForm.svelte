@@ -13,6 +13,7 @@
 		generateBody,
 		isMonday,
 		layoutDays,
+		daysSince,
 		type GenerateForm
 	} from '../../plans/form.js';
 	import { WEEKDAYS } from '../../plans/view.js';
@@ -23,11 +24,14 @@
 		rules,
 		profile,
 		weekStart,
+		lastSession = null,
 		ondone
 	}: {
 		rules: RulesContent;
 		profile: Profile | null;
 		weekStart?: string;
+		/** Date of the last completed session (TASK-010): pre-fills "days since". */
+		lastSession?: string | null;
 		ondone?: () => void;
 	} = $props();
 
@@ -40,11 +44,23 @@
 			goalMode: profile?.goal_mode ?? 'general_fitness',
 			days: layoutDays(rules.templates.weekly_layouts, sessions),
 			daysSince: '',
-			unknownBreak: true
+			unknownBreak: lastSession === null // "I don't know" only without any log
 		};
 	}
 
 	let form = $state<GenerateForm>(initial());
+
+	// Days since the last session = the first training day of the planned week minus the last
+	// completed session; follows the week and days until the user types a number.
+	let sinceEdited = $state(false);
+	$effect(() => {
+		if (lastSession === null || sinceEdited) return;
+		const n = daysSince(lastSession, form.weekStart, form.days);
+		if (n !== null) {
+			form.daysSince = String(n);
+			form.unknownBreak = false;
+		}
+	});
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
@@ -223,6 +239,7 @@
 				placeholder="3"
 				aria-label={m.plan_days_since()}
 				bind:value={form.daysSince}
+				oninput={() => (sinceEdited = true)}
 			/>
 		{/if}
 		<small class="muted">{m.plan_days_since_help()}</small>
