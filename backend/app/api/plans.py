@@ -429,18 +429,23 @@ async def explain_item(
     )
     if irow is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="item not found")
+    prompt = load_prompt(explain_llm.FEATURE)
+    cached = None
     if irow.explanation:
-        return ExplainRead(text=irow.explanation, source="llm", model=irow.explanation_model)
+        cached = ExplainRead(text=irow.explanation, source="llm", model=irow.explanation_model)
+        if irow.explanation_prompt_version == prompt.version:
+            return cached
+        # Written with an older prompt: regenerate, but keep the old text until a new one is
+        # accepted (it is returned when the assistant is off or its new text fails a check).
     rules, cat = get_rules(), get_catalogue()
     item = store.row_item(irow)
-    template = explain_llm.template_text(item, rules)
+    fallback = cached or ExplainRead(text=explain_llm.template_text(item, rules), source="template")
     ex = cat.get(item.exercise_id)
     if ex is None or not llm_client.configured():
-        return ExplainRead(text=template, source="template")
+        return fallback
     facts = explain_llm.build_facts(
         item, ex, rules, str(plan.inputs.get("goal_mode", "")), str(plan.inputs.get("level", ""))
     )
-    prompt = load_prompt(explain_llm.FEATURE)
     result = await llm_client.call(
         feature=explain_llm.FEATURE,
         prompt=prompt,
@@ -452,7 +457,7 @@ async def explain_item(
         check=lambda v: explain_llm.check_text(v.text, ex.name, cat),
     )
     if result.value is None:
-        return ExplainRead(text=template, source="template")
+        return fallback
     irow.explanation = result.value.text.strip()
     irow.explanation_model = result.model
     irow.explanation_prompt_version = prompt.version

@@ -647,5 +647,8 @@
 	"llm_call_fallback": "Fallback",
 	"llm_feature_parse_request": "Describe your week",
 	"llm_feature_explain_item": "Why this one",
-	"llm_call_latency": "Latency"
+	"llm_call_latency": "Latency",
+	"parse_note_sessions_range_one": "{value} session a week isn’t possible: pick {min} to {max}.",
+	"parse_note_minutes_range_one": "{value} minute isn’t possible: pick {min} to {max} minutes.",
+	"parse_note_days_count_one": "{count} day was listed for {sessions} sessions: pick the days in the form."
 }

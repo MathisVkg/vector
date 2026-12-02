@@ -81,9 +81,55 @@ MESSAGES = {
 }
 
 
+# Singular forms ("1 session a week …"), used when the named parameter is 1. The UI does the same
+# with its `parse_note_<code>_one` keys.
+PLURAL_PARAM = {"sessions_range": "value", "minutes_range": "value", "days_count": "count"}
+MESSAGES_ONE = {
+    "sessions_range": "{value} session a week isn't possible: pick {min} to {max}.",
+    "minutes_range": "{value} minute isn't possible: pick {min} to {max} minutes.",
+    "days_count": "{count} day was listed for {sessions} sessions: pick the days in the form.",
+}
+
+
 def note(code: str, **params: object) -> ParseNote:
     p = {k: str(v) for k, v in params.items()}
-    return ParseNote(code=code, params=p, message=MESSAGES[code].format(**p))
+    one = code in PLURAL_PARAM and p.get(PLURAL_PARAM[code]) == "1"
+    template = MESSAGES_ONE[code] if one else MESSAGES[code]
+    return ParseNote(code=code, params=p, message=template.format(**p))
+
+
+# --- safety net: the text must support what the model returned (independent of the prompt) -----
+
+DAY_WORDS = {
+    "mon": r"mon(day)?s?",
+    "tue": r"tue(s|sday)?s?",
+    "wed": r"wed(s|nesday)?s?",
+    "thu": r"thu(r|rs|rsday)?s?",
+    "fri": r"fri(day)?s?",
+    "sat": r"sat(urday)?s?",
+    "sun": r"sun(day)?s?",
+}
+TRAINING_WORDS = re.compile(
+    r"(?<![a-z])(train(s|ed|ing)?|work(s|ed|ing)?[\s-]?outs?|sessions?|gym|exercis(e|es|ed|ing))"
+    r"(?![a-z])|(days?|weeks?|months?)\s+since",
+    re.IGNORECASE,
+)
+
+
+def day_named(text: str, day: str) -> bool:
+    """The weekday (full name or abbreviation) appears as a word in the user's text."""
+    return re.search(rf"(?<![a-z]){DAY_WORDS[day]}(?![a-z])", text, re.IGNORECASE) is not None
+
+
+def supported_by_text(parsed: ParsedRequest, text: str) -> ParsedRequest:
+    """Drop `days` unless every returned day is named in the text, and `days_since_last_session`
+    unless the text talks about training. A dropped field gets no note: it is simply not filled."""
+    update: dict = {}
+    if parsed.days and not all(day_named(text, d) for d in parsed.days):
+        update["days"] = []
+    if parsed.days_since_last_session is not None and not TRAINING_WORDS.search(text):
+        update["days_since_last_session"] = None
+    return parsed.model_copy(update=update) if update else parsed
 
 
 def _day_list(days: list[str]) -> str:
@@ -97,8 +143,13 @@ def _body_part(text: str) -> str:
     return re.sub(r"\s+", " ", clean)[:30]
 
 
-def validate_parsed(parsed: ParsedRequest, rules: RuleSet) -> tuple[ParsedOptions, list[ParseNote]]:
-    """Check every field like `/plans/generate`; drop invalid ones with a note."""
+def validate_parsed(
+    parsed: ParsedRequest, rules: RuleSet, text: str | None = None
+) -> tuple[ParsedOptions, list[ParseNote]]:
+    """Check every field like `/plans/generate`; drop invalid ones with a note. With the user's
+    `text`, fields the text doesn't support are dropped first (`supported_by_text`)."""
+    if text is not None:
+        parsed = supported_by_text(parsed, text)
     inputs = rules.rule_set.inputs
     opts = ParsedOptions()
     notes: list[ParseNote] = []
@@ -188,5 +239,5 @@ async def parse_request(
     )  # fmt: skip
     if result.value is None:
         return ParseResult(options=ParsedOptions(), notes=[], source="unavailable")
-    options, notes = validate_parsed(result.value, rules)
+    options, notes = validate_parsed(result.value, rules, text)
     return ParseResult(options=options, notes=notes, source="llm")

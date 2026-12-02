@@ -6,7 +6,7 @@
 	import { ApiError, api } from '../../api/client.js';
 	import type { ParseNote, Profile, RulesContent, Weekday } from '../../api/types.js';
 	import { label, labelWith, modeLabel } from '../../i18n.js';
-	import { applyParsed, type FormField } from '../../plans/parse.js';
+	import { applyParsed, noteKey, type FormField } from '../../plans/parse.js';
 	import { m } from '../../paraglide/messages.js';
 	import {
 		defaultWeekStart,
@@ -84,7 +84,7 @@
 	}
 
 	function noteText(n: ParseNote): string {
-		return labelWith('parse_note', n.code, n.params) ?? n.message;
+		return labelWith('parse_note', noteKey(n), n.params) ?? n.message;
 	}
 
 	function range(min: number, max: number, step = 1): number[] {

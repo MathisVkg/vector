@@ -26,6 +26,7 @@ BLOCKLIST = (
     "injur", "diagnos", "cure", "heal", "pain-free", "guarantee", "doctor", "medical", "rehab",
     "treat",
 )  # fmt: skip
+WRONG_VOICE = re.compile(r"\b(you|i)\s+(chose|picked|selected)\b", re.IGNORECASE)
 PROTECTED_JOINT = "Chosen to be easy on a joint you protect."
 
 
@@ -142,6 +143,9 @@ def check_text(text: str, item_name: str, catalogue: Catalogue) -> str | None:
     for word in BLOCKLIST:
         if word in lower:
             return f"blocked word {word!r}"
+    # The app chose the exercise: not the user, not the model.
+    if m := WRONG_VOICE.search(stripped):
+        return f"wrong voice {m.group(0)!r}"
     # Exercise names: the item's own name is allowed; no other catalogue name may appear.
     rest = re.sub(re.escape(item_name), " ", stripped, flags=re.IGNORECASE)
     names = tuple(sorted({e.name for e in catalogue.exercises} - {item_name}))

@@ -1,6 +1,19 @@
 // "Describe your week" -> pre-fill the generate form (pure). The user still presses Generate.
 
-import type { ParsedOptions } from '../api/types.js';
+import type { ParseNote, ParsedOptions } from '../api/types.js';
+
+/** Notes whose text depends on a count, and the parameter holding it. */
+const PLURAL_PARAM: Record<string, string> = {
+	sessions_range: 'value',
+	minutes_range: 'value',
+	days_count: 'count'
+};
+
+/** Message key suffix for a note: `<code>_one` when its count is 1 ("1 session a week…"). */
+export function noteKey(note: ParseNote): string {
+	const param = PLURAL_PARAM[note.code];
+	return param && note.params[param] === '1' ? `${note.code}_one` : note.code;
+}
 import { layoutDays, sortDays, type GenerateForm } from './form.js';
 
 export type FormField = 'sessions' | 'minutes' | 'goalMode' | 'days' | 'daysSince';
