@@ -25,7 +25,26 @@ MAX_SENTENCES = 3
 BLOCKLIST = (
     "injur", "diagnos", "cure", "heal", "pain-free", "guarantee", "doctor", "medical", "rehab",
     "treat",
+    # TASK-012 (H3): the app's internal words never reach the user
+    "volume cap", "validator", "repair", "schema",
 )  # fmt: skip
+# "heal" is a stem (heals, healing) but not "health": "shoulder health" is a plan focus (TASK-012)
+_ALLOWED_AFTER = {"heal": "th"}
+
+
+def blocked_word(lower: str) -> str | None:
+    """The first BLOCKLIST entry in the lower-cased text, or None."""
+    for word in BLOCKLIST:
+        start = lower.find(word)
+        while start != -1:
+            after = _ALLOWED_AFTER.get(word)
+            end = start + len(word)
+            if not after or lower[end : end + len(after)] != after:
+                return word
+            start = lower.find(word, end)
+    return None
+
+
 WRONG_VOICE = re.compile(r"\b(you|i)\s+(chose|picked|selected)\b", re.IGNORECASE)
 PROTECTED_JOINT = "Chosen to be easy on a joint you protect."
 
@@ -140,9 +159,8 @@ def check_text(text: str, item_name: str, catalogue: Catalogue) -> str | None:
     if re.search(r"\d", stripped):
         return "contains a digit"
     lower = stripped.lower()
-    for word in BLOCKLIST:
-        if word in lower:
-            return f"blocked word {word!r}"
+    if word := blocked_word(lower):
+        return f"blocked word {word!r}"
     # The app chose the exercise: not the user, not the model.
     if m := WRONG_VOICE.search(stripped):
         return f"wrong voice {m.group(0)!r}"

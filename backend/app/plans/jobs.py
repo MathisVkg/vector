@@ -5,14 +5,17 @@ queued / running job per user; the last 50 jobs per user are kept. A job keeps r
 the client leaves; the steps and the result are stored on the job row.
 
 Kinds:
-- block_start      a 4-week block: outline + week 1 (a draft plan)
+- strategy         the goal → a plan strategy for the review card (TASK-012)
+- block_start      a 4-week block: outline + week 1 (a draft plan); planner `strategist`
+                   (the RulePlanner builds the weeks from the confirmed strategy) or `llm`
 - block_next_week  the next week of a block, from the outline and last week's logs
-- compare          a RulePlanner draft and an LLMPlanner draft for the same week
+- compare          up to three drafts for the same week: rules, strategist, assistant (LLM)
 """
 
 import asyncio
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -21,10 +24,22 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_sessionmaker
 from app.exercises import get_catalogue
-from app.planner.base import InvalidRequest, PlanRejected
+from app.llm_gateway.prompts import load_prompt
+from app.planner.base import InvalidRequest, PlanRejected, WeekFocus
 from app.planner.llm_planner import LLMPlanner, WeekResult, meta_json, planner_model
+from app.planner.strategy import FormValues, PlanStrategy, apply_choices, default_strategy
+from app.planner.strategy_call import ask_strategy, checks_for
 from app.plans import store
-from app.plans.service import GenerateOptions, PlanInvalid, build_context, generate
+from app.plans.service import (
+    GenerateOptions,
+    PlanInvalid,
+    build_context,
+    form_values,
+    generate,
+    generate_strategist,
+    strategy_request,
+    with_strategy,
+)
 from app.plans.tables import Plan, PlanBlock, PlanItemRow, PlannerJob, PlanSessionRow
 from app.profiles.tables import Profile, User
 from app.profiles.users import default_profile
@@ -153,7 +168,7 @@ async def run_job(job_id: int) -> None:
     steps = Steps(job_id)
     try:
         runner = {"block_start": _block_start, "block_next_week": _block_next_week,
-                  "compare": _compare}[kind]  # fmt: skip
+                  "compare": _compare, "strategy": _strategy}[kind]  # fmt: skip
         result = await runner(user_id, request, steps)
         await steps("done", "done", None)
         await _finish(job_id, "done", result, None)
@@ -183,6 +198,7 @@ def options_from(request: dict[str, Any]) -> GenerateOptions:
         goal_mode=request.get("goal_mode"),
         days=tuple(request["days"]) if request.get("days") else None,
         days_since_last_session=None if since in (None, "unknown") else int(since),
+        skip_break_rule=bool(request.get("test_skip_break")),
     )
 
 
@@ -196,6 +212,76 @@ async def _context(user_id: uuid.UUID, request: dict[str, Any]):
         )
         await s.rollback()
     return ctx
+
+
+async def _form(user_id: uuid.UUID, request: dict[str, Any]) -> FormValues:
+    async with get_async_sessionmaker()() as s:
+        user = await s.get(User, user_id)
+        profile = await s.get(Profile, user_id) or default_profile(user)
+        form = form_values(profile, options_from(request), get_rules())
+        await s.rollback()
+    return form
+
+
+async def _strategy_for(
+    user_id: uuid.UUID, request: dict[str, Any], steps: "Steps", goal: str
+) -> tuple[PlanStrategy, dict[str, Any]]:
+    """The confirmed strategy of the request (checked again), or a new one from the goal."""
+    form = await _form(user_id, request)
+    ctx = await _context(user_id, request)
+    if request.get("strategy"):
+        strategy = apply_choices(PlanStrategy.model_validate(request["strategy"]), form,
+                                 checks_for(ctx))  # fmt: skip
+        return strategy, {"confirmed": True}
+    if not goal.strip():
+        return default_strategy(form), {"default": True}
+    await steps("strategy", "running", None)
+    strategy, meta = await ask_strategy(ctx, form, goal, user_id)
+    await steps("strategy", "done" if not strategy.fallback else "failed",
+                "; ".join(strategy.notes[:2]) or None)  # fmt: skip
+    return strategy, meta
+
+
+async def _strategy_context(
+    user_id: uuid.UUID, request: dict[str, Any], strategy: PlanStrategy, week_focus=None
+):
+    options = strategy_request(options_from(request), strategy)
+    async with get_async_sessionmaker()() as s:
+        user = await s.get(User, user_id)
+        profile = await s.get(Profile, user_id) or default_profile(user)
+        ctx = await build_context(
+            s, user_id, profile, options, get_rules(), get_catalogue(), date.today()
+        )
+        await s.rollback()
+    return with_strategy(ctx, strategy, week_focus)
+
+
+def week_focus(outline: dict, n: int, strategy: PlanStrategy) -> WeekFocus:
+    weeks = outline.get("weeks") or []
+    w = weeks[n - 1] if 0 < n <= len(weeks) else {}
+    preset = w.get("emphasis")
+    return WeekFocus(
+        volume_level=w.get("volume_level", "normal"),
+        deload=bool(w.get("deload")),
+        preset=preset if preset in strategy.emphasis else None,
+    )
+
+
+def _strategist_week(ctx) -> WeekResult:
+    draft, meta = generate_strategist(ctx)
+    meta["strategy"] = ctx.strategy.model_dump(mode="json")
+    return WeekResult(draft=draft, meta=meta)
+
+
+async def _strategy(user_id: uuid.UUID, request: dict, steps: "Steps") -> dict:
+    """The review card's strategy (nothing is planned yet)."""
+    strategy, meta = await _strategy_for(user_id, {**request, "strategy": None}, steps,
+                                         request.get("goal") or "")  # fmt: skip
+    form = await _form(user_id, request)
+    return {"strategy": strategy.model_dump(mode="json"), "meta": meta,
+            "form": {"mode": form.goal_mode, "sessions_per_week": form.sessions_per_week,
+                     "max_session_min": form.max_session_min, "days": list(form.days),
+                     "finisher": form.finisher}}  # fmt: skip
 
 
 async def _save_week(
@@ -220,6 +306,8 @@ def _week_result(week: WeekResult, plan_id: int) -> dict[str, Any]:
 
 
 async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
+    if request.get("planner", "strategist") == "strategist":
+        return await _block_start_strategist(user_id, request, steps)
     ctx = await _context(user_id, request)
     planner = LLMPlanner(user_id=user_id, on_step=steps)
     goal = request["goal"]
@@ -246,6 +334,44 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     plan_id = await _save_week(user_id, week, block_id=block_id, week_index=1)
     await steps("save", "done", None)
     return {"block_id": block_id, **_week_result(week, plan_id)}
+
+
+async def _block_start_strategist(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
+    goal = request["goal"]
+    strategy, smeta = await _strategy_for(user_id, request, steps, goal)
+    ctx = await _strategy_context(user_id, request, strategy)
+    planner = LLMPlanner(user_id=user_id, on_step=steps)
+    outline = await planner.outline(ctx, goal)
+    await steps("rules", "running", None)
+    week = _strategist_week(replace(ctx, week_focus=week_focus(outline.outline, 1, strategy)))
+    await steps("rules", "done", None)
+    await steps("save", "running", None)
+    options = {
+        "week_start": ctx.request.week_start.isoformat(),
+        "sessions_per_week": ctx.request.sessions_per_week,
+        "max_session_min": ctx.request.max_session_min,
+        "goal_mode": ctx.request.goal_mode.value,
+        "days": list(ctx.request.days),
+    }
+    if request.get("test_skip_break"):
+        options["test_skip_break"] = True
+    async with get_async_sessionmaker()() as s:
+        block = PlanBlock(
+            user_id=user_id, goal=goal, start_week=ctx.request.week_start, weeks=4,
+            outline=outline.outline, options=options, planner="strategist",
+            model=planner_model(),
+            prompt_versions={"planner_strategy": load_prompt("planner_strategy").version,
+                             "planner_outline": load_prompt("planner_outline").version},
+            status="active", strategy=strategy.model_dump(mode="json"),
+        )  # fmt: skip
+        s.add(block)
+        await s.commit()
+        block_id = block.id
+    week.meta["outline"] = meta_json(outline.meta) | {"from_model": outline.from_model}
+    week.meta["strategy_call"] = meta_json(smeta)
+    plan_id = await _save_week(user_id, week, block_id=block_id, week_index=1)
+    await steps("save", "done", None)
+    return {"block_id": block_id, **_week_result(week, plan_id), "strategy_notes": strategy.notes}
 
 
 async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]:
@@ -302,11 +428,20 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
         last_week = await last_week_summary(s, prev)
         options = dict(block.options)
         outline, goal = dict(block.outline), block.goal
+        planner_kind, strategy_data = block.planner, block.strategy
         options["week_start"] = (block.start_week + timedelta(weeks=n - 1)).isoformat()
         await s.rollback()
-    ctx = await _context(user_id, options)
-    planner = LLMPlanner(user_id=user_id, on_step=steps)
-    week = await planner.week(ctx, goal, outline=outline, week_index=n, last_week=last_week)
+    if planner_kind == "strategist" and strategy_data:
+        # the block's (latest) strategy; the RulePlanner builds the week, no model call
+        strategy = PlanStrategy.model_validate(strategy_data)
+        await steps("rules", "running", None)
+        ctx = await _strategy_context(user_id, options, strategy)
+        week = _strategist_week(replace(ctx, week_focus=week_focus(outline, n, strategy)))
+        await steps("rules", "done", None)
+    else:
+        ctx = await _context(user_id, options)
+        planner = LLMPlanner(user_id=user_id, on_step=steps)
+        week = await planner.week(ctx, goal, outline=outline, week_index=n, last_week=last_week)
     await steps("save", "running", None)
     plan_id = await _save_week(user_id, week, block_id=block_id, week_index=n)
     if n == 4:
@@ -319,23 +454,45 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
     return {"block_id": block_id, "week_index": n, **_week_result(week, plan_id)}
 
 
+COLUMNS = ("rules", "strategist", "llm")
+
+
 async def _compare(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
+    """Up to three columns for the same week: Rules (the default strategy = today's
+    RulePlanner), Strategist (the strategy from the goal) and the assistant LLM (experimental)."""
+    columns = [c for c in COLUMNS if c in (request.get("columns") or COLUMNS)]
+    if not columns:
+        raise ValueError("Pick at least one column.")
     ctx = await _context(user_id, request)
-    await steps("rules", "running", None)
-    rule_draft = generate(ctx)
-    async with get_async_sessionmaker()() as s:
-        rule_plan = await store.save_draft(s, user_id, rule_draft,
-                                           meta={"planner": "rule", "compare": True})  # fmt: skip
-        await s.commit()
-        rule_id = rule_plan.id
-    await steps("rules", "done", None)
-    goal = (request.get("goal") or "").strip() or "A balanced week for my profile goal."
-    planner = LLMPlanner(user_id=user_id, on_step=steps)
-    week = await planner.week(ctx, goal)
-    week.meta["compare"] = True
-    llm_id = await _save_week(user_id, week, block_id=None, week_index=None)
-    return {"rule_plan_id": rule_id, "llm_plan_id": llm_id, **{
-        k: v for k, v in _week_result(week, llm_id).items() if k != "plan_id"}}  # fmt: skip
+    raw_goal = (request.get("goal") or "").strip()
+    out: dict[str, Any] = {"columns": columns}
+    if "rules" in columns:
+        await steps("rules", "running", None)
+        rule_draft = generate(ctx)
+        async with get_async_sessionmaker()() as s:
+            meta = {"planner": "rule", "compare": True}
+            rule_plan = await store.save_draft(s, user_id, rule_draft, meta=meta)
+            await s.commit()
+            out["rule_plan_id"] = rule_plan.id
+        await steps("rules", "done", None)
+    if "strategist" in columns:
+        strategy, smeta = await _strategy_for(user_id, request, steps, raw_goal)
+        sctx = await _strategy_context(user_id, request, strategy)
+        week = _strategist_week(sctx)
+        week.meta["compare"] = True
+        week.meta["strategy_call"] = meta_json(smeta)
+        out["strategist_plan_id"] = await _save_week(user_id, week, block_id=None,
+                                                     week_index=None)  # fmt: skip
+        out["strategy"] = strategy.model_dump(mode="json")
+    if "llm" in columns:
+        goal = raw_goal or "A balanced week for my profile goal."
+        planner = LLMPlanner(user_id=user_id, on_step=steps)
+        week = await planner.week(ctx, goal)
+        week.meta["compare"] = True
+        llm_id = await _save_week(user_id, week, block_id=None, week_index=None)
+        out["llm_plan_id"] = llm_id
+        out |= {k: v for k, v in _week_result(week, llm_id).items() if k != "plan_id"}
+    return out
 
 
 async def delete_counts(session: AsyncSession, plan_ids: list[int]) -> dict[str, int]:

@@ -5,7 +5,7 @@
 #   role   – structural role used by the time budget (§4): main | secondary | accessory | finisher
 #   dosing – dosing profile in dosing.yaml (§5); finisher slots are dosed by session.yaml finisher
 
-version: 0.2.1
+version: 0.3.0
 
 # §3.1 – Session A / B (general_fitness)
 sessions:
@@ -27,20 +27,37 @@ sessions:
       - { id: B5, pattern: core_rot,     role: accessory, dosing: core }
       - { id: B6, pattern: shoulder,     role: accessory, dosing: shoulder }
       - { id: B7, pattern: conditioning, role: finisher,  optional: true }
+  # 0.3.0 (§3.1a) – Session C, used by the three-session layout (A / B / C).
+  # Principles: every main pattern is a main at least once a week; C's mains differ from A's
+  # (single-leg where A is bilateral: lunge for squat; vertical where A is horizontal: v_push for
+  # h_push); pulling is balanced over the week (A v_pull, B and C h_pull); no exercise is a main
+  # more than twice a week (a week has each template once). C4 is a horizontal push secondary:
+  # with C's v_push main, A would otherwise be the only horizontal push of the week (chest below
+  # the §6 minimum). Climbing complement turns C4 back into a hinge (§3.3 legs, full volume).
+  C:
+    slots:
+      - { id: C1, pattern: lunge,        role: main,      dosing: main }
+      - { id: C2, pattern: v_push,       role: main,      dosing: main }
+      - { id: C3, pattern: h_pull,       role: main,      dosing: main }
+      - { id: C4, pattern: h_push,       role: secondary, dosing: secondary }
+      - { id: C5, pattern: core_rot,     role: accessory, dosing: core }
+      - { id: C6, pattern: shoulder,     role: accessory, dosing: shoulder }
+      - { id: C7, pattern: conditioning, role: finisher,  optional: true }
 
 # §3.2 – weekly layouts, keyed by sessions per week.
-# Week 1 / week 2 alternate so both sessions get the same frequency over two weeks.
+# Two sessions: week 1 / week 2 alternate. Three sessions (0.3.0): A / B / C every week, so no
+# template (and no main exercise) is used twice in a week.
 weekly_layouts:
   2:
     weeks: [[A, B], [A, B]]
     min_rest_days_between: 2      # ">= 2 days apart", e.g. Tue / Fri
     example_days: [tue, fri]
   3:
-    weeks: [[A, B, A], [B, A, B]]
+    weeks: [[A, B, C]]
     min_rest_days_between: 1      # ">= 1 rest day between", e.g. Mon / Wed / Fri
     example_days: [mon, wed, fri]
 
-# §3.3 – climbing_complement modifications, applied on top of sessions A / B
+# §3.3 – climbing_complement modifications, applied on top of sessions A / B / C
 climbing_complement:
   slot_changes:
     # §3.3 push / §5.2 push mains
@@ -50,11 +67,18 @@ climbing_complement:
     - { slot: B2, set_dosing: main_push }
     # §3.3 pull slots: h_pull in B kept but -1 set (expressed by dosing main_pull: 2 sets, §5.2)
     - { slot: B3, set_dosing: main_pull, reason_code: climbing_recovery }
+    # 0.3.0: the same changes for Session C (C2 = v_push like B2, C3 = h_pull like B3)
+    - { slot: C2, set_dosing: main_push }
+    - { slot: C3, set_dosing: main_pull, reason_code: climbing_recovery }
+    - { slot: C4, replace_pattern: hinge }   # C2a already adds the horizontal push
   added_slots:
     # §3.3 push: ">= 2 push slots per session (h_push + v_push)" – B only has v_push
     - after: B2
       reason_code: climbing_antagonist
       slot: { id: B2a, pattern: h_push, role: main, dosing: main_push }
+    - after: C2
+      reason_code: climbing_antagonist
+      slot: { id: C2a, pattern: h_push, role: main, dosing: main_push }
   min_push_slots_per_session: 2       # §3.3 push
   push_patterns: [h_push, v_push]
   shoulder_slot:                      # §3.3 shoulder slot

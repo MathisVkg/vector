@@ -12,10 +12,10 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 from app.exercises.models import Catalogue
-from app.explain.llm import BLOCKLIST, WRONG_VOICE, _name_patterns
+from app.explain.llm import WRONG_VOICE, _name_patterns, blocked_word
 from app.planner import progression
 from app.planner.base import PlanContext
-from app.planner.llm_schema import WeekItem, WeekPlan
+from app.planner.llm_schema import LIMITS, WeekItem, WeekPlan
 from app.planner.rule_planner import _rir  # the RulePlanner's RIR pick (§5 + §9)
 from app.plans.schema import (
     WEEKDAYS,
@@ -46,15 +46,20 @@ _WEEK_N = re.compile(r"\b(week|session)\s+\d+\b", re.IGNORECASE)
 
 
 def text_problem(
-    text: str, catalogue: Catalogue, allowed_names: set[str], allow_week_digits: bool
+    text: str,
+    catalogue: Catalogue,
+    allowed_names: set[str],
+    allow_week_digits: bool,
+    max_chars: int | None = None,
 ) -> str | None:
     t = text.strip()
     if not t:
         return "empty"
+    if max_chars is not None and len(t) > max_chars:
+        return f"too long ({len(t)} > {max_chars} characters)"  # rejected, never cut (H2)
     lower = t.lower()
-    for word in BLOCKLIST:
-        if word in lower:
-            return f"blocked word {word!r}"
+    if word := blocked_word(lower):
+        return f"blocked word {word!r}"
     if WRONG_VOICE.search(t):
         return "wrong voice"
     digits = _WEEK_N.sub(" ", t) if allow_week_digits else t
@@ -82,10 +87,11 @@ def safe_text(
     allowed_names: set[str],
     fallback: str | None,
     allow_week_digits: bool = False,
+    max_chars: int | None = None,
 ) -> TextResult:
     if not text or not text.strip():
         return TextResult(fallback, False)
-    if text_problem(text, catalogue, allowed_names, allow_week_digits) is None:
+    if text_problem(text, catalogue, allowed_names, allow_week_digits, max_chars) is None:
         return TextResult(text.strip(), False)
     return TextResult(fallback, True)
 
@@ -285,21 +291,24 @@ def safe_texts(conv: Converted, ctx: PlanContext) -> Converted:
     }
     replaced = 0
     for i, meta in conv.sessions.items():
-        t = safe_text(meta["title"], cat, plan_names, f"Session {i + 1}", allow_week_digits=True)
-        f = safe_text(meta["focus"], cat, plan_names, None, allow_week_digits=True)
+        t = safe_text(meta["title"], cat, plan_names, f"Session {i + 1}", allow_week_digits=True,
+                      max_chars=LIMITS["session_title"])  # fmt: skip
+        f = safe_text(meta["focus"], cat, plan_names, None, allow_week_digits=True,
+                      max_chars=LIMITS["session_focus"])  # fmt: skip
         replaced += t.replaced + f.replaced
         conv.sessions[i] = {"title": t.text, "focus": f.text}
     items = {(s.order, it.slot_id): it for s in conv.draft.sessions for it in s.items}
     for key, note in list(conv.notes.items()):
         it = items.get(key)
         own = {cat.get(it.exercise_id).name} if it and cat.get(it.exercise_id) else set()
-        r = safe_text(note, cat, own, None)
+        r = safe_text(note, cat, own, None, max_chars=LIMITS["item_note"])
         replaced += r.replaced
         if r.text is None:
             del conv.notes[key]  # the card shows the reason sentences instead
         else:
             conv.notes[key] = r.text
-    w = safe_text(conv.week_note, cat, plan_names, None, allow_week_digits=True)
+    w = safe_text(conv.week_note, cat, plan_names, None, allow_week_digits=True,
+                  max_chars=LIMITS["week_note"])  # fmt: skip
     replaced += w.replaced
     conv.week_note = w.text
     conv.texts_replaced += replaced

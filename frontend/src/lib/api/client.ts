@@ -26,6 +26,8 @@ import type {
 	BlockRequest,
 	CompareRequest,
 	JobRead,
+	PlanStrategy,
+	StrategyRequest,
 	RatingCreate,
 	ExerciseHistory,
 	FinishBody,
@@ -219,6 +221,9 @@ export const api = {
 	deleteBlock: (id: number, confirm = false) =>
 		request<void>('DELETE', `/blocks/${id}${confirm ? '?confirm=true' : ''}`),
 	comparePlans: (body: CompareRequest) => request<JobRead>('POST', '/plans/compare', body),
+	planStrategy: (body: StrategyRequest) => request<JobRead>('POST', '/plans/strategy', body),
+	editBlockStrategy: (id: number, strategy: PlanStrategy) =>
+		request<BlockRead>('PATCH', `/blocks/${id}/strategy`, { strategy }),
 	job: (id: number, f?: Fetch) => getJson<JobRead>(`/jobs/${id}`, f),
 	jobs: (limit = 5, f?: Fetch) => getJson<JobRead[]>(`/jobs?limit=${limit}`, f),
 	rate: (body: RatingCreate) => request<unknown>('POST', '/ratings', body),

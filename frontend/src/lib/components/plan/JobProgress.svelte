@@ -47,7 +47,11 @@
 
 <section class="job" aria-live="polite" aria-busy={jobActive(job)}>
 	<h3>
-		{job.kind === 'compare' ? m.job_title_compare() : m.job_title_block()}
+		{job.kind === 'compare'
+			? m.job_title_compare()
+			: job.kind === 'strategy'
+				? m.job_title_strategy()
+				: m.job_title_block()}
 		{#if jobActive(job)}<span class="muted small">{m.job_wait()}</span>{/if}
 	</h3>
 	<ol>

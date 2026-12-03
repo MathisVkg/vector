@@ -35,6 +35,7 @@ class Pattern(StrEnum):
     core_ext = "core_ext"
     core_rot = "core_rot"
     shoulder = "shoulder"
+    calves = "calves"  # 0.3.0: emphasis presets only (no template slot)
     conditioning = "conditioning"
 
 
@@ -466,7 +467,26 @@ class ClimbingDay(Frozen):
     days_around: StrictInt = Field(ge=0)
     avoid: AvoidSlot
     alternative_session: str  # templates.yaml session without the avoided slot (§7)
+    other_alternatives: tuple[str, ...] = ()  # 0.3.0: when the alternative is already in the week
     actions: tuple[Literal["swap_session_variant", "move_session"], ...]
+    reason_code: str | None = None
+    grip_heavy: "GripHeavy | None" = None  # 0.3.0
+
+
+class GripHeavy(Frozen):
+    """0.3.0: no exercise with one of these primary muscles the day(s) before climbing."""
+
+    days_before: StrictInt = Field(ge=1)
+    primary_muscles: tuple[str, ...] = Field(min_length=1)
+
+
+class RunningDay(Frozen):
+    """0.3.0: the day(s) before a run, no single-leg main and no plyometric item."""
+
+    sport: str
+    days_before: StrictInt = Field(ge=1)
+    single_leg_main_patterns: tuple[Pattern, ...]
+    plyo_exercises: tuple[str, ...]
     reason_code: str | None = None
 
 
@@ -487,6 +507,7 @@ class RecoveryFile(Frozen):
     activity_days: ActivityDays
     climbing_suggestion: ClimbingSuggestion
     climbing_day: ClimbingDay
+    running_day: RunningDay | None = None  # 0.3.0
     pain_flag: PainFlag
 
 
@@ -873,6 +894,102 @@ class StructureFile(Frozen):
     llm_structure: LlmStructure
 
 
+# --- emphasis.yaml (§17, 0.3.0) ---------------------------------------------
+
+
+class Match(Frozen):
+    """Conditions an exercise must all meet (empty = any)."""
+
+    patterns: tuple[Pattern, ...] = ()
+    unilateral: bool | None = None
+    ids: tuple[str, ...] = ()
+    muscles: tuple[str, ...] = ()  # primary or secondary
+
+    def matches(self, ex: Any) -> bool:
+        if self.patterns and ex.pattern not in {p.value for p in self.patterns}:
+            return False
+        if self.unilateral is not None and bool(ex.unilateral) != self.unilateral:
+            return False
+        if self.ids and ex.id not in self.ids:
+            return False
+        if self.muscles:
+            mine = set(ex.muscles.primary) | set(ex.muscles.secondary)
+            if not mine & set(self.muscles):
+                return False
+        return True
+
+
+class AddSlot(Frozen):
+    patterns: tuple[Pattern, ...] = Field(min_length=1)
+    role: Literal["secondary", "accessory"]
+    dosing: str
+
+
+Fix = Literal["restrict", "add"]
+
+
+class MainSessions(Frozen):
+    id: Name
+    pattern: Pattern
+    min: StrictInt | Literal["all"]
+    swap_from: tuple[Pattern, ...] = ()
+    promote: bool = False
+
+
+class Requirement(Frozen):
+    id: Name
+    match: Match
+    min: StrictInt = Field(default=1, ge=1)
+    role: Literal["any", "main"] = "any"
+    fix: tuple[Fix, ...] = ()
+    add: AddSlot | None = None
+    distinct_consecutive: bool = False
+
+    @model_validator(mode="after")
+    def _add_needs_slot(self) -> "Requirement":
+        if "add" in self.fix and self.add is None:
+            raise ValueError("fix `add` needs an `add` slot")
+        return self
+
+
+class Balance(Frozen):
+    id: Name
+    by: Literal["patterns", "muscles"]
+    numerator: tuple[str, ...] = Field(min_length=1)
+    denominator: tuple[str, ...] = Field(min_length=1)
+    min: float = Field(gt=0)
+
+
+class Preset(Frozen):
+    conflicts: tuple[str, ...] = ()
+    bonus: Match | None = None
+    main_sessions: tuple[MainSessions, ...] = ()
+    every_session: tuple[Requirement, ...] = ()
+    weekly: tuple[Requirement, ...] = ()
+    balance: tuple[Balance, ...] = ()
+    finisher: Literal["always", "off"] | None = None
+    max_plyo_items: StrictInt | None = Field(default=None, ge=0)
+    upper_body_sets: Literal["minimum"] | None = None
+    protect: tuple[Pattern, ...] = ()
+
+
+class WeekLevel(Frozen):
+    sets_factor: float | None = Field(default=None, gt=0, le=1)
+    extra_sets: StrictInt | None = Field(default=None, ge=1)
+    reason_code: str | None = None
+
+
+class EmphasisFile(Frozen):
+    version: str
+    max_presets: StrictInt = Field(ge=0)
+    reason_code: Name
+    bonus_weight: float = Field(ge=0, le=1)
+    prefer_weight: float = Field(ge=0, le=1)
+    prefer_max_load_fit_gap: float = Field(ge=0, le=1)
+    week_levels: dict[Literal["low", "normal", "high"], WeekLevel]
+    presets: dict[Name, Preset] = Field(min_length=1)
+
+
 # --- RuleSet ----------------------------------------------------------------
 
 
@@ -894,3 +1011,4 @@ class RuleSet(Frozen):
     selection: SelectionFile
     reason_codes: ReasonCodesFile
     structure: StructureFile
+    emphasis: EmphasisFile

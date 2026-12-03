@@ -1,0 +1,364 @@
+"""Strategy layouts and emphasis minimums (rules §17, emphasis.yaml; TASK-012).
+
+Shared by the strategist planner and the validator, so both derive the same session layout from
+the same inputs: the goal mode, the strategy's presets and required patterns, the order of the
+sessions and the sessions next to a climbing day.
+
+- `active_presets` – the presets that apply (known, at most `max_presets`, conflicts dropped)
+- `strategy_layout` – the templates with the preset slot changes (swaps, promotions, added
+  slots), plus the pick-level restrictions (`restrict` fixes) for the planner
+- `unmet` – the emphasis minimums a finished week does not meet (they become warnings)
+"""
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+from app.exercises.models import Catalogue
+from app.plans.schema import WEEKDAYS, PlanItem
+from app.rules.models import GoalMode, Match, Pattern, Preset, Role, RuleSet, Slot
+from app.validator.rules_math import RuleContext, weekly_volume
+
+UPPER_BODY = frozenset({"h_push", "v_push", "h_pull", "v_pull"})
+LOWER_BODY = frozenset({"squat", "lunge", "hinge"})
+
+
+@dataclass
+class Layout:
+    templates: dict[str, tuple[Slot, ...]]
+    restrict: dict[str, list[tuple[str, Match]]] = field(default_factory=dict)  # slot -> rules
+    changed: set[str] = field(default_factory=set)  # slot ids changed or added (emphasis_swap)
+    protect: set[str] = field(default_factory=set)  # patterns the time budget must not remove
+    notes: list[str] = field(default_factory=list)
+
+
+def active_presets(rules: RuleSet, names: Iterable[str]) -> list[tuple[str, Preset]]:
+    """Known presets in the given order, at most `max_presets`; a preset that conflicts with an
+    earlier one is dropped (the first listed wins)."""
+    e = rules.emphasis
+    out: list[tuple[str, Preset]] = []
+    for name in names:
+        preset = e.presets.get(name)
+        if preset is None or any(n == name for n, _ in out):
+            continue
+        if any(name in p.conflicts or n in preset.conflicts for n, p in out):
+            continue
+        out.append((name, preset))
+        if len(out) >= e.max_presets:
+            break
+    return out
+
+
+def dropped_presets(rules: RuleSet, names: Iterable[str]) -> list[str]:
+    kept = {n for n, _ in active_presets(rules, names)}
+    return [n for n in names if n not in kept]
+
+
+def accessory_dosing(pattern: str) -> str:
+    if pattern.startswith("core"):
+        return "core"
+    return "shoulder" if pattern == "shoulder" else "accessory"
+
+
+def strategy_layout(
+    rules: RuleSet,
+    mode: GoalMode,
+    emphasis: Sequence[str],
+    required: Sequence[str],
+    order: Sequence[str],
+    blocked: Iterable[int] = (),
+) -> Layout:
+    """The week's templates after the preset changes. `order` is the template of every session
+    in week order; `blocked` the session indexes next to a climbing day (no `v_pull` main is
+    swapped into their template, §7)."""
+    base = rules.templates.resolved(mode)
+    names = list(dict.fromkeys(order))
+    slots: dict[str, list[Slot]] = {n: list(base[n]) for n in names}
+    lay = Layout(templates={})
+    avoid = rules.recovery.climbing_day.avoid
+    blocked_names = {order[i] for i in blocked if 0 <= i < len(order)}
+    occurrences = {n: sum(1 for o in order if o == n) for n in names}
+    counter = {"n": 0}
+
+    def add_slot(name: str, pattern: str, role: str, dosing: str, why: str) -> Slot:
+        counter["n"] += 1
+        sid = f"{name}E{counter['n']}"
+        slot = Slot(id=sid, pattern=Pattern(pattern), role=Role(role), dosing=dosing)
+        items = slots[name]
+        fin = next((i for i, s in enumerate(items) if s.role is Role.finisher), len(items))
+        items.insert(fin, slot)
+        lay.changed.add(sid)
+        lay.notes.append(f"{why}: added {pattern} to session {name}")
+        return slot
+
+    def replace(name: str, idx: int, why: str, **update) -> Slot:
+        new = slots[name][idx].model_copy(update=update)
+        slots[name][idx] = new
+        lay.changed.add(new.id)
+        lay.notes.append(f"{why}: slot {new.id} -> {new.pattern.value} {new.role.value}")
+        return new
+
+    def has_main(name: str, pattern: str) -> bool:
+        return any(s.pattern.value == pattern and s.role is Role.main for s in slots[name])
+
+    def pattern_slots(name: str, patterns: set[str], role: str = "any") -> list[int]:
+        idx = [
+            i
+            for i, s in enumerate(slots[name])
+            if s.pattern.value in patterns and s.role is not Role.finisher
+        ]
+        if role == "main":
+            return [i for i in idx if slots[name][i].role is Role.main]
+        rank = {Role.secondary: 0, Role.accessory: 1, Role.main: 2}
+        return sorted(idx, key=lambda i: (rank.get(slots[name][i].role, 3), i))
+
+    def restricted(slot_id: str) -> bool:
+        return slot_id in lay.restrict
+
+    for pname, preset in active_presets(rules, emphasis):
+        lay.protect |= {p.value for p in preset.protect}
+        # main_sessions: swaps and promotions
+        for m in preset.main_sessions:
+            pattern = m.pattern.value
+            need = len(order) if m.min == "all" else min(m.min, len(order))
+            have = sum(occurrences[n] for n in names if has_main(n, pattern))
+            for n in names:
+                if have >= need:
+                    break
+                if has_main(n, pattern):
+                    continue
+                if (
+                    n in blocked_names
+                    and pattern == avoid.pattern.value
+                    and avoid.role is Role.main
+                ):
+                    continue  # §7: no v_pull main next to a climbing day
+                done = False
+                if m.promote:
+                    for i, s in enumerate(slots[n]):
+                        if s.pattern.value == pattern and s.role is Role.secondary:
+                            replace(n, i, f"{pname}.{m.id}", role=Role.main, dosing="main")
+                            done = True
+                            break
+                if not done and m.swap_from:
+                    froms = {p.value for p in m.swap_from}
+                    for i, s in enumerate(slots[n]):
+                        if s.role is Role.main and s.pattern.value in froms:
+                            replace(n, i, f"{pname}.{m.id}", pattern=m.pattern)
+                            done = True
+                            break
+                if done:
+                    have += occurrences[n]
+        # every_session requirements
+        for q in preset.every_session:
+            key = f"{pname}.{q.id}"
+            patterns = {p.value for p in q.match.patterns}
+            pick_level = bool(q.match.ids or q.match.muscles or q.match.unilateral is not None)
+            for n in names:
+                if not pick_level:
+                    count = len(pattern_slots(n, patterns, q.role))
+                    for _ in range(max(0, q.min - count)):
+                        if "add" in q.fix and q.add is not None:
+                            add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                                     q.add.dosing, key)  # fmt: skip
+                    continue
+                found = 0
+                if "restrict" in q.fix:
+                    for i in pattern_slots(n, patterns, q.role):
+                        if found >= q.min:
+                            break
+                        sid = slots[n][i].id
+                        if restricted(sid):
+                            continue
+                        lay.restrict.setdefault(sid, []).append((key, q.match))
+                        found += 1
+                while found < q.min and "add" in q.fix and q.add is not None:
+                    s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                                 q.add.dosing, key)  # fmt: skip
+                    lay.restrict.setdefault(s.id, []).append((key, q.match))
+                    found += 1
+        # weekly requirements
+        for q in preset.weekly:
+            key = f"{pname}.{q.id}"
+            patterns = {p.value for p in q.match.patterns}
+            pick_level = bool(q.match.ids or q.match.muscles or q.match.unilateral is not None)
+            if not pick_level:
+                count = sum(occurrences[n] * len(pattern_slots(n, patterns, q.role)) for n in names)
+                if count < q.min and "add" in q.fix and q.add is not None:
+                    n = names[-1]
+                    for _ in range(q.min - count):
+                        add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                                 q.add.dosing, key)  # fmt: skip
+                continue
+            found = 0
+            if "restrict" in q.fix:
+                # one slot per template first (spread over the week), then more
+                for _round in range(2):
+                    for n in names:
+                        if found >= q.min:
+                            break
+                        free = [
+                            i for i in pattern_slots(n, patterns or LOWER_BODY, q.role)
+                            if not restricted(slots[n][i].id)
+                        ]  # fmt: skip
+                        if free:
+                            sid = slots[n][free[0]].id
+                            lay.restrict.setdefault(sid, []).append((key, q.match))
+                            found += occurrences[n]
+            if found < q.min and "add" in q.fix and q.add is not None:
+                n = names[-1]
+                s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                             q.add.dosing, key)  # fmt: skip
+                lay.restrict.setdefault(s.id, []).append((key, q.match))
+    # required patterns: an item of each somewhere in the week
+    for p in required:
+        if p not in {x.value for x in Pattern} or p == "conditioning":
+            continue
+        if any(s.pattern.value == p for n in names for s in slots[n]):
+            continue
+        add_slot(names[-1], p, "accessory", accessory_dosing(p), f"required.{p}")
+    lay.templates = {n: tuple(s) for n, s in slots.items()}
+    return lay
+
+
+def _add_pattern(patterns: Sequence[Pattern], slots: list[Slot]) -> str:
+    have = {s.pattern for s in slots}
+    for p in patterns:
+        if p not in have:
+            return p.value
+    return patterns[0].value
+
+
+def blocked_sessions(rules: RuleSet, week_start: date, days, climbing_days) -> set[int]:
+    """Session indexes within `days_around` of a climbing day (§7)."""
+    rule = rules.recovery.climbing_day
+    out: set[int] = set()
+    for i, day in enumerate(days):
+        when = week_start + timedelta(days=WEEKDAYS.index(day))
+        if any(abs((c - when).days) <= rule.days_around for c in climbing_days):
+            out.add(i)
+    return out
+
+
+def plan_layout(plan, rules: RuleSet, mode: GoalMode) -> Layout | None:
+    """The layout a strategist plan was built from (None for other plans)."""
+    st = plan.inputs.strategy
+    if plan.planner != "strategist" or not st:
+        return None
+    sessions = sorted(plan.sessions, key=lambda s: s.order)
+    return strategy_layout(
+        rules,
+        mode,
+        st.get("emphasis", []),
+        st.get("required_patterns", []),
+        [s.template for s in sessions],
+        blocked_sessions(rules, plan.week_start, [s.weekday for s in sessions],
+                         plan.inputs.climbing_days),
+    )  # fmt: skip
+
+
+# --- minimums ------------------------------------------------------------------------------
+
+
+def _work(items: Iterable[PlanItem]) -> list[PlanItem]:
+    return [it for it in items if it.role != "finisher"]
+
+
+def _matches(it: PlanItem, match: Match, catalogue: Catalogue) -> bool:
+    ex = catalogue.get(it.exercise_id)
+    return ex is not None and match.matches(ex)
+
+
+def unmet(
+    sessions: Sequence,
+    rules: RuleSet,
+    catalogue: Catalogue,
+    rctx: RuleContext,
+    emphasis: Sequence[str],
+    finisher: str,
+) -> list[tuple[str, str]]:
+    """(preset, rule id) of every emphasis minimum the week does not meet. `sessions` are plan
+    sessions (anything with `.items`); `finisher` the effective setting (auto/always/off)."""
+    out: list[tuple[str, str]] = []
+    plyo = set(rules.recovery.running_day.plyo_exercises) if rules.recovery.running_day else set()
+    for pname, preset in active_presets(rules, emphasis):
+        for m in preset.main_sessions:
+            need = len(sessions) if m.min == "all" else min(m.min, len(sessions))
+            have = sum(
+                1
+                for s in sessions
+                if any(it.role == "main" and it.pattern == m.pattern.value for it in s.items)
+            )
+            if have < need:
+                out.append((pname, m.id))
+        for q in preset.every_session:
+            ok = True
+            prev: set[str] | None = None
+            for s in sessions:
+                hits = [
+                    it
+                    for it in _work(s.items)
+                    if _matches(it, q.match, catalogue) and (q.role == "any" or it.role == "main")
+                ]
+                if len(hits) < q.min:
+                    ok = False
+                ids = {it.exercise_id for it in hits}
+                if q.distinct_consecutive and prev is not None and ids and ids <= prev:
+                    ok = False
+                prev = ids
+            if not ok:
+                out.append((pname, q.id))
+        for q in preset.weekly:
+            hits = sum(
+                1
+                for s in sessions
+                for it in _work(s.items)
+                if _matches(it, q.match, catalogue) and (q.role == "any" or it.role == "main")
+            )
+            if hits < q.min:
+                out.append((pname, q.id))
+        for b in preset.balance:
+            num, den = _balance(sessions, b.by, b.numerator, b.denominator, rctx)
+            if den > 0 and num + 1e-9 < b.min * den:
+                out.append((pname, b.id))
+        if preset.max_plyo_items is not None:
+            count = sum(1 for s in sessions for it in s.items if it.exercise_id in plyo)
+            if count > preset.max_plyo_items:
+                out.append((pname, "max_plyo_items"))
+        if preset.finisher == "always" and finisher == "always":
+            if any(not any(it.role == "finisher" for it in s.items) for s in sessions):
+                out.append((pname, "finisher_every_session"))
+        if preset.finisher == "off" and finisher == "off":
+            if any(it.role == "finisher" for s in sessions for it in s.items):
+                out.append((pname, "finisher_off"))
+    return out
+
+
+def _balance(sessions, by: str, numerator, denominator, rctx: RuleContext) -> tuple[float, float]:
+    if by == "muscles":
+        volume = weekly_volume(sessions, rctx)
+        return (
+            sum(volume.get(m, 0.0) for m in numerator),
+            sum(volume.get(m, 0.0) for m in denominator),
+        )
+    num = den = 0.0
+    for s in sessions:
+        for it in _work(s.items):
+            if it.pattern in numerator:
+                num += it.sets
+            if it.pattern in denominator:
+                den += it.sets
+    return num, den
+
+
+def effective_finisher(
+    rules: RuleSet, strategy_finisher: str | None, emphasis, profile: str
+) -> str:
+    """auto / always / off: an explicit strategy setting wins, then the first preset with a
+    finisher rule, then the profile."""
+    if strategy_finisher in ("always", "never"):
+        return "always" if strategy_finisher == "always" else "off"
+    for _, preset in active_presets(rules, emphasis):
+        if preset.finisher is not None:
+            return preset.finisher
+    return profile

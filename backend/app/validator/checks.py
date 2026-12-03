@@ -11,6 +11,7 @@ from datetime import timedelta
 from app.exercises.models import Catalogue
 from app.plans.schema import WEEKDAYS, PlanDraft
 from app.rules.models import GoalMode, Level, RuleSet, Stability
+from app.validator.emphasis import plan_layout, unmet
 from app.validator.rules_math import (
     LOADED,
     RuleContext,
@@ -127,7 +128,9 @@ REMOVE_REASONS_FINISHER = {"finisher_off", "finisher_no_time", "time_budget_trim
 def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     """Every template slot has an item, or its removal is logged with an allowed reason."""
     out = []
-    templates = ctx.rules.templates.resolved(ctx.goal_mode)
+    layout = plan_layout(plan, ctx.rules, ctx.goal_mode)  # strategist plans (TASK-012)
+    templates = layout.templates if layout else ctx.rules.templates.resolved(ctx.goal_mode)
+    fill_code = ctx.rules.structure.llm_structure.time_fill.reason_code
     removable = _time_budget_removable(ctx)
     for s in plan.sessions:
         slots = templates.get(s.template)
@@ -141,6 +144,16 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 out.append(Violation("slot", s.order, slot_id, "slot filled twice"))
                 break
         known = {slot.id for slot in slots}
+        if layout is not None:
+            # the strategist's time fill may add accessories and a finisher (structure.yaml)
+            extra = {
+                it.slot_id
+                for it in s.items
+                if it.slot_id not in known
+                and it.role in ("accessory", "finisher")
+                and any(r.code == fill_code for r in it.reasons)
+            }
+            filled = [x for x in filled if x not in extra]
         for slot_id in set(filled) | set(removed):
             if slot_id not in known:
                 out.append(Violation("slot", s.order, slot_id, "slot is not in the template"))
@@ -165,16 +178,63 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                         "slot", s.order, slot.id, "the §4 reduction order never removes this slot"
                     )
                 )
-            elif r.reason not in ("time_budget_trim", "no_candidate"):
+            elif r.reason == "emphasis_balance" and (
+                layout is None or slot.role.value not in ("secondary", "accessory")
+            ):
+                out.append(
+                    Violation(
+                        "slot",
+                        s.order,
+                        slot.id,
+                        "only strategist plans drop non-main items for a focus balance",
+                    )  # fmt: skip
+                )
+            elif r.reason not in ("time_budget_trim", "no_candidate", "emphasis_balance"):
                 out.append(Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}"))
     return out
 
 
 def check_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
-    """Templates for the RulePlanner (check 2); `llm_structure` for plans without a template."""
+    """Templates for the RulePlanner (check 2); `llm_structure` for plans without a template.
+    Strategist plans (TASK-012): the templates with the strategy's preset changes, plus the
+    strategy checks (required patterns, avoided exercises, emphasis minimums or warnings)."""
     if plan.planner == "rule":
         return check_slots_filled(plan, ctx)
+    if plan.planner == "strategist":
+        return check_slots_filled(plan, ctx) + check_strategy(plan, ctx)
     return check_llm_structure(plan, ctx)
+
+
+def check_strategy(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    st = plan.inputs.strategy or {}
+    out: list[Violation] = []
+    patterns = {p for s in plan.sessions for it in s.items for p in (it.pattern, it.slot_pattern)}
+    for p in st.get("required_patterns", []):
+        if p not in patterns:
+            out.append(Violation("strategy", None, None, f"required pattern {p} is missing"))
+    avoid = set(st.get("avoid_exercises", []))
+    for s in plan.sessions:
+        for it in s.items:
+            if it.exercise_id in avoid:
+                out.append(
+                    Violation("strategy", s.order, it.slot_id, f"{it.exercise_id} is avoided")
+                )
+    warned = {
+        (w.params.get("preset"), w.params.get("rule"))
+        for w in plan.warnings
+        if w.code == "emphasis_unmet"
+    }
+    sessions = sorted(plan.sessions, key=lambda s: s.order)
+    for preset, rule in unmet(
+        sessions, ctx.rules, ctx.catalogue, ctx, st.get("emphasis", []), plan.inputs.finisher
+    ):
+        if (preset, rule) not in warned:
+            out.append(
+                Violation(
+                    "strategy", None, None, f"emphasis {preset}.{rule} not met and no warning"
+                )
+            )
+    return out
 
 
 def check_llm_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:

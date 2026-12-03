@@ -25,6 +25,7 @@
 		profile,
 		weekStart,
 		lastSession = null,
+		admin = false,
 		ondone
 	}: {
 		rules: RulesContent;
@@ -32,8 +33,12 @@
 		weekStart?: string;
 		/** Date of the last completed session (TASK-010): pre-fills "days since". */
 		lastSession?: string | null;
+		/** TASK-012: admins see the "plan as if trained recently" test toggle. */
+		admin?: boolean;
 		ondone?: () => void;
 	} = $props();
+
+	let testSkip = $state(false);
 
 	function initial(): GenerateForm {
 		const sessions = profile?.sessions_per_week ?? 3;
@@ -141,7 +146,10 @@
 		}
 		busy = true;
 		try {
-			const plan = await api.generatePlan(generateBody(form));
+			const plan = await api.generatePlan({
+				...generateBody(form),
+				...(admin && testSkip ? { test_skip_break: true } : {})
+			});
 			await invalidate('app:plans');
 			ondone?.();
 			await goto(resolve('/plan/[id]', { id: String(plan.id) }));
@@ -244,6 +252,13 @@
 		{/if}
 		<small class="muted">{m.plan_days_since_help()}</small>
 	</fieldset>
+	{#if admin}
+		<label class="check">
+			<input type="checkbox" bind:checked={testSkip} />
+			{m.plan_test_skip_break()}
+		</label>
+		{#if testSkip}<small class="muted">{m.plan_test_skip_break_help()}</small>{/if}
+	{/if}
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 	<Button type="submit" variant="primary" block disabled={busy}>{m.plan_generate_submit()}</Button>
 </form>

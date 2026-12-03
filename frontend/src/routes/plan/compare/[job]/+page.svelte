@@ -1,12 +1,13 @@
 <script lang="ts">
-	// Compare mode (TASK-011): the two drafts side by side (columns on desktop, tabs on phone),
-	// the assistant report, "Use this plan" and a rating.
+	// Compare mode (TASK-011; up to 3 columns since TASK-012): Rules (the default strategy),
+	// Strategist and the assistant LLM (experimental) side by side (columns on desktop, tabs on
+	// phone), "Use this plan" and a rating stored with the strategy.
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft } from '@lucide/svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ApiError, api } from '#lib/api/client.js';
-	import type { PlanRead } from '#lib/api/types.js';
+	import type { CompareColumn, PlanRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
 	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
@@ -14,37 +15,49 @@
 	import Chip from '#lib/components/ui/Chip.svelte';
 	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
-	import { label } from '#lib/i18n.js';
+	import { label, labelWith } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { compareSide, jobActive, type CompareSide } from '#lib/plans/assistant.js';
+	import { RATING_NAME, strategyLine } from '#lib/plans/strategy.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
 
 	const wide = new MediaQuery('min-width: 800px');
-	let tab = $state<'rule' | 'llm'>('llm');
 	let error = $state<string | null>(null);
 	let toast = $state<string | null>(null);
 
-	const rule = $derived(data.rule?.ok ? data.rule.data : null);
-	const llm = $derived(data.llm?.ok ? data.llm.data : null);
 	const sides = $derived(
-		rule && llm
-			? ([
-					['rule', rule, compareSide(rule)],
-					['llm', llm, compareSide(llm)]
-				] as const)
-			: []
+		data.columns
+			.filter((c) => c.plan.ok)
+			.map((c) => {
+				const plan = (c.plan as { ok: true; data: PlanRead }).data;
+				return { column: c.column, plan, side: compareSide(plan) };
+			})
 	);
+	const missing = $derived(data.columns.some((c) => !c.plan.ok) || !data.columns.length);
+	let tab = $state<CompareColumn | null>(null);
+	const shown = $derived(tab ?? sides[sides.length - 1]?.column ?? 'rules');
+	const strategy = $derived(data.job.ok ? (data.job.data.result?.strategy ?? null) : null);
+	const focus = $derived(strategyLine(strategy));
 
-	async function use(which: 'rule' | 'llm') {
-		if (!rule || !llm) return;
-		const keep = which === 'rule' ? rule : llm;
-		const drop = which === 'rule' ? llm : rule;
+	function name(c: CompareColumn): string {
+		return c === 'rules'
+			? m.compare_rule()
+			: c === 'strategist'
+				? m.compare_strategist()
+				: m.compare_llm_experimental();
+	}
+
+	async function use(which: CompareColumn) {
+		const keep = sides.find((s) => s.column === which)?.plan;
+		if (!keep) return;
 		error = null;
 		try {
 			await api.activatePlan(keep.id);
-			if (drop.status === 'draft') await api.deletePlan(drop.id);
+			for (const s of sides) {
+				if (s.plan.id !== keep.id && s.plan.status === 'draft') await api.deletePlan(s.plan.id);
+			}
 			await invalidate('app:plans');
 			await goto(resolve('/plan/[id]', { id: String(keep.id) }));
 		} catch (err) {
@@ -52,22 +65,25 @@
 		}
 	}
 
-	// rating
-	let preferred = $state<'rule' | 'llm' | 'none'>('none');
-	let ruleRating = $state<number | null>(null);
-	let llmRating = $state<number | null>(null);
+	// rating: one 1–5 score per column, the preferred column and a note
+	let preferred = $state<CompareColumn | 'none'>('none');
+	let ratings = $state<Partial<Record<CompareColumn, number>>>({});
 	let note = $state('');
 	let rated = $state(false);
 	async function rate(event: SubmitEvent) {
 		event.preventDefault();
+		const id = (c: CompareColumn) => sides.find((s) => s.column === c)?.plan.id ?? null;
 		try {
 			await api.rate({
 				job_id: data.id,
-				rule_plan_id: rule?.id ?? null,
-				llm_plan_id: llm?.id ?? null,
-				preferred,
-				rule_rating: ruleRating,
-				llm_rating: llmRating,
+				rule_plan_id: id('rules'),
+				llm_plan_id: id('llm'),
+				strategist_plan_id: id('strategist'),
+				preferred: preferred === 'none' ? 'none' : RATING_NAME[preferred],
+				rule_rating: ratings.rules ?? null,
+				llm_rating: ratings.llm ?? null,
+				strategist_rating: ratings.strategist ?? null,
+				strategy,
 				note: note.trim() || null
 			});
 			rated = true;
@@ -77,8 +93,14 @@
 		}
 	}
 
-	function dayLabel(day: string) {
-		return label('weekday', day);
+	function warningText(w: { code: string; params: Record<string, string> }): string {
+		const params = {
+			...w.params,
+			day: w.params.day ? label('weekday', w.params.day) : '',
+			preset: w.params.preset ? label('emphasis', w.params.preset) : ''
+		};
+		const text = labelWith('plan_warning', w.code, params) ?? w.code;
+		return w.params.muscle ? `${text}: ${label('muscle', w.params.muscle)}` : text;
 	}
 </script>
 
@@ -89,29 +111,36 @@
 	<ErrorBox error={data.job.error} />
 {:else if jobActive(data.job.data) || data.job.data.status === 'failed'}
 	<JobProgress job={data.job.data} onfinish={() => invalidate('app:plans')} />
-{:else if !rule || !llm}
+{:else if !sides.length}
 	<p class="muted">{m.compare_missing()}</p>
 {:else}
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+	{#if missing}<p class="muted">{m.compare_missing()}</p>{/if}
 	{#if data.job.data.result?.fallback}
 		<p class="fallback">{m.job_fallback()}</p>
 	{/if}
+	{#if focus}
+		<p class="muted small">
+			{m.strategy_line({
+				emphasis: focus.emphasis.map((e) => label('emphasis', e)).join(', ') || m.strategy_none(),
+				required: focus.required.map((p) => label('pattern', p)).join(', ') || m.strategy_none()
+			})}
+		</p>
+	{/if}
 
-	{#if !wide.current}
+	{#if !wide.current && sides.length > 1}
 		<SegmentedControl
-			options={[
-				{ value: 'llm', label: m.compare_llm() },
-				{ value: 'rule', label: m.compare_rule() }
-			]}
-			bind:value={tab}
+			options={sides.map((s) => ({ value: s.column, label: name(s.column) }))}
+			value={shown}
+			onchange={(v: CompareColumn) => (tab = v)}
 			label={m.compare_title()}
 		/>
 	{/if}
 
-	<div class="sides" class:tabs={!wide.current}>
-		{#each sides as [which, plan, side] (which)}
-			{#if wide.current || tab === which}
-				{@render column(which, plan, side)}
+	<div class="sides" class:tabs={!wide.current} style:--cols={sides.length}>
+		{#each sides as s (s.column)}
+			{#if wide.current || shown === s.column}
+				{@render column(s.column, s.plan, s.side)}
 			{/if}
 		{/each}
 	</div>
@@ -122,22 +151,21 @@
 			<legend>{m.compare_preferred()}</legend>
 			<SegmentedControl
 				options={[
-					{ value: 'llm', label: m.compare_llm() },
-					{ value: 'rule', label: m.compare_rule() },
+					...sides.map((s) => ({ value: s.column, label: name(s.column) })),
 					{ value: 'none', label: m.compare_none() }
 				]}
 				bind:value={preferred}
 				label={m.compare_preferred()}
 			/>
 		</fieldset>
-		{#each [['llm', m.compare_llm()], ['rule', m.compare_rule()]] as [which, name] (which)}
+		{#each sides as s (s.column)}
 			<fieldset>
-				<legend>{m.compare_score({ name })}</legend>
+				<legend>{m.compare_score({ name: name(s.column) })}</legend>
 				<div class="stars">
 					{#each [1, 2, 3, 4, 5] as n (n)}
 						<Chip
-							selected={(which === 'llm' ? llmRating : ruleRating) === n}
-							onclick={() => (which === 'llm' ? (llmRating = n) : (ruleRating = n))}
+							selected={ratings[s.column] === n}
+							onclick={() => (ratings = { ...ratings, [s.column]: n })}
 						>
 							{n}
 						</Chip>
@@ -155,10 +183,10 @@
 
 <Toast bind:message={toast} />
 
-{#snippet column(which: 'rule' | 'llm', plan: PlanRead, side: CompareSide)}
-	<section class="side" aria-label={which === 'llm' ? m.compare_llm() : m.compare_rule()}>
+{#snippet column(which: CompareColumn, plan: PlanRead, side: CompareSide)}
+	<section class="side" aria-label={name(which)}>
 		<header>
-			<h2>{which === 'llm' ? m.compare_llm() : m.compare_rule()}</h2>
+			<h2>{name(which)}</h2>
 			<p class="muted small">
 				{m.compare_totals({
 					sets: String(side.totalSets),
@@ -179,11 +207,17 @@
 							})}
 				</p>
 			{/if}
+			{#if plan.warnings.length}
+				<ul class="warnings">
+					{#each plan.warnings as w, i (i)}<li>{warningText(w)}</li>{/each}
+				</ul>
+			{/if}
 		</header>
 		{#each side.sessions as s, i (i)}
 			<div class="session">
 				<h3>
-					{dayLabel(s.day)} · {s.title ?? m.plan_session({ name: plan.sessions[i].template })}
+					{label('weekday', s.day)} · {s.title ??
+						m.plan_session({ name: plan.sessions[i].template })}
 					<span class="muted small">≈ {s.minutes} min</span>
 				</h3>
 				<ul>
@@ -216,7 +250,7 @@
 
 	.sides {
 		display: grid;
-		grid-template-columns: 1fr 1fr;
+		grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr));
 		gap: var(--space-4);
 		margin: var(--space-4) 0;
 	}
@@ -268,6 +302,7 @@
 	}
 
 	.report.rules,
+	.warnings,
 	.fallback {
 		color: var(--warn);
 	}
@@ -305,5 +340,11 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
+	}
+
+	.warnings {
+		margin: var(--space-2) 0 0;
+		padding-left: 1.1rem;
+		font-size: 13px;
 	}
 </style>

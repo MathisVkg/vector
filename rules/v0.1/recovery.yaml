@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §7
 # Minimum rest days per weekly layout are in templates.yaml (§3.2).
 
-version: 0.2.1
+version: 0.3.0
 
 spacing:
   no_consecutive_full_body_days: true          # §7 [HARD]
@@ -30,8 +30,24 @@ climbing_day:
   days_around: 1
   avoid: { pattern: v_pull, role: main }
   alternative_session: B
+  # 0.3.0: other sessions without the avoided slot, used when the alternative is already in the
+  # week (A / B / C: C has no v_pull main either)
+  other_alternatives: [C]
   actions: [swap_session_variant, move_session]
   reason_code: climbing_recovery
+  # 0.3.0 (TASK-012): the day before a climbing day, no grip-heavy item (forearms primary)
+  grip_heavy:
+    days_before: 1
+    primary_muscles: [forearms]
+
+# 0.3.0 (TASK-012) – running day (from the plan strategy): the day before a run, no heavy
+# single-leg work (a single-leg main of these patterns) and no plyometric item.
+running_day:
+  sport: running
+  days_before: 1
+  single_leg_main_patterns: [squat, lunge, hinge]
+  plyo_exercises: [jump_squat, tuck_jump, split_jump, box_jump, star_jump, plyo_push_up]
+  reason_code: emphasis_swap
 
 # §7 – pain flag on an exercise in the last session
 pain_flag:

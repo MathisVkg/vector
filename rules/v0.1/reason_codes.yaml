@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.2.1
+version: 0.3.0
 
 codes:
   - code: fits_equipment
@@ -98,3 +98,12 @@ codes:
     key: reason.time_fill
     meaning: work added by the app so the session uses the available time
     sentence: Added work to use your session time.
+  # --- 0.3.0: strategist mode (TASK-012) ---
+  - code: emphasis_swap
+    key: reason.emphasis_swap
+    meaning: slot changed or exercise chosen to match the plan's emphasis presets
+    sentence: Chosen to match your training focus.
+  - code: block_light_week
+    key: reason.block_light_week
+    meaning: lighter week planned by the block outline (volume level low)
+    sentence: A slightly lighter week, as planned for this block.

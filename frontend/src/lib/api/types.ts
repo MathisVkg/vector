@@ -495,7 +495,7 @@ export interface PlanRead {
 		days_since_last_session: number | null;
 	} & Record<string, unknown>;
 	modifier: {
-		kind: 'return_from_break' | 'deload_week';
+		kind: 'return_from_break' | 'deload_week' | 'light_week';
 		sets_factor: number;
 		rir_delta: number;
 		rir_fixed: number | null;
@@ -529,6 +529,8 @@ export interface GenerateRequest {
 	goal_mode?: GoalMode;
 	days?: Weekday[];
 	days_since_last_session?: number | 'unknown';
+	test_skip_break?: boolean; // TASK-012: admin test toggle
+	strategy?: PlanStrategy | null; // TASK-012: confirmed strategy (strategist plan)
 }
 
 // --- LLM assistant (TASK-009) ---------------------------------------------------------------
@@ -703,6 +705,7 @@ export interface OutlineWeek {
 	intent: string;
 	volume_level: 'low' | 'normal' | 'high';
 	deload: boolean;
+	emphasis?: string | null; // TASK-012: the week's focus preset (strategist blocks)
 }
 
 export interface BlockOutline {
@@ -714,7 +717,7 @@ export interface BlockOutline {
 }
 
 export interface PlannerMeta {
-	planner: 'llm' | 'rule_fallback' | 'rule';
+	planner: 'llm' | 'rule_fallback' | 'rule' | 'strategist';
 	model?: string;
 	brief_chars?: number;
 	brief_tokens_est?: number;
@@ -746,6 +749,8 @@ export interface BlockRead {
 	outline: BlockOutline;
 	options: Record<string, unknown>;
 	model: string;
+	planner?: 'llm' | 'strategist';
+	strategy?: PlanStrategy | null;
 	status: 'active' | 'completed' | 'archived';
 	created_at: string;
 	plans: BlockWeek[];
@@ -764,7 +769,7 @@ export interface JobStep {
 
 export interface JobRead {
 	id: number;
-	kind: 'block_start' | 'block_next_week' | 'compare';
+	kind: 'block_start' | 'block_next_week' | 'compare' | 'strategy';
 	status: JobStatus;
 	request: Record<string, unknown>;
 	steps: JobStep[];
@@ -774,6 +779,10 @@ export interface JobRead {
 		week_index?: number;
 		rule_plan_id?: number;
 		llm_plan_id?: number;
+		strategist_plan_id?: number;
+		columns?: CompareColumn[];
+		strategy?: PlanStrategy;
+		strategy_notes?: string[];
 		fallback?: boolean;
 		message?: string;
 		reason?: string | null;
@@ -786,18 +795,58 @@ export interface JobRead {
 
 export interface BlockRequest extends GenerateRequest {
 	goal: string;
+	planner?: 'strategist' | 'llm';
 }
+
+export type CompareColumn = 'rules' | 'strategist' | 'llm';
 
 export interface CompareRequest extends GenerateRequest {
 	goal?: string | null;
+	columns?: CompareColumn[];
 }
 
 export interface RatingCreate {
 	job_id: number | null;
 	rule_plan_id: number | null;
 	llm_plan_id: number | null;
-	preferred: 'rule' | 'llm' | 'none';
+	strategist_plan_id?: number | null;
+	preferred: 'rule' | 'strategist' | 'llm' | 'none';
 	rule_rating: number | null;
 	llm_rating: number | null;
+	strategist_rating?: number | null;
+	strategy?: PlanStrategy | null;
 	note: string | null;
+}
+
+// --- strategist mode (TASK-012) -------------------------------------------------------------
+
+export type StrategySource = 'text' | 'form' | 'default';
+
+export interface StrategyConflict {
+	field: string;
+	text: unknown;
+	form: unknown;
+	use: 'text' | 'form';
+}
+
+export interface PlanStrategy {
+	mode: 'general_fitness' | 'strength' | 'climbing_complement';
+	sessions_per_week: number;
+	max_session_min: number;
+	days: Weekday[];
+	external_activity: { type: string; days: Weekday[] };
+	emphasis: string[];
+	required_patterns: string[];
+	prefer_exercises: string[];
+	avoid_exercises: string[];
+	finisher: 'auto' | 'always' | 'never';
+	summary: string;
+	sources: Record<string, StrategySource>;
+	conflicts: StrategyConflict[];
+	notes: string[];
+	fallback: boolean;
+}
+
+export interface StrategyRequest extends GenerateRequest {
+	goal: string;
 }

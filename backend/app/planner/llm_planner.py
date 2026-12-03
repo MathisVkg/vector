@@ -34,7 +34,7 @@ from app.planner.llm_convert import (
     violation_text,
 )
 from app.planner.llm_repair import Repair, with_candidates
-from app.planner.llm_schema import BlockOutline, WeekPlan
+from app.planner.llm_schema import LIMITS, BlockOutline, WeekPlan
 from app.planner.rule_planner import RulePlanner, _Run
 from app.plans.schema import PlanDraft, PlanWarning, WeekModifier
 from app.validator import validate_plan
@@ -99,8 +99,10 @@ class LLMPlanner:
 
     # --- model calls ------------------------------------------------------------------------
 
-    async def _call(self, feature: str, user: str, schema, calls: list, log: dict):
+    async def _call(self, feature: str, user: str, schema, calls: list, log: dict,
+                    max_tokens: int | None = None):  # fmt: skip
         prompt = load_prompt(feature)
+        settings = get_settings()
         result = await client.call(
             feature=feature,
             prompt=prompt,
@@ -110,10 +112,12 @@ class LLMPlanner:
             log_input=log,
             user_id=self.user_id,
             model=planner_model(),
-            timeout=get_settings().LLM_PLANNER_TIMEOUT_S,
+            timeout=settings.LLM_PLANNER_TIMEOUT_S,
+            max_tokens=max_tokens or settings.LLM_PLANNER_MAX_TOKENS,
         )
         calls.append({"feature": feature, "latency_ms": result.latency_ms,
-                      "ok": result.value is not None, "error": result.error})  # fmt: skip
+                      "ok": result.value is not None, "error": result.error,
+                      "truncated": result.truncated})  # fmt: skip
         return result
 
     # --- outline ----------------------------------------------------------------------------
@@ -122,6 +126,16 @@ class LLMPlanner:
         await self.step("outline", "running", None)
         run = _Run(ctx)
         brief = build_brief(ctx, run.rctx, goal, None)
+        presets: set[str] = set()
+        if ctx.strategy is not None:  # strategist blocks (TASK-012): the outline follows it
+            st = ctx.strategy
+            presets = set(st.emphasis)
+            brief["strategy"] = {
+                "summary": st.summary,
+                "emphasis": list(st.emphasis),
+                "required_patterns": list(st.required_patterns),
+                "external_activity": st.external_activity.model_dump(),
+            }
         text = brief_text(brief)
         calls: list = []
         meta: dict[str, Any] = {
@@ -140,19 +154,35 @@ class LLMPlanner:
         cat = ctx.catalogue
         allowed = {e.id for e in candidates(ctx, run.rctx)}
         out = template_outline()
-        out["title"] = safe_text(o.title, cat, set(), out["title"], allow_week_digits=True).text
-        out["summary"] = safe_text(o.summary, cat, set(), "", allow_week_digits=True).text
+        out["title"] = safe_text(o.title, cat, set(), out["title"], allow_week_digits=True,
+                                 max_chars=LIMITS["outline_title"]).text  # fmt: skip
+        out["summary"] = safe_text(o.summary, cat, set(), "", allow_week_digits=True,
+                                   max_chars=LIMITS["outline_summary"]).text  # fmt: skip
         out["session_pattern"] = safe_text(o.session_pattern, cat, set(), "",
-                                           allow_week_digits=True).text  # fmt: skip
+                                           allow_week_digits=True,
+                                           max_chars=LIMITS["session_pattern"]).text  # fmt: skip
         out["key_exercises"] = [e for e in o.key_exercises if e in allowed][:8]
         out["weeks"] = [
             {
                 "focus": safe_text(
-                    w.focus, cat, set(), f"Week {i + 1}", allow_week_digits=True
+                    w.focus,
+                    cat,
+                    set(),
+                    f"Week {i + 1}",
+                    allow_week_digits=True,
+                    max_chars=LIMITS["week_focus"],
                 ).text,
-                "intent": safe_text(w.intent, cat, set(), "", allow_week_digits=True).text,
+                "intent": safe_text(
+                    w.intent,
+                    cat,
+                    set(),
+                    "",
+                    allow_week_digits=True,
+                    max_chars=LIMITS["week_intent"],
+                ).text,  # fmt: skip
                 "volume_level": w.volume_level,
                 "deload": w.deload,
+                "emphasis": w.emphasis if w.emphasis in presets else None,
             }
             for i, w in enumerate(o.weeks)
         ]

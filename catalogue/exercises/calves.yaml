@@ -1,0 +1,113 @@
+# exercises/calves.yaml – exercise catalogue, pattern `calves`
+# Curated by hand (curation round 2, docs/catalogue-curation-01.md "curation-02"); see
+# catalogue/README.md. Own entries; edit this file directly.
+# Calf raises have their own pattern (rules 0.3.0): they are used by emphasis presets
+# (running_support) and required patterns only, never by a template slot.
+
+version: 0.1.0
+pattern: calves
+exercises:
+
+- id: calf_raise
+  name: Standing calf raise
+  pattern: calves
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [calves]
+    secondary: []
+  joint_stress: {}
+  harder: single_leg_calf_raise
+  substitutes: [dumbbell_calf_raise]
+  instructions:
+  - Stand tall with your feet hip-width apart, close to a wall you can touch for balance.
+  - Rise onto the balls of your feet as high as you can and hold for a moment.
+  - Lower your heels slowly to the floor.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Curation-02. Bodyweight, no equipment, joint stress 0 (meets the rules §2
+    guarantee for the pattern).
+
+- id: single_leg_calf_raise
+  name: Single-leg calf raise
+  pattern: calves
+  difficulty: 2
+  unilateral: true
+  measure: reps
+  load: bodyweight
+  equipment: [[support]]
+  support: low
+  muscles:
+    primary: [calves]
+    secondary: []
+  joint_stress: {}
+  easier: calf_raise
+  instructions:
+  - Stand on one foot and rest a hand on a chair or sofa back for balance only.
+  - Rise onto the ball of the foot as high as you can and hold for a moment.
+  - Lower the heel slowly. Finish the reps, then switch legs.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Curation-02. The support is for balance only (low stability is enough).
+
+- id: dumbbell_calf_raise
+  name: Dumbbell calf raise
+  pattern: calves
+  difficulty: 2
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell]]
+  muscles:
+    primary: [calves]
+    secondary: []
+  joint_stress: {}
+  substitutes: [calf_raise]
+  instructions:
+  - Stand tall with a dumbbell in each hand, arms by your sides.
+  - Rise onto the balls of your feet as high as you can and hold for a moment.
+  - Lower your heels slowly to the floor.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Curation-02.
+
+- id: seated_soleus_raise
+  name: Seated soleus raise
+  pattern: calves
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: dumbbell_single
+  equipment: [[dumbbell], [support]]
+  support: medium
+  muscles:
+    primary: [calves]
+    secondary: []
+  joint_stress: {}
+  instructions:
+  - Sit on a chair with your feet flat and knees bent at a right angle.
+  - Rest a dumbbell across your knees and hold it in place with both hands.
+  - Lift your heels as high as you can, hold for a moment, then lower them slowly.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Curation-02. Bent knee trains the soleus more than the straight-knee raises; the
+    vocabulary has no soleus, so it counts as calves. Sitting needs a stable chair (medium).

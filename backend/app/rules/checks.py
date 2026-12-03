@@ -559,7 +559,16 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
             "return_after_break.reason_code",
             r.deload.return_after_break.reason_code,
         ),
+        ("emphasis.yaml", "reason_code", r.emphasis.reason_code),
     ]
+    refs += [
+        ("emphasis.yaml", f"week_levels.{k}.reason_code", w.reason_code)
+        for k, w in r.emphasis.week_levels.items()
+    ]
+    if r.recovery.running_day is not None:
+        refs.append(
+            ("recovery.yaml", "running_day.reason_code", r.recovery.running_day.reason_code)
+        )
     return refs
 
 
@@ -635,6 +644,71 @@ def check_structure(r: RuleSet, out: list[Issue]) -> None:
         out.append(Issue(f, "llm_structure.time_fill.steps", "finisher step without the role"))
 
 
+def check_emphasis(r: RuleSet, out: list[Issue]) -> None:
+    """emphasis.yaml (§17): conflicts name presets, added slots have dosing in every mode and
+    level, balances name patterns, the alternatives of the climbing day are valid."""
+    f = "emphasis.yaml"
+    e = r.emphasis
+    names = set(e.presets)
+    patterns = {p.value for p in Pattern}
+    if e.max_presets < 1:
+        out.append(Issue(f, "max_presets", "must allow at least one preset"))
+    for name, preset in e.presets.items():
+        key = f"presets.{name}"
+        for other in preset.conflicts:
+            if other not in names:
+                out.append(Issue(f, f"{key}.conflicts", f"unknown preset {other!r}"))
+            elif other == name:
+                out.append(Issue(f, f"{key}.conflicts", "a preset cannot conflict with itself"))
+        reqs = [*preset.every_session, *preset.weekly]
+        ids = [q.id for q in reqs] + [m.id for m in preset.main_sessions]
+        if len(set(ids)) != len(ids):
+            out.append(Issue(f, key, "duplicate requirement id"))
+        for q in reqs:
+            if q.add is None:
+                continue
+            for mode in r.rule_set.goal_modes:
+                for level in Level:
+                    if r.dosing.lookup(mode, q.add.dosing, level) is None:
+                        out.append(
+                            Issue(
+                                f,
+                                f"{key}.{q.id}.add.dosing",
+                                f"unknown dosing profile {q.add.dosing!r} for "
+                                f"{mode.value} / {level.value}",
+                            )
+                        )
+        for m in preset.main_sessions:
+            if m.pattern in m.swap_from:
+                out.append(Issue(f, f"{key}.{m.id}.swap_from", "swaps a pattern into itself"))
+            if not m.swap_from and not m.promote:
+                out.append(Issue(f, f"{key}.{m.id}", "needs swap_from or promote"))
+        for b in preset.balance:
+            if b.by == "patterns":
+                for p in (*b.numerator, *b.denominator):
+                    if p not in patterns:
+                        out.append(Issue(f, f"{key}.balance.{b.id}", f"unknown pattern {p!r}"))
+    day = r.recovery.climbing_day
+    for alt in day.other_alternatives:
+        if alt not in r.templates.sessions:
+            out.append(
+                Issue(
+                    "recovery.yaml", "climbing_day.other_alternatives", f"unknown session {alt!r}"
+                )
+            )
+            continue
+        for mode in GoalMode:
+            slots = r.templates.resolved(mode)[alt]
+            if any(s.pattern is day.avoid.pattern and s.role is day.avoid.role for s in slots):
+                out.append(
+                    Issue(
+                        "recovery.yaml",
+                        "climbing_day.other_alternatives",
+                        f"session {alt} has a {day.avoid.pattern.value} slot in {mode.value}",
+                    )
+                )
+
+
 # Order matters: structural reference checks run before checks that resolve templates.
 STRUCTURAL_CHECKS: tuple[Check, ...] = (
     check_vocabularies,
@@ -651,6 +725,7 @@ DEPENDENT_CHECKS: tuple[Check, ...] = (
     check_selection,
     check_reason_codes,
     check_structure,
+    check_emphasis,
 )
 
 

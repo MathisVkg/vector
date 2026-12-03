@@ -1,7 +1,9 @@
 """What the LLMPlanner's model returns (structured output, TASK-011).
 
-Strings longer than their limit are cut (not rejected): the limits are guidance for the model
-and keep the stored texts short. The texts still go through the safety checks before use.
+Texts are never cut (TASK-012, H2): a cut text ended mid-word on screen ("…to ensure full mus").
+The limit is told to the model in the field description only (a `maxLength` in the schema made
+the server's grammar stop the string mid-word); a longer text is rejected by `safe_text` and
+the template text is shown instead.
 """
 
 from typing import Annotated, Literal
@@ -12,15 +14,22 @@ Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 ModelRole = Literal["main", "secondary", "accessory", "shoulder", "core"]
 
 
-def _cut(limit: int):
-    def cut(value: object) -> object:
-        return value[:limit] if isinstance(value, str) else value
-
-    return BeforeValidator(cut)
+# Text limits (characters). Over-limit texts are rejected in `llm_convert.safe_text`.
+LIMITS = {
+    "outline_title": 60,
+    "outline_summary": 400,
+    "session_pattern": 200,
+    "week_focus": 80,
+    "week_intent": 200,
+    "item_note": 160,
+    "session_title": 40,
+    "session_focus": 80,
+    "week_note": 300,
+}
 
 
 def Text(limit: int):  # noqa: N802 - a type factory
-    return Annotated[str, _cut(limit), Field(max_length=limit)]
+    return Annotated[str, Field(description=f"Plain text, at most {limit} characters.")]
 
 
 def _day(value: object) -> object:
@@ -28,17 +37,19 @@ def _day(value: object) -> object:
 
 
 class OutlineWeek(BaseModel):
-    focus: Text(80)
-    intent: Text(200)
+    focus: Text(LIMITS["week_focus"])
+    intent: Text(LIMITS["week_intent"])
     volume_level: Literal["low", "normal", "high"]
     deload: bool = False
+    # strategist blocks (TASK-012): one of the block's own presets for this week, or null
+    emphasis: str | None = None
 
 
 class BlockOutline(BaseModel):
-    title: Text(60)
-    summary: Text(400)
+    title: Text(LIMITS["outline_title"])
+    summary: Text(LIMITS["outline_summary"])
     weeks: list[OutlineWeek] = Field(min_length=4, max_length=4)
-    session_pattern: Text(200)
+    session_pattern: Text(LIMITS["session_pattern"])
     key_exercises: list[str] = Field(default=[], max_length=12)
 
     @model_validator(mode="after")
@@ -55,7 +66,7 @@ class WeekItem(BaseModel):
     exercise_id: str
     role: ModelRole
     sets: int = Field(ge=1, le=10)
-    note: Text(160) = ""
+    note: Text(LIMITS["item_note"]) = ""
 
 
 class WeekFinisher(BaseModel):
@@ -65,12 +76,12 @@ class WeekFinisher(BaseModel):
 
 class WeekSession(BaseModel):
     day: Annotated[Weekday, BeforeValidator(_day)]
-    title: Text(40)
-    focus: Text(80) = ""
+    title: Text(LIMITS["session_title"])
+    focus: Text(LIMITS["session_focus"]) = ""
     items: list[WeekItem] = Field(min_length=1, max_length=12)
     finisher: WeekFinisher | None = None
 
 
 class WeekPlan(BaseModel):
     sessions: list[WeekSession] = Field(min_length=1, max_length=7)
-    week_note: Text(300) = ""
+    week_note: Text(LIMITS["week_note"]) = ""

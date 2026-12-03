@@ -7,6 +7,7 @@
 	import { label, labelWith, levelLabel, modeLabel, muscleLabel } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
 	import { modifierMessage } from '../../plans/modifier.js';
+	import { isTestPlan, strategyLine } from '../../plans/strategy.js';
 	import { dateParts } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
 
@@ -19,6 +20,8 @@
 	}
 
 	const modifier = $derived(modifierMessage(plan.modifier));
+	// TASK-012: strategist plans show their focus
+	const focus = $derived(strategyLine(plan.inputs.strategy as Parameters<typeof strategyLine>[0]));
 
 	const tone = $derived(
 		plan.status === 'active' ? 'accent' : plan.status === 'draft' ? 'warn' : 'neutral'
@@ -26,7 +29,11 @@
 
 	// Warnings with parameters (e.g. climbing_day_session: day, session) use them in the text.
 	function warningText(w: { code: string; params: Record<string, string> }): string {
-		const params = { ...w.params, day: w.params.day ? label('weekday', w.params.day) : '' };
+		const params = {
+			...w.params,
+			day: w.params.day ? label('weekday', w.params.day) : '',
+			preset: w.params.preset ? label('emphasis', w.params.preset) : ''
+		};
 		return labelWith('plan_warning', w.code, params) ?? w.code;
 	}
 </script>
@@ -35,6 +42,7 @@
 	<div class="title">
 		<div class="row">
 			<Badge {tone}>{label('plan_status', plan.status)}</Badge>
+			{#if isTestPlan(plan)}<Badge tone="warn">{m.plan_test_badge()}</Badge>{/if}
 			<span class="muted small">
 				{modeLabel(plan.inputs.goal_mode)} · {levelLabel(plan.inputs.level)} · {m.plan_rules({
 					version: plan.rules_version
@@ -46,13 +54,24 @@
 	{#if actions}<div class="row actions">{@render actions()}</div>{/if}
 </div>
 
+{#if focus}
+	<p class="muted small focus">
+		{m.strategy_line({
+			emphasis: focus.emphasis.map((e) => label('emphasis', e)).join(', ') || m.strategy_none(),
+			required: focus.required.map((p) => label('pattern', p)).join(', ') || m.strategy_none()
+		})}
+	</p>
+{/if}
+
 {#if modifier}
 	<p class="notice">
 		{modifier.key === 'plan_modifier_deload'
 			? m.plan_modifier_deload(modifier.params)
 			: modifier.key === 'plan_modifier_break'
 				? m.plan_modifier_break(modifier.params)
-				: m.plan_modifier_break_sets(modifier.params)}
+				: modifier.key === 'plan_modifier_light'
+					? m.plan_modifier_light(modifier.params)
+					: m.plan_modifier_break_sets(modifier.params)}
 	</p>
 {/if}
 
@@ -80,6 +99,10 @@
 
 	h1 {
 		font-size: 40px;
+	}
+
+	.focus {
+		margin: 0 0 var(--space-3);
 	}
 
 	.notice {

@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §3.4
 # The RulePlanner's plans are checked against the A / B templates (§3) instead.
 
-version: 0.2.1
+version: 0.3.0
 
 llm_structure:
   # Per session (the finisher is not a work item)

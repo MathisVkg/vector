@@ -6,7 +6,7 @@ protocol; whatever produces the draft, the validator checks it before it is stor
 
 from dataclasses import dataclass, field
 from datetime import date, timedelta
-from typing import Protocol
+from typing import Any, Protocol
 
 from app.exercises.models import Catalogue
 from app.plans.schema import WEEKDAYS, Capabilities, PlanDraft, PlanItem, Weekday, WeekModifier
@@ -43,6 +43,7 @@ class PlanRequest:
     max_session_min: int
     days: tuple[Weekday, ...]
     days_since_last_session: int | None  # None = unknown
+    skip_break_rule: bool = False  # admin test toggle (TASK-012): no §9 break modifier
 
 
 @dataclass(frozen=True)
@@ -106,6 +107,20 @@ class PlanContext:
     previous: tuple[PreviousPlan, ...] = ()  # newest first, all before `request.week_start`
     pain_flagged: frozenset[str] = frozenset()  # flagged in the 7 days before the week (§7)
     log: TrainingLog = field(default_factory=TrainingLog)  # completed session logs (§8)
+    # strategist mode (TASK-012): the plan strategy (`app.planner.strategy.PlanStrategy`),
+    # running days from it, and the block outline's week (volume level, deload, focus preset)
+    strategy: Any = None
+    running_days: frozenset[date] = frozenset()
+    week_focus: "WeekFocus | None" = None
+
+
+@dataclass(frozen=True)
+class WeekFocus:
+    """The block outline's plan for one week (strategist blocks)."""
+
+    volume_level: str = "normal"  # low / normal / high
+    deload: bool = False
+    preset: str | None = None  # one of the block's own presets
 
 
 class Planner(Protocol):

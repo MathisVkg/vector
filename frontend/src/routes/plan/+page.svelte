@@ -29,6 +29,8 @@
 	const current = $derived(data.current.ok ? data.current.data : null);
 	const rules = $derived(data.rules.ok ? data.rules.data : null);
 	const profile = $derived(data.me.ok ? data.me.data.profile : null);
+	// TASK-012: the admin-only test toggle ("plan as if trained recently")
+	const admin = $derived(data.me.ok && data.me.data.is_superuser);
 	const today = localIsoDate(new Date());
 
 	// §7: never switched automatically, only suggested
@@ -39,6 +41,7 @@
 	// TASK-011: assistant blocks and compare mode run as background jobs
 	let blockOpen = $state(false);
 	let compareOpen = $state(false);
+	let goalOpen = $state(false); // TASK-012: one week with the strategist
 	let job = $state<JobRead | null>(null);
 	// show the latest job while it runs, or for 10 minutes after it finished
 	$effect(() => {
@@ -50,6 +53,7 @@
 	function started(j: JobRead) {
 		blockOpen = false;
 		compareOpen = false;
+		goalOpen = false;
 		job = j;
 	}
 
@@ -66,6 +70,9 @@
 		{m.plan_next_week()}
 	</Button>
 	{#if data.assistant}
+		<Button onclick={() => (goalOpen = true)} disabled={!rules || jobActive(job)}>
+			<Sparkles aria-hidden="true" />{m.goal_action()}
+		</Button>
 		<Button onclick={() => (blockOpen = true)} disabled={!rules || jobActive(job)}>
 			<Sparkles aria-hidden="true" />{m.block_action()}
 		</Button>
@@ -174,6 +181,7 @@
 			{rules}
 			{profile}
 			lastSession={data.lastSession}
+			{admin}
 			ondone={() => (generating = false)}
 		/>
 	</Sheet>
@@ -181,10 +189,13 @@
 
 {#if rules}
 	<Sheet bind:open={blockOpen} title={m.block_title()}>
-		<BlockForm mode="block" {rules} {profile} onstarted={started} />
+		<BlockForm mode="block" {rules} {profile} {admin} onstarted={started} />
 	</Sheet>
 	<Sheet bind:open={compareOpen} title={m.compare_title()}>
-		<BlockForm mode="compare" {rules} {profile} onstarted={started} />
+		<BlockForm mode="compare" {rules} {profile} {admin} onstarted={started} />
+	</Sheet>
+	<Sheet bind:open={goalOpen} title={m.goal_title()}>
+		<BlockForm mode="goal" {rules} {profile} {admin} onstarted={started} />
 	</Sheet>
 {/if}
 

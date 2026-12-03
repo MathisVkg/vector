@@ -28,6 +28,13 @@ from app.plans.schema import (
     WeekModifier,
 )
 from app.rules.models import Dose, GoalMode, Role, Slot
+from app.validator.emphasis import (
+    UPPER_BODY,
+    Layout,
+    active_presets,
+    blocked_sessions,
+    strategy_layout,
+)
 from app.validator.rules_math import (
     RuleContext,
     achievable_loads,
@@ -59,6 +66,7 @@ class _Pick:
     trimmed: bool = False  # §4 reduction order touched it
     reasons: list[Reason] = field(default_factory=list)
     prescription: "progression.Prescription | None" = None  # §8 from the logs
+    emphasis: bool = False  # strategist: chosen or changed for the strategy (emphasis_swap)
 
 
 class RulePlanner:
@@ -89,6 +97,18 @@ class _Run:
         self.warnings: list[PlanWarning] = []
         self.used: dict[str, str] = {}  # exercise id -> slot id (no duplicates in a week)
         self.exercises = sorted(ctx.catalogue.exercises, key=lambda e: e.id)
+        # strategist mode (TASK-012, §17); all empty without a strategy
+        self.strategy = ctx.strategy
+        st = self.strategy
+        self.presets = active_presets(self.rules, st.emphasis) if st is not None else []
+        self.avoid: set[str] = set(st.avoid_exercises) if st is not None else set()
+        self.prefer: set[str] = set(st.prefer_exercises) if st is not None else set()
+        self.layout: Layout | None = None
+        run_rule = self.rules.recovery.running_day
+        self.plyo: set[str] = set(run_rule.plyo_exercises) if run_rule else set()
+        self.before_climb: set[str] = set()  # templates the day before a climbing day
+        self.before_run: set[str] = set()  # templates the day before a run
+        self._best_fit = 0.0
 
     # --- 1. template and layout (§3, §7) ---------------------------------------------------
 
@@ -100,6 +120,18 @@ class _Run:
         order = list(layout.weeks[layout_week])
         templates = self.rules.templates.resolved(self.mode)
         order = self._climbing_days(order, days, templates)
+        if self.strategy is not None:
+            self.layout = strategy_layout(
+                self.rules,
+                self.mode,
+                self.strategy.emphasis,
+                self.strategy.required_patterns,
+                order,
+                blocked_sessions(self.rules, self.ctx.request.week_start, days,
+                                 self.ctx.log.climbing_days),
+            )  # fmt: skip
+            templates = self.layout.templates
+            self.before_climb, self.before_run = self._days_before(order, days)
         self.multiplicity = Counter(order)
         self.modifier = self._modifier()
 
@@ -153,9 +185,33 @@ class _Run:
             setup_id=self.ctx.setup_id,
             capabilities=self.ctx.capabilities,
         )
+        if self.strategy is not None:
+            caps_inputs = caps_inputs.model_copy(
+                update={
+                    "strategy": self.strategy.model_dump(mode="json"),
+                    "running_days": sorted(
+                        d
+                        for d in self.ctx.running_days
+                        if req.week_start - timedelta(days=1) <= d <= req.week_start + timedelta(7)
+                    ),
+                }
+            )
+        if req.skip_break_rule:
+            caps_inputs = caps_inputs.model_copy(update={"test_skip_break": True})
+        if self.ctx.week_focus is not None:
+            wf = self.ctx.week_focus
+            caps_inputs = caps_inputs.model_copy(
+                update={
+                    "week_focus": {
+                        "volume_level": wf.volume_level,
+                        "deload": wf.deload,
+                        "preset": wf.preset,
+                    }
+                }  # fmt: skip
+            )
         return PlanDraft(
             week_start=req.week_start,
-            planner=RulePlanner.name,
+            planner="strategist" if self.strategy is not None else RulePlanner.name,
             rules_version=self.rules.version,
             rules_hash=self.rules.content_hash,
             catalogue_hash=self.ctx.catalogue.content_hash,
@@ -188,11 +244,35 @@ class _Run:
             when = self.ctx.request.week_start + timedelta(days=WEEKDAYS.index(day))
             near = any(abs((c - when).days) <= rule.days_around for c in climbing)
             if near and avoided(name):
+                # 0.3.0: an alternative not yet in the week (A / B / C), else the first one
+                options = [
+                    a for a in (alt, *rule.other_alternatives) if a in templates and not avoided(a)
+                ]
+                alt = next((a for a in options if a not in out), alt)
                 out[i] = alt
                 self.warnings.append(
                     PlanWarning(code="climbing_day_session", params={"day": day, "session": alt})
                 )
         return out
+
+    def _days_before(self, order: list[str], days) -> tuple[set[str], set[str]]:
+        """Templates of sessions the day(s) before a climbing day (grip, 0.3.0) and before a
+        run (running_day, 0.3.0)."""
+        climb_rule = self.rules.recovery.climbing_day.grip_heavy
+        run_rule = self.rules.recovery.running_day
+        climb: set[str] = set()
+        run: set[str] = set()
+        for name, day in zip(order, days, strict=True):
+            when = self.ctx.request.week_start + timedelta(days=WEEKDAYS.index(day))
+            if climb_rule and any(
+                0 < (c - when).days <= climb_rule.days_before for c in self.ctx.log.climbing_days
+            ):
+                climb.add(name)
+            if run_rule and any(
+                0 < (r - when).days <= run_rule.days_before for r in self.ctx.running_days
+            ):
+                run.add(name)
+        return climb, run
 
     def _layout_week(self, weeks: int) -> int:
         """Alternate A/B/A and B/A/B (§3.2) when last week had a plan."""
@@ -212,6 +292,8 @@ class _Run:
         req = self.ctx.request
         prev_week = self._previous_week()
         days = req.days_since_last_session
+        if req.skip_break_rule:
+            days = 0  # admin test toggle: plan as if trained recently (no §9 break modifier)
         if days is None:
             if not self.ctx.previous:
                 band_index = len(bands) - 1  # unknown on the very first plan: > 20 days
@@ -227,7 +309,12 @@ class _Run:
             band_index = _band_for(bands, days)
         week_index = 0
         # Continue a multi-week return (e.g. week 2 at -20 %) when last week started one.
-        if bands[band_index].weeks == () and prev_week and prev_week.modifier is not None:
+        if (
+            bands[band_index].weeks == ()
+            and prev_week
+            and prev_week.modifier is not None
+            and not req.skip_break_rule
+        ):
             pm = prev_week.modifier
             if pm.kind == "return_from_break" and pm.break_band is not None:
                 nxt = (pm.break_week or 0) + 1
@@ -243,6 +330,15 @@ class _Run:
                 rir_delta=w.rir_delta,
                 break_band=band_index,
                 break_week=week_index,
+            )
+        # Strategist blocks: the outline's deload week, then its light week (§17)
+        wf = self.ctx.week_focus
+        if wf is not None and wf.deload:
+            return WeekModifier(
+                kind="deload_week",
+                reason_code=deload.scheduled.reason_code or "deload_week",
+                sets_factor=deload.scheduled.sets_factor,
+                rir_fixed=deload.scheduled.rir,
             )
         # Reactive deload (§8.4 high effort → §9): effort ≥ 9 on 2 sessions in the last week.
         if self._high_effort_week():
@@ -261,6 +357,14 @@ class _Run:
                 sets_factor=deload.scheduled.sets_factor,
                 rir_fixed=deload.scheduled.rir,
             )
+        if wf is not None and wf.volume_level == "low":
+            level = self.rules.emphasis.week_levels.get("low")
+            if level is not None and level.sets_factor:
+                return WeekModifier(
+                    kind="light_week",
+                    reason_code=level.reason_code or "block_light_week",
+                    sets_factor=level.sets_factor,
+                )
         return None
 
     def _high_effort_week(self) -> bool:
@@ -323,6 +427,8 @@ class _Run:
                 )
             for joint in sorted(joints):
                 pick.reasons.append(Reason(code="joint_friendly", params={"joint": joint}))
+            if self.layout is not None and (pick.emphasis or slot.id in self.layout.changed):
+                pick.reasons.append(Reason(code=self.rules.emphasis.reason_code))
             pick.item = self._item(pick, best_ex, pattern, dose, ranked)
             self.used[best_ex.id] = slot.id
             return True
@@ -344,6 +450,8 @@ class _Run:
                 passing.append(ex)
             elif why.startswith("joint:"):
                 joints.add(why.split(":", 1)[1])
+        if self.strategy is not None:
+            passing = self._strategy_filter(pick, passing)
         if not passing:
             return [], joints
         free = [e for e in passing if self.used.get(e.id, pick.slot.id) == pick.slot.id]
@@ -368,8 +476,19 @@ class _Run:
             code = self.rules.recovery.pain_flag.reason_code or "pain_substitute"
             if Reason(code=code) not in pick.reasons:
                 pick.reasons.append(Reason(code=code))
+        if self.strategy is not None:
+            role = pick.slot.role.value
+            self._best_fit = max(
+                scoring.load_fit(e, role, self.level, self.ctx.capabilities, self.rules)
+                for e in passing
+            )
         scored = [(ex, *self._score(pick, ex, history)) for ex in passing]
         scored.sort(key=lambda t: (-t[2], t[0].id))
+        if self.strategy is not None and scored:
+            # the strategy's bonuses changed the choice → emphasis_swap
+            base = min(scored, key=lambda t: (-scoring.weighted(t[1], self.rules), t[0].id))
+            if base[0].id != scored[0][0].id:
+                pick.emphasis = True
         top = self.rules.selection.scoring.candidates_per_slot
         ranked = [
             (
@@ -390,7 +509,61 @@ class _Run:
             "preference": scoring.preference(ex, self.ctx.prefs),
             "time_cost": scoring.time_cost(ex, self.ctx.request.max_session_min),
         }
-        return parts, scoring.weighted(parts, self.rules)
+        score = scoring.weighted(parts, self.rules)
+        if self.strategy is not None:
+            e = self.rules.emphasis
+            parts["emphasis"] = (
+                1.0 if any(p.bonus is not None and p.bonus.matches(ex) for _, p in self.presets)
+                else 0.0
+            )  # fmt: skip
+            gap_ok = role != "main" or parts["load_fit"] >= self._best_fit - (
+                e.prefer_max_load_fit_gap
+            )
+            parts["prefer"] = 1.0 if ex.id in self.prefer and gap_ok else 0.0
+            score = round(score + e.bonus_weight * parts["emphasis"]
+                          + e.prefer_weight * parts["prefer"], 4)  # fmt: skip
+        return parts, score
+
+    def _strategy_filter(self, pick: _Pick, passing: list[Exercise]) -> list[Exercise]:
+        """Strategist filters (§17): avoided exercises (hard), the day before a run (no
+        single-leg main, no plyometrics) and a climbing day (no grip-heavy item), the weekly
+        plyometric limit, then the preset's `restrict` rules (soft: ignored when nothing
+        matches; the minimum then becomes a warning)."""
+        out = [e for e in passing if e.id not in self.avoid]
+        if not out:
+            return out
+        slot = pick.slot
+
+        def keep(filtered: list[Exercise]) -> None:
+            nonlocal out
+            if filtered:  # a recovery filter never empties the slot
+                out = filtered
+
+        run_rule = self.rules.recovery.running_day
+        if run_rule is not None and pick.template in self.before_run:
+            pats = {p.value for p in run_rule.single_leg_main_patterns}
+            if slot.role is Role.main and slot.pattern.value in pats:
+                keep([e for e in out if not e.unilateral])
+            keep([e for e in out if e.id not in self.plyo])
+        grip = self.rules.recovery.climbing_day.grip_heavy
+        if grip is not None and pick.template in self.before_climb:
+            keep([e for e in out if not set(e.muscles.primary) & set(grip.primary_muscles)])
+        limit = min(
+            (p.max_plyo_items for _, p in self.presets if p.max_plyo_items is not None),
+            default=None,
+        )
+        if limit is not None:
+            used = sum(1 for eid in self.used if eid in self.plyo)
+            if used >= limit:
+                keep([e for e in out if e.id not in self.plyo])
+        rules = self.layout.restrict.get(slot.id, []) if self.layout else []
+        if rules:
+            matching = [e for e in out if all(m.matches(e) for _, m in rules)]
+            if matching:
+                if len(matching) < len(out):
+                    pick.emphasis = True
+                out = matching
+        return out
 
     def _candidate(self, pick: _Pick, ex: Exercise) -> Candidate:
         parts, score = self._score(pick, ex, self._history(pick.slot.id))
@@ -459,6 +632,8 @@ class _Run:
         # 6. fixed picks within the §5 ranges: top of the set range for main and secondary,
         # bottom for accessories; the rep / second range as given; rest = lower bound.
         sets = dose.sets.max if role in ("main", "secondary") else dose.sets.min
+        if pattern in UPPER_BODY and any(p.upper_body_sets == "minimum" for _, p in self.presets):
+            sets = dose.sets.min  # running_support: upper body at the minimum (§17)
         mod = self.modifier
         if mod is not None:
             sets = scale_sets(sets, mod.sets_factor, role)
@@ -652,6 +827,9 @@ class _Run:
             candidates=[c for _, c in ranked],
         )
 
+    def _seconds_items(self, items) -> int:
+        return session_seconds(items, self.ctx.catalogue, self.rules)
+
     def _seconds(self, picks: list[_Pick]) -> int:
         return session_seconds(
             (p.item for p in picks if p.item is not None), self.ctx.catalogue, self.rules
@@ -685,6 +863,8 @@ class _Run:
                 if not hit:
                     continue
                 if action == "remove":
+                    if self.layout is not None and p.slot.pattern.value in self.layout.protect:
+                        continue  # a preset protects this pattern (e.g. shoulder_health)
                     removed.append(
                         RemovedSlot(
                             slot_id=p.slot.id,

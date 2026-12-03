@@ -8,15 +8,22 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
+from app.exercises import get_catalogue
 from app.llm_gateway import client as llm_client
+from app.planner.base import InvalidRequest
+from app.planner.strategy import PlanStrategy, apply_choices
+from app.planner.strategy_call import checks_for
 from app.plans import jobs
+from app.plans.service import build_context, form_values
 from app.plans.tables import Plan, PlanBlock, PlannerJob, PlannerRating
-from app.profiles.users import CurrentUser, current_user
+from app.profiles.tables import Profile
+from app.profiles.users import CurrentUser, current_user, default_profile
+from app.rules import get_rules
 
 router = APIRouter(tags=["blocks"], dependencies=[Depends(current_user)])
 Session = Annotated[AsyncSession, Depends(get_async_session)]
@@ -31,14 +38,31 @@ class PlanOptions(BaseModel):
     goal_mode: str | None = None
     days: list[str] | None = None
     days_since_last_session: int | Literal["unknown"] | None = None
+    test_skip_break: bool = False  # TASK-012: admin test toggle (break rule skipped)
 
 
 class BlockBody(PlanOptions):
     goal: str = Field(min_length=3, max_length=1000)
+    # TASK-012: strategist (default; the confirmed strategy from the review card) or the
+    # experimental assistant planner
+    planner: Literal["strategist", "llm"] = "strategist"
+    strategy: dict[str, Any] | None = None
+
+
+class StrategyBody(PlanOptions):
+    goal: str = Field(min_length=3, max_length=1000)
+
+
+class StrategyEdit(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    strategy: dict[str, Any]
 
 
 class CompareBody(PlanOptions):
     goal: str | None = Field(default=None, max_length=1000)
+    columns: list[Literal["rules", "strategist", "llm"]] | None = None
+    strategy: dict[str, Any] | None = None
 
 
 class JobRead(BaseModel):
@@ -71,6 +95,8 @@ class BlockRead(BaseModel):
     outline: dict[str, Any]
     options: dict[str, Any]
     model: str
+    planner: str = "llm"
+    strategy: dict[str, Any] | None = None  # strategist blocks (TASK-012)
     status: str
     created_at: datetime
     plans: list[BlockWeek]
@@ -84,9 +110,12 @@ class RatingBody(BaseModel):
     job_id: int | None = None
     rule_plan_id: int | None = None
     llm_plan_id: int | None = None
-    preferred: Literal["rule", "llm", "none"]
+    strategist_plan_id: int | None = None  # TASK-012: three columns
+    preferred: Literal["rule", "strategist", "llm", "none"]
     rule_rating: int | None = Field(default=None, ge=1, le=5)
     llm_rating: int | None = Field(default=None, ge=1, le=5)
+    strategist_rating: int | None = Field(default=None, ge=1, le=5)
+    strategy: dict[str, Any] | None = None  # the strategy the strategist column used
     note: str | None = Field(default=None, max_length=1000)
 
 
@@ -105,6 +134,8 @@ def _require_assistant() -> None:
 
 
 async def _start(session: AsyncSession, user: CurrentUser, kind: str, request: dict) -> JobRead:
+    if request.get("test_skip_break") and not user.is_superuser:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
     try:
         job = await jobs.create_job(session, user.id, kind, request)
     except jobs.JobBusy as exc:
@@ -137,6 +168,8 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
         outline=block.outline,
         options=block.options,
         model=block.model,
+        planner=block.planner,
+        strategy=block.strategy,
         status=block.status,
         created_at=block.created_at,
         plans=[
@@ -162,6 +195,42 @@ async def start_block(body: BlockBody, user: CurrentUser, session: Session) -> J
     """A 4-week block from a goal: the outline and week 1 (a job; poll `/jobs/{id}`)."""
     _require_assistant()
     return await _start(session, user, "block_start", body.model_dump(mode="json"))
+
+
+@router.post("/plans/strategy", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
+async def plan_strategy(body: StrategyBody, user: CurrentUser, session: Session) -> JobRead:
+    """The strategy for a goal, for the review card (a job; nothing is planned yet)."""
+    _require_assistant()
+    return await _start(session, user, "strategy", body.model_dump(mode="json"))
+
+
+@router.patch("/blocks/{block_id}/strategy", response_model=BlockRead)
+async def edit_strategy(
+    block_id: int, body: StrategyEdit, user: CurrentUser, session: Session
+) -> BlockRead:
+    """Change a strategist block's strategy: it applies from the next unplanned week (planned
+    weeks keep the strategy they were built with). Checked again like a new one."""
+    block = await _owned_block(session, user, block_id)
+    if block.planner != "strategist":
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "NOT_STRATEGIST"})
+    profile = await session.get(Profile, user.id) or default_profile(user)
+    rules = get_rules()
+    options = jobs.options_from({**block.options, "week_start": None})
+    try:
+        strategy = PlanStrategy.model_validate(body.strategy)
+        base = await build_context(session, user.id, profile, options, rules, get_catalogue(),
+                                   date.today())  # fmt: skip
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)[:500]) from None
+    except InvalidRequest as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", exc.field], "msg": exc.message}],
+        ) from None
+    form = form_values(profile, options, rules)
+    block.strategy = apply_choices(strategy, form, checks_for(base)).model_dump(mode="json")
+    await session.commit()
+    return await _block_read(session, block)
 
 
 @router.post("/blocks/{block_id}/next-week", status_code=status.HTTP_202_ACCEPTED,
@@ -214,7 +283,7 @@ async def delete_block(
 
 @router.post("/plans/compare", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
 async def compare(body: CompareBody, user: CurrentUser, session: Session) -> JobRead:
-    """A RulePlanner draft and an LLMPlanner draft for the same week (a job)."""
+    """Up to three drafts for the same week: rules, strategist, assistant (a job)."""
     _require_assistant()
     return await _start(session, user, "compare", body.model_dump(mode="json"))
 

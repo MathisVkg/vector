@@ -32,7 +32,8 @@ export function jobLines(job: JobRead): JobLine[] {
 	const lines: JobLine[] = [];
 	for (const s of job.steps) {
 		const state: LineState = s.status;
-		if (s.key === 'outline') lines.push({ key: 'job_step_outline', params: {}, state });
+		if (s.key === 'strategy') lines.push({ key: 'job_step_strategy', params: {}, state });
+		else if (s.key === 'outline') lines.push({ key: 'job_step_outline', params: {}, state });
 		else if (s.key === 'rules') lines.push({ key: 'job_step_rules', params: {}, state });
 		else if (s.key === 'week') {
 			lines.push(
@@ -68,6 +69,7 @@ export function jobTarget(
 	| null {
 	if (job.status !== 'done' || !job.result) return null;
 	if (job.kind === 'compare') return { kind: 'compare', id: job.id };
+	if (job.kind === 'strategy') return null; // the review card takes over
 	if (job.result.block_id !== undefined) return { kind: 'block', id: job.result.block_id };
 	if (job.result.plan_id !== undefined) return { kind: 'plan', id: job.result.plan_id };
 	return null;
@@ -87,7 +89,8 @@ export interface Report {
 }
 
 export function report(meta: PlannerMeta | null | undefined): Report | null {
-	if (!meta || meta.planner === 'rule') return null;
+	// TASK-012: rule and strategist weeks have no assistant report
+	if (!meta || meta.planner === 'rule' || meta.planner === 'strategist') return null;
 	return {
 		byRules: meta.planner === 'rule_fallback',
 		model: meta.model ?? null,

@@ -46,7 +46,7 @@ class Settings(BaseSettings):
 
     # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
     RULES_DIR: Path = default_rules_dir()
-    RULES_VERSION: str = "0.2.1"
+    RULES_VERSION: str = "0.3.0"
 
     # Exercise catalogue (catalogue/). Empty CATALOGUE_DIR = auto-detect.
     CATALOGUE_DIR: Path = default_catalogue_dir()
@@ -67,6 +67,10 @@ class Settings(BaseSettings):
     LLM_PLANNER_REPAIR_ROUNDS: int = Field(1, ge=0, le=2)
     # Send limitation details (health data) to the model. Off: only "a joint you protect".
     LLM_ALLOW_HEALTH_DATA: bool = False
+    # TASK-012: max_tokens sent with every call (an answer cut at the limit is retried once,
+    # then the feature falls back). The planner's week plans are the longest answers.
+    LLM_MAX_TOKENS: int = Field(2048, ge=64, le=32768)
+    LLM_PLANNER_MAX_TOKENS: int = Field(6144, ge=256, le=32768)
 
     @field_validator("RULES_DIR", "CATALOGUE_DIR", mode="before")
     @classmethod

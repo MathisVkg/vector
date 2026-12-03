@@ -4,7 +4,7 @@ Every plan that reaches the database has passed the validator (`validate_plan`).
 """
 
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
 from sqlalchemy import select
@@ -21,6 +21,8 @@ from app.planner.base import (
     default_week_start,
 )
 from app.planner.rule_planner import RulePlanner
+from app.planner.strategist import StrategistPlanner
+from app.planner.strategy import FormValues, PlanStrategy, strategy_options
 from app.plans.schema import (
     WEEKDAYS,
     Capabilities,
@@ -36,6 +38,7 @@ from app.profiles.tables import EquipmentSetup, Profile, SetupItem, UserExercise
 from app.rules.models import GoalMode, Level, RuleSet
 from app.tracking.history import pain_flagged, training_log
 from app.validator import Violation, context_for, validate_plan
+from app.validator.emphasis import unmet
 from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
 
 PLANNER = RulePlanner()
@@ -57,6 +60,7 @@ class GenerateOptions:
     goal_mode: str | None = None
     days: tuple[str, ...] | None = None
     days_since_last_session: int | None = None  # None = unknown
+    skip_break_rule: bool = False  # admin test toggle (TASK-012)
 
 
 async def active_capabilities(
@@ -158,6 +162,7 @@ async def build_context(
             max_session_min=minutes,
             days=days,
             days_since_last_session=days_since,
+            skip_break_rule=options.skip_break_rule,
         ),
         capabilities=caps,
         setup_id=setup_id,
@@ -178,6 +183,89 @@ def generate(ctx: PlanContext) -> PlanDraft:
     if violations:
         raise PlanInvalid(violations)
     return draft
+
+
+# --- strategist mode (TASK-012) -------------------------------------------------------------
+
+
+def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> FormValues:
+    """What the form shows: the request options with the profile defaults applied."""
+    spw = options.sessions_per_week or profile.sessions_per_week
+    given = {
+        name
+        for name, value in (
+            ("mode", options.goal_mode),
+            ("sessions_per_week", options.sessions_per_week),
+            ("max_session_min", options.max_session_min),
+            ("days", options.days),
+        )
+        if value
+    }
+    try:
+        days = check_days(rules, spw, tuple(options.days)) if options.days else None
+    except InvalidRequest:
+        days = None
+    return FormValues(
+        goal_mode=options.goal_mode or profile.goal_mode,
+        sessions_per_week=spw,
+        max_session_min=options.max_session_min or profile.max_session_min,
+        days=tuple(days or default_days(rules, spw)),
+        finisher=profile.finisher,
+        given=frozenset(given),
+    )
+
+
+def strategy_request(options: GenerateOptions, strategy: PlanStrategy) -> GenerateOptions:
+    """The request planned with: the strategy's mode, sessions, minutes and days."""
+    return replace(options, **{k: (tuple(v) if k == "days" else v)
+                               for k, v in strategy_options(strategy).items()})  # fmt: skip
+
+
+def with_strategy(ctx: PlanContext, strategy: PlanStrategy, week_focus=None) -> PlanContext:
+    """Attach the strategy: its external activity days become climbing / running days."""
+    act = strategy.external_activity
+    dates: set[date] = set()
+    for day in act.days:
+        i = WEEKDAYS.index(day)
+        for week in (-1, 0, 1):
+            dates.add(ctx.request.week_start + timedelta(days=7 * week + i))
+    log = ctx.log
+    running: frozenset[date] = frozenset()
+    if act.type == "climbing" and dates:
+        log = replace(log, climbing_days=frozenset(log.climbing_days | dates))
+    elif act.type == "running" and dates:
+        running = frozenset(dates)
+    return replace(ctx, strategy=strategy, log=log, running_days=running, week_focus=week_focus)
+
+
+def emphasis_warnings(draft: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> PlanDraft:
+    """Recompute the `emphasis_unmet` warnings of a strategist plan (after a swap)."""
+    st = draft.inputs.strategy or {}
+    ctx = context_for(draft, rules, catalogue)
+    missing = unmet(
+        sorted(draft.sessions, key=lambda s: s.order),
+        rules,
+        catalogue,
+        ctx,
+        st.get("emphasis", []),
+        draft.inputs.finisher,
+    )
+    keep = [w for w in draft.warnings if w.code != "emphasis_unmet"]
+    keep += [
+        PlanWarning(code="emphasis_unmet", params={"preset": p, "rule": r}) for p, r in missing
+    ]
+    return draft.model_copy(update={"warnings": keep})
+
+
+def generate_strategist(ctx: PlanContext) -> tuple[PlanDraft, dict]:
+    """Strategist plan and its meta, validated (same errors as `generate`)."""
+    draft, meta = StrategistPlanner().plan(ctx)
+    if ctx.setup_id is None:
+        draft.warnings.insert(0, PlanWarning(code="no_active_setup"))
+    violations = validate_plan(draft, ctx.rules, ctx.catalogue)
+    if violations:
+        raise PlanInvalid(violations)
+    return draft, meta
 
 
 # --- swap ---------------------------------------------------------------------------------
@@ -246,6 +334,8 @@ def swap(
                  for i in s.items]  # fmt: skip
         sessions.append(s.model_copy(update={"items": items}))
     updated = draft.model_copy(update={"sessions": sessions})
+    if updated.planner == "strategist":
+        updated = emphasis_warnings(updated, rules, catalogue)  # the user's choice may miss one
     violations = validate_plan(updated, rules, catalogue)
     if violations:
         raise SwapRefused("SWAP_INVALID", "the plan would break the rules", violations)

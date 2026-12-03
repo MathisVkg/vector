@@ -1,0 +1,145 @@
+# emphasis.yaml – emphasis presets of the plan strategy (strategist mode, TASK-012)
+# Source: docs/training-rules-v0.1.md §17
+#
+# A plan strategy lists 0–2 presets. They change the week the RulePlanner builds:
+#   bonus         – scoring bonus for matching exercises (§10.2, `bonus_weight`)
+#   main_sessions – a main of `pattern` in at least `min` sessions (`all` = every session);
+#                   fixed by turning a main slot of a `swap_from` pattern into this pattern, or
+#                   by promoting a secondary slot of the pattern (`promote`)
+#   every_session – at least `min` matching items in every session
+#   weekly        – at least `min` matching items in the week (`role: main`: as a main)
+#   fixes, in the order given: `restrict` (choose a matching exercise for an existing slot of a
+#                   matching pattern), `add` (add a slot; the first `add.patterns` entry not
+#                   already in the session)
+#   balance       – weekly hard sets (by pattern) or volume (by muscle): numerator ≥ min ×
+#                   denominator. Pattern balances are met by taking work off the other side:
+#                   a set down to the §5 minimum, then dropping a secondary / accessory item
+#                   (removed slot `emphasis_balance`); never a main or a required pattern
+#   finisher      – `always` / `off` (overrides `auto`; an explicit strategy setting wins)
+#   max_plyo_items – at most this many plyometric items a week (recovery.yaml running_day list)
+#   upper_body_sets – `minimum`: upper-body items at the bottom of their §5 set range
+#   protect       – patterns the §4 reduction order must not remove
+#
+# A match lists conditions that must all hold: `patterns` (the exercise's pattern), `unilateral`,
+# `ids`, `muscles` (primary or secondary).
+# Conflicts: the first preset listed wins; a preset listed in `conflicts` of an earlier one is
+# dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
+# to meet one. Changed slots and restricted picks get the reason code below.
+
+version: 0.3.0
+
+max_presets: 2
+reason_code: emphasis_swap
+bonus_weight: 0.15          # added to the §10.2 weighted score of a matching exercise
+prefer_weight: 0.30         # strategy `prefer_exercises`
+# A preferred exercise gets no bonus in a main slot when its load fit is this much below the
+# best candidate's: a bodyweight variant never beats a loaded one that fits (§10.2 load fit).
+prefer_max_load_fit_gap: 0.30
+
+# Outline `volume_level` of a block week -> week change (deload weeks use deload.yaml).
+week_levels:
+  low:    { sets_factor: 0.8, reason_code: block_light_week }
+  normal: {}
+  high:   { extra_sets: 1 }     # +1 set on the week-focus items, within §5 ranges and §6 caps
+
+presets:
+  pull_priority:
+    conflicts: [push_priority]
+    bonus: { patterns: [v_pull, h_pull] }
+    main_sessions:
+      - { id: v_pull_main, pattern: v_pull, min: 2, swap_from: [h_pull] }
+    every_session:
+      - id: h_pull_every_session
+        match: { patterns: [h_pull] }
+        fix: [add]
+        add: { patterns: [h_pull], role: accessory, dosing: accessory }
+    balance:
+      - { id: pull_over_push, by: patterns, numerator: [h_pull, v_pull], denominator: [h_push, v_push], min: 1.3 }
+      - { id: push_floor, by: patterns, numerator: [h_push, v_push], denominator: [h_pull, v_pull], min: 0.6 }
+
+  push_priority:
+    conflicts: [pull_priority]
+    bonus: { patterns: [v_push, h_push] }
+    main_sessions:
+      - { id: v_push_main, pattern: v_push, min: 2, swap_from: [h_push] }
+    every_session:
+      - id: h_push_every_session
+        match: { patterns: [h_push] }
+        fix: [add]
+        add: { patterns: [h_push], role: accessory, dosing: accessory }
+    balance:
+      - { id: push_over_pull, by: patterns, numerator: [h_push, v_push], denominator: [h_pull, v_pull], min: 1.3 }
+      - { id: pull_floor, by: patterns, numerator: [h_pull, v_pull], denominator: [h_push, v_push], min: 0.6 }
+
+  single_leg_priority:
+    bonus: { patterns: [squat, lunge, hinge], unilateral: true }
+    every_session:
+      - id: single_leg_every_session
+        match: { patterns: [squat, lunge, hinge], unilateral: true }
+        fix: [restrict, add]
+        add: { patterns: [lunge], role: accessory, dosing: accessory }
+    weekly:
+      - id: single_leg_main
+        match: { patterns: [squat, lunge, hinge], unilateral: true }
+        role: main
+        min: 1
+        fix: [restrict]
+
+  posterior_chain:
+    bonus: { patterns: [hinge] }
+    main_sessions:
+      - { id: hinge_main_every_session, pattern: hinge, min: all, promote: true }
+    weekly:
+      - id: hip_thrust_or_bridge
+        match:
+          patterns: [hinge]
+          ids: [glute_bridge, single_leg_glute_bridge, bodyweight_hip_thrust, dumbbell_hip_thrust,
+                barbell_hip_thrust]
+        min: 1
+        fix: [add]          # an extra hinge accessory: the hinge mains stay loaded hinges
+        add: { patterns: [hinge], role: accessory, dosing: accessory }
+    balance:
+      - { id: hamstrings_over_quads, by: muscles, numerator: [hamstrings], denominator: [quads], min: 1.0 }
+
+  running_support:
+    conflicts: [conditioning]
+    bonus: { patterns: [squat, lunge, hinge, calves], unilateral: true }
+    every_session:
+      - id: single_leg_every_session
+        match: { patterns: [squat, lunge, hinge], unilateral: true }
+        fix: [restrict, add]
+        add: { patterns: [lunge], role: accessory, dosing: accessory }
+      - id: calves_every_session
+        match: { patterns: [calves] }
+        fix: [add]
+        add: { patterns: [calves], role: accessory, dosing: accessory }
+    weekly:
+      - id: hip_stability
+        match: { patterns: [lunge, squat, core_rot], muscles: [hip_abductors, hip_adductors] }
+        min: 2
+        fix: [restrict]
+    finisher: "off"
+    max_plyo_items: 1
+    upper_body_sets: minimum
+
+  shoulder_health:
+    bonus: { patterns: [shoulder] }
+    every_session:
+      - id: cuff_scap_every_session
+        match: { patterns: [shoulder] }
+        fix: [add]
+        add: { patterns: [shoulder], role: accessory, dosing: shoulder }
+        distinct_consecutive: true    # not the same exercise in two sessions in a row
+    protect: [shoulder]
+
+  core_priority:
+    every_session:
+      - id: extra_core
+        match: { patterns: [core_ext, core_rot] }
+        min: 2
+        fix: [add]
+        add: { patterns: [core_rot, core_ext], role: accessory, dosing: core }
+
+  conditioning:
+    conflicts: [running_support]
+    finisher: always

@@ -1,9 +1,22 @@
 <script lang="ts">
 	// "Plan a block (assistant)" and "Compare planners" (TASK-011): a goal plus the usual
 	// options, pre-filled from the profile; "Fill in" uses the TASK-009 parse on the goal text.
+	// TASK-012: blocks choose the planner (Strategist by default, the LLM planner is
+	// experimental); "goal" plans one week with the strategist. Strategist requests first ask
+	// for the strategy (a job), show the review card, and plan on "Confirm and plan". Compare
+	// mode picks its columns. Admins can plan "as if trained recently" (test plans).
+	import { goto } from '$app/navigation';
+	import { resolve } from '$app/paths';
 	import { Sparkles } from '@lucide/svelte';
 	import { ApiError, api } from '../../api/client.js';
-	import type { JobRead, Profile, RulesContent, Weekday } from '../../api/types.js';
+	import type {
+		CompareColumn,
+		JobRead,
+		PlanStrategy,
+		Profile,
+		RulesContent,
+		Weekday
+	} from '../../api/types.js';
 	import { label, modeLabel } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
 	import {
@@ -15,18 +28,24 @@
 	} from '../../plans/form.js';
 	import { applyParsed } from '../../plans/parse.js';
 	import { WEEKDAYS } from '../../plans/view.js';
+	import { COMPARE_COLUMNS, toggleColumn } from '../../plans/strategy.js';
 	import Button from '../ui/Button.svelte';
 	import Chip from '../ui/Chip.svelte';
+	import SegmentedControl from '../ui/SegmentedControl.svelte';
+	import JobProgress from './JobProgress.svelte';
+	import StrategyReview from './StrategyReview.svelte';
 
 	let {
 		mode,
 		rules,
 		profile,
+		admin = false,
 		onstarted
 	}: {
-		mode: 'block' | 'compare';
+		mode: 'block' | 'compare' | 'goal';
 		rules: RulesContent;
 		profile: Profile | null;
+		admin?: boolean;
 		onstarted: (job: JobRead) => void;
 	} = $props();
 
@@ -48,6 +67,68 @@
 	let busy = $state(false);
 	let filling = $state(false);
 	let error = $state<string | null>(null);
+	// TASK-012
+	let planner = $state<'strategist' | 'llm'>('strategist');
+	let columns = $state<CompareColumn[]>([...COMPARE_COLUMNS]);
+	let testSkip = $state(false);
+	let strategyJob = $state<JobRead | null>(null);
+	let strategy = $state<PlanStrategy | null>(null);
+	const usesStrategy = $derived(mode === 'goal' || (mode === 'block' && planner === 'strategist'));
+
+	function columnLabel(c: CompareColumn): string {
+		return c === 'rules'
+			? m.compare_rule()
+			: c === 'strategist'
+				? m.compare_strategist()
+				: m.compare_llm_experimental();
+	}
+
+	function body() {
+		return {
+			...generateBody(form),
+			...(admin && testSkip ? { test_skip_break: true } : {})
+		};
+	}
+
+	function failed(err: unknown) {
+		error =
+			err instanceof ApiError && err.detail?.includes('JOB_RUNNING')
+				? m.block_job_running()
+				: err instanceof ApiError
+					? (err.detail ?? err.message)
+					: String(err);
+	}
+
+	function strategyDone(job: JobRead) {
+		strategyJob = null;
+		if (job.status === 'done' && job.result?.strategy) strategy = job.result.strategy;
+		else error = m.job_failed({ error: job.error ?? '' });
+	}
+
+	async function confirm(confirmed: PlanStrategy) {
+		busy = true;
+		error = null;
+		try {
+			if (mode === 'goal') {
+				const plan = await api.generatePlan({ ...body(), strategy: confirmed });
+				await goto(resolve('/plan/[id]', { id: String(plan.id) }));
+			} else {
+				onstarted(
+					await api.startBlock({
+						...body(),
+						goal: goal.trim(),
+						planner: 'strategist',
+						strategy: confirmed
+					})
+				);
+			}
+			strategy = null;
+		} catch (err) {
+			failed(err);
+		} finally {
+			busy = false;
+		}
+	}
 
 	function range(min: number, max: number, step = 1): number[] {
 		const out = [];
@@ -77,7 +158,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
-		if (mode === 'block' && goal.trim().length < 3) {
+		if (mode !== 'compare' && goal.trim().length < 3) {
 			error = m.block_goal_needed();
 			return;
 		}
@@ -91,88 +172,137 @@
 		}
 		busy = true;
 		try {
-			const body = { ...generateBody(form), goal: goal.trim() || null };
-			const job =
-				mode === 'block'
-					? await api.startBlock({ ...body, goal: goal.trim() })
-					: await api.comparePlans(body);
-			onstarted(job);
+			if (usesStrategy) {
+				strategy = null;
+				strategyJob = await api.planStrategy({ ...body(), goal: goal.trim() });
+			} else if (mode === 'block') {
+				onstarted(await api.startBlock({ ...body(), goal: goal.trim(), planner: 'llm' }));
+			} else {
+				onstarted(await api.comparePlans({ ...body(), goal: goal.trim() || null, columns }));
+			}
 		} catch (err) {
-			error =
-				err instanceof ApiError && err.detail?.includes('JOB_RUNNING')
-					? m.block_job_running()
-					: err instanceof ApiError
-						? (err.detail ?? err.message)
-						: String(err);
+			failed(err);
 		} finally {
 			busy = false;
 		}
 	}
 </script>
 
-<form class="block-form" onsubmit={submit}>
-	<label>
-		<span>{mode === 'block' ? m.block_goal() : m.compare_goal()}</span>
-		<textarea rows="3" maxlength="1000" placeholder={m.block_goal_placeholder()} bind:value={goal}
-		></textarea>
-	</label>
-	<div>
-		<Button onclick={fillIn} disabled={filling || !goal.trim()}>
-			<Sparkles aria-hidden="true" />{filling ? m.parse_filling() : m.block_fill()}
-		</Button>
-	</div>
-	<label>
-		<span>{m.plan_week_start()}</span>
-		<input type="date" bind:value={form.weekStart} required />
-	</label>
-	<div class="two">
-		<label>
-			<span>{m.profile_sessions_per_week()}</span>
-			<select
-				value={form.sessions}
-				onchange={(e) => {
-					form.sessions = Number(e.currentTarget.value);
-					form.days = layoutDays(rules.templates.weekly_layouts, form.sessions);
-				}}
-			>
-				{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
-					<option value={n}>{n}</option>
-				{/each}
-			</select>
-		</label>
-		<label>
-			<span>{m.profile_max_session_min()}</span>
-			<select bind:value={form.minutes}>
-				{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
-					<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
-				{/each}
-			</select>
-		</label>
-	</div>
-	<label>
-		<span>{m.profile_goal_mode()}</span>
-		<select bind:value={form.goalMode}>
-			{#each rules.rule_set.goal_modes as gm (gm)}
-				<option value={gm}>{modeLabel(gm)}</option>
-			{/each}
-		</select>
-	</label>
-	<fieldset>
-		<legend>{m.plan_days({ n: String(form.sessions) })}</legend>
-		<div class="days">
-			{#each WEEKDAYS as day (day)}
-				<Chip shape="pill" selected={form.days.includes(day)} onclick={() => toggleDay(day)}>
-					{label('weekday', day)}
-				</Chip>
-			{/each}
-		</div>
-	</fieldset>
-	<p class="muted small">{mode === 'block' ? m.block_help() : m.compare_help()}</p>
+{#if strategyJob}
+	<JobProgress job={strategyJob} onfinish={strategyDone} />
+{:else if strategy}
+	<StrategyReview bind:strategy {busy} onconfirm={confirm} oncancel={() => (strategy = null)} />
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
-	<Button type="submit" variant="primary" block disabled={busy}>
-		{mode === 'block' ? m.block_start() : m.compare_start()}
-	</Button>
-</form>
+{:else}
+	<form class="block-form" onsubmit={submit}>
+		{#if mode === 'block'}
+			<fieldset>
+				<legend>{m.block_planner()}</legend>
+				<SegmentedControl
+					options={[
+						{ value: 'strategist', label: m.block_planner_strategist() },
+						{ value: 'llm', label: m.block_planner_llm() }
+					]}
+					bind:value={planner}
+					label={m.block_planner()}
+				/>
+			</fieldset>
+		{/if}
+		<label>
+			<span>
+				{mode === 'block' ? m.block_goal() : mode === 'goal' ? m.goal_goal() : m.compare_goal()}
+			</span>
+			<textarea rows="3" maxlength="1000" placeholder={m.block_goal_placeholder()} bind:value={goal}
+			></textarea>
+		</label>
+		<div>
+			<Button onclick={fillIn} disabled={filling || !goal.trim()}>
+				<Sparkles aria-hidden="true" />{filling ? m.parse_filling() : m.block_fill()}
+			</Button>
+		</div>
+		<label>
+			<span>{m.plan_week_start()}</span>
+			<input type="date" bind:value={form.weekStart} required />
+		</label>
+		<div class="two">
+			<label>
+				<span>{m.profile_sessions_per_week()}</span>
+				<select
+					value={form.sessions}
+					onchange={(e) => {
+						form.sessions = Number(e.currentTarget.value);
+						form.days = layoutDays(rules.templates.weekly_layouts, form.sessions);
+					}}
+				>
+					{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
+						<option value={n}>{n}</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				<span>{m.profile_max_session_min()}</span>
+				<select bind:value={form.minutes}>
+					{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
+						<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
+					{/each}
+				</select>
+			</label>
+		</div>
+		<label>
+			<span>{m.profile_goal_mode()}</span>
+			<select bind:value={form.goalMode}>
+				{#each rules.rule_set.goal_modes as gm (gm)}
+					<option value={gm}>{modeLabel(gm)}</option>
+				{/each}
+			</select>
+		</label>
+		<fieldset>
+			<legend>{m.plan_days({ n: String(form.sessions) })}</legend>
+			<div class="days">
+				{#each WEEKDAYS as day (day)}
+					<Chip shape="pill" selected={form.days.includes(day)} onclick={() => toggleDay(day)}>
+						{label('weekday', day)}
+					</Chip>
+				{/each}
+			</div>
+		</fieldset>
+		{#if mode === 'compare'}
+			<fieldset>
+				<legend>{m.compare_columns()}</legend>
+				<div class="days">
+					{#each COMPARE_COLUMNS as c (c)}
+						<label class="check">
+							<input
+								type="checkbox"
+								checked={columns.includes(c)}
+								onchange={() => (columns = toggleColumn(columns, c))}
+							/>
+							{columnLabel(c)}
+						</label>
+					{/each}
+				</div>
+			</fieldset>
+		{/if}
+		{#if admin}
+			<label class="check">
+				<input type="checkbox" bind:checked={testSkip} />
+				<span>{m.plan_test_skip_break()}</span>
+			</label>
+			{#if testSkip}<p class="muted small">{m.plan_test_skip_break_help()}</p>{/if}
+		{/if}
+		<p class="muted small">
+			{mode === 'compare'
+				? m.compare_help_columns()
+				: usesStrategy
+					? m.strategy_help()
+					: m.block_help()}
+		</p>
+		{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+		<Button type="submit" variant="primary" block disabled={busy}>
+			{mode === 'compare' ? m.compare_start() : usesStrategy ? m.strategy_start() : m.block_start()}
+		</Button>
+	</form>
+{/if}
 
 <style>
 	.block-form {
@@ -213,6 +343,12 @@
 
 	textarea {
 		resize: vertical;
+	}
+
+	label.check {
+		flex-direction: row;
+		align-items: center;
+		gap: var(--space-2);
 	}
 
 	p {

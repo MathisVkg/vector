@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §2
 # Examples are documentation only; the real exercises live in the exercise catalogue.
 
-version: 0.2.1
+version: 0.3.0
 
 # §2 – every exercise has exactly one primary pattern.
 # §2 [HARD] – every pattern needs at least one curated bodyweight, no-equipment exercise with joint
@@ -44,6 +44,11 @@ patterns:
   shoulder:
     description: Shoulder health work (rotator cuff, rear delts, scapula).
     examples: [DB external rotation, rear-delt fly, Y-T-W raises, scap push-up]
+  calves:
+    # 0.3.0 (curation-02): its own pattern so calf raises never fill a squat or lunge slot;
+    # used only by emphasis presets (running_support) and required patterns, never by A / B / C.
+    description: Ankle plantar flexion (calf raises), straight or bent knee.
+    examples: [standing calf raise, single-leg calf raise, seated soleus raise]
   conditioning:
     description: Short intervals to raise the heart rate.
     examples: [burpees, jumping jacks, DB complexes]

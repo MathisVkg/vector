@@ -137,6 +137,8 @@ class PlanBlock(Base):
     prompt_versions: Mapped[dict[str, Any]] = mapped_column(JsonType)
     status: Mapped[str] = mapped_column(String(16), default="active")
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
+    # strategist blocks (TASK-012): the confirmed PlanStrategy; edits apply to later weeks
+    strategy: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
 
 
 class PlannerJob(Base):
@@ -182,8 +184,11 @@ class PlannerRating(Base):
     )
     rule_plan_id: Mapped[int | None] = mapped_column(Integer)  # plans may be deleted later
     llm_plan_id: Mapped[int | None] = mapped_column(Integer)
-    preferred: Mapped[str] = mapped_column(String(8))  # rule | llm | none
+    preferred: Mapped[str] = mapped_column(String(16))  # rule | strategist | llm | none
     rule_rating: Mapped[int | None] = mapped_column(Integer)
     llm_rating: Mapped[int | None] = mapped_column(Integer)
+    strategist_plan_id: Mapped[int | None] = mapped_column(Integer)  # TASK-012
+    strategist_rating: Mapped[int | None] = mapped_column(Integer)
+    strategy: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
     note: Mapped[str | None] = mapped_column(String(1000))
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)

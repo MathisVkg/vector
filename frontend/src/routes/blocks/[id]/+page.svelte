@@ -1,13 +1,16 @@
 <script lang="ts">
 	// A 4-week assistant block (TASK-011): title, summary, the four week cards (focus, intent,
 	// volume, deload), links to the generated weeks, "Plan week N", and an assistant report.
+	// TASK-012: strategist blocks show their strategy line and "Edit strategy" (applies from the
+	// next unplanned week).
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
 	import { ApiError, api } from '#lib/api/client.js';
-	import type { JobRead } from '#lib/api/types.js';
+	import type { JobRead, PlanStrategy } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
+	import StrategyReview from '#lib/components/plan/StrategyReview.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
@@ -16,6 +19,7 @@
 	import { blockView, jobActive, type Report } from '#lib/plans/assistant.js';
 	import { deleteInfo } from '#lib/plans/delete.js';
 	import type { ModifierMessage } from '#lib/plans/modifier.js';
+	import { strategyLine } from '#lib/plans/strategy.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -41,6 +45,7 @@
 	function modifierText(mod: ModifierMessage): string {
 		if (mod.key === 'plan_modifier_deload') return m.plan_modifier_deload(mod.params);
 		if (mod.key === 'plan_modifier_break') return m.plan_modifier_break(mod.params);
+		if (mod.key === 'plan_modifier_light') return m.plan_modifier_light(mod.params);
 		return m.plan_modifier_break_sets(mod.params);
 	}
 
@@ -56,6 +61,31 @@
 	}
 
 	// delete the block (and its weeks; with logged sessions the sheet shows the counts)
+	// TASK-012: the strategy of a strategist block
+	const focus = $derived(data.block.ok ? strategyLine(data.block.data.strategy) : null);
+	let editOpen = $state(false);
+	let editing = $state<PlanStrategy | null>(null);
+	let saving = $state(false);
+	function openEdit() {
+		if (!data.block.ok || !data.block.data.strategy) return;
+		editing = structuredClone($state.snapshot(data.block.data.strategy));
+		editOpen = true;
+	}
+	async function saveStrategy(s: PlanStrategy) {
+		if (!data.block.ok) return;
+		saving = true;
+		error = null;
+		try {
+			await api.editBlockStrategy(data.block.data.id, s);
+			editOpen = false;
+			await invalidate('app:plans');
+		} catch (err) {
+			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+		} finally {
+			saving = false;
+		}
+	}
+
 	let deleteOpen = $state(false);
 	const del = $derived(data.block.ok ? deleteInfo(data.block.data) : null);
 	async function remove() {
@@ -78,11 +108,30 @@
 {:else if view}
 	{@const b = data.block.data}
 	<header class="head">
-		<p class="eyebrow">{m.block_eyebrow({ date: b.start_week })}</p>
+		<p class="eyebrow">
+			{b.planner === 'strategist'
+				? m.block_eyebrow_strategist({ date: b.start_week })
+				: m.block_eyebrow({ date: b.start_week })}
+		</p>
 		<h1>{b.outline.title}</h1>
 		{#if b.outline.summary}<p class="summary">{b.outline.summary}</p>{/if}
 		<p class="muted small goal">{m.block_goal_line({ goal: b.goal })}</p>
 		{#if b.outline.session_pattern}<p class="muted small">{b.outline.session_pattern}</p>{/if}
+		{#if b.planner === 'strategist' && b.strategy}
+			<div class="strategy">
+				<p class="small">
+					{m.strategy_line({
+						emphasis:
+							focus?.emphasis.map((e) => label('emphasis', e)).join(', ') || m.strategy_none(),
+						required:
+							focus?.required.map((p) => label('pattern', p)).join(', ') || m.strategy_none()
+					})}
+				</p>
+				{#if view.next !== null}
+					<Button variant="ghost" onclick={openEdit}>{m.strategy_edit_block()}</Button>
+				{/if}
+			</div>
+		{/if}
 	</header>
 
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
@@ -135,6 +184,19 @@
 		</Button>
 	</div>
 
+	<Sheet bind:open={editOpen} title={m.strategy_edit_block()}>
+		{#if editing}
+			<p class="muted small">{m.strategy_edit_block_help()}</p>
+			<StrategyReview
+				bind:strategy={editing}
+				busy={saving}
+				confirmLabel={m.strategy_save()}
+				onconfirm={saveStrategy}
+				oncancel={() => (editOpen = false)}
+			/>
+		{/if}
+	</Sheet>
+
 	<Sheet bind:open={deleteOpen} title={m.block_delete()}>
 		<p>{m.block_delete_text({ n: String(b.plans.length) })}</p>
 		{#if del?.notice}
@@ -180,6 +242,13 @@
 	.summary {
 		color: var(--text-2);
 		max-width: 60ch;
+	}
+
+	.strategy {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: var(--space-2);
 	}
 
 	.job-wrap {

@@ -8,6 +8,7 @@
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
 	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
 	import { report } from '#lib/plans/assistant.js';
+	import { isTestPlan } from '#lib/plans/strategy.js';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
 	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
 	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
@@ -31,6 +32,10 @@
 				: null
 	);
 	let error = $state<string | null>(null);
+	// TASK-012: the strategy summary of a strategist plan
+	const summary = $derived(
+		((plan?.inputs.strategy as { summary?: string } | null | undefined)?.summary ?? '').trim()
+	);
 	let toast = $state<string | null>(null);
 
 	async function activate() {
@@ -66,7 +71,7 @@
 	<PlanHeader {plan}>
 		{#snippet actions()}
 			<Button variant="danger" onclick={() => (deleteOpen = true)}>{m.plan_delete()}</Button>
-			{#if plan.status !== 'active'}
+			{#if plan.status !== 'active' && !isTestPlan(plan)}
 				<Button variant="primary" onclick={activate}>{m.plan_activate()}</Button>
 			{/if}
 		{/snippet}
@@ -81,6 +86,9 @@
 				</a>
 			{/if}
 			{#if plan.planner_meta.week_note}<p>{plan.planner_meta.week_note}</p>{/if}
+			{#if plan.planner_meta.planner === 'strategist' && summary}
+				<p class="small">{m.plan_strategist_summary({ summary })}</p>
+			{/if}
 			{#if r}
 				<p class="small" class:rules={r.byRules}>
 					{r.byRules

@@ -38,6 +38,36 @@ def check_catalogue(
                             f"{mode.value} is missing",
                         )
                     )
+    # 0.3.0 (TASK-012): muscles and exercise ids named by emphasis.yaml and recovery.yaml
+    by_id_all = {ex.id for _, ex in exercises}
+    named_ids: list[tuple[str, str]] = []
+    named_muscles: list[tuple[str, str]] = []
+    for name, preset in rules.emphasis.presets.items():
+        for q in (*preset.every_session, *preset.weekly):
+            named_ids += [(f"emphasis.yaml presets.{name}.{q.id}", i) for i in q.match.ids]
+            named_muscles += [(f"emphasis.yaml presets.{name}.{q.id}", m) for m in q.match.muscles]
+        for b in preset.balance:
+            if b.by == "muscles":
+                named_muscles += [
+                    (f"emphasis.yaml presets.{name}.balance.{b.id}", m)
+                    for m in (*b.numerator, *b.denominator)
+                ]
+    if (run := rules.recovery.running_day) is not None:
+        named_ids += [("recovery.yaml running_day.plyo_exercises", i) for i in run.plyo_exercises]
+    if (grip := rules.recovery.climbing_day.grip_heavy) is not None:
+        named_muscles += [
+            ("recovery.yaml climbing_day.grip_heavy", m) for m in grip.primary_muscles
+        ]
+    for where, ex_id in named_ids:
+        if ex_id not in by_id_all:
+            out.append(Issue("exercises", ex_id, f"exercise named in rules {where} is missing"))
+    for where, muscle in named_muscles:
+        if muscle not in vocab.muscles:
+            out.append(
+                Issue(
+                    "vocab.yaml", "muscles", f"muscle {muscle!r} used in rules {where} is missing"
+                )
+            )
     for muscle in rules.volume.cap_exempt_muscles:
         if muscle not in vocab.muscles:
             out.append(

@@ -107,8 +107,8 @@ class Repair:
         history = self.run._history("R1")
         out = []
         for ex in self.ctx.catalogue.exercises:
-            if ex.id in exclude or ex.pattern != pattern:
-                continue
+            if ex.id in exclude or ex.pattern != pattern or ex.id in self.run.avoid:
+                continue  # strategist: avoided exercises are never added (TASK-012)
             if exclusion(ex, pattern, self.rctx, dose) is not None:
                 continue
             if self.ctx.prefs.get(ex.id) == "dislike":
@@ -531,8 +531,14 @@ class Repair:
                     if weight and it.sets > low:
                         options.append((rank.get(it.role, 0), -weight, s.order, it.order, it))
             if not options:
-                self.actions.append(f"volume over the cap for {muscle}: no set left to trim")
-                return draft
+                # TASK-012 (H1): no set left to trim → remove the lowest-priority item that
+                # counts for the muscle (half sets included), never the last main of a session
+                removed = self._remove_for(draft, muscle)
+                if removed is None:
+                    self.actions.append(f"volume over the cap for {muscle}: nothing left to trim")
+                    return draft
+                draft = removed
+                continue
             options.sort(key=lambda t: t[:4])
             target = options[0][4]
             draft = self._replace(draft, target, target.model_copy(update={
@@ -541,6 +547,34 @@ class Repair:
             }))  # fmt: skip
             self.actions.append(f"sets trimmed for {muscle} volume: {target.slot_id}")
         return draft
+
+    def _remove_for(self, draft: PlanDraft, muscle: str) -> PlanDraft | None:
+        rank = {"accessory": 0, "secondary": 1, "main": 2}
+        options = []
+        for s in draft.sessions:
+            mains = sum(1 for it in s.items if it.role == "main")
+            for it in s.items:
+                ex = self.ctx.catalogue.get(it.exercise_id)
+                if ex is None or it.role == "finisher":
+                    continue
+                weight = 1.0 if muscle in ex.muscles.primary else (
+                    0.5 if muscle in ex.muscles.secondary else 0.0)  # fmt: skip
+                if not weight or (it.role == "main" and mains <= 1):
+                    continue
+                options.append((rank.get(it.role, 0), weight * it.sets, s.order, -it.order, it))
+        if not options:
+            return None
+        # lowest role first; within it the item whose removal brings the muscle down the least
+        # that still counts (smallest contribution first keeps the week closest to the plan)
+        options.sort(key=lambda t: t[:4])
+        target = options[0][4]
+        sessions = []
+        for s in draft.sessions:
+            items = [it for it in s.items if it is not target]
+            items = [it.model_copy(update={"order": k}) for k, it in enumerate(items)]
+            sessions.append(s.model_copy(update={"items": items}))
+        self.actions.append(f"removed for {muscle} volume: {target.slot_id} ({target.exercise_id})")
+        return draft.model_copy(update={"sessions": sessions})
 
     def _time(self, draft: PlanDraft) -> PlanDraft:
         budget = self.ctx.request.max_session_min * 60

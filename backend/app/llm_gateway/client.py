@@ -94,6 +94,7 @@ class CallResult[T: BaseModel]:
     model: str
     latency_ms: int
     error: str | None = None
+    truncated: bool = False  # an answer stopped at max_tokens (finish_reason "length")
 
     @property
     def ok(self) -> bool:
@@ -102,6 +103,10 @@ class CallResult[T: BaseModel]:
 
 class _Rejected(Exception):
     """The server refused the request format (`response_format`)."""
+
+
+class _Truncated(Exception):
+    """The answer stopped at `max_tokens` (finish_reason "length"): never parsed (TASK-012)."""
 
 
 def clean_output(text: str) -> str:
@@ -126,6 +131,7 @@ async def _ask(
     schema: type[BaseModel],
     structured: bool,
     model: str,
+    max_tokens: int | None = None,
 ) -> str:
     body: dict[str, Any] = {
         "model": model,
@@ -133,6 +139,8 @@ async def _ask(
         "messages": messages,
         "stream": False,
     }
+    if max_tokens:
+        body["max_tokens"] = max_tokens
     if structured:
         body["response_format"] = {
             "type": "json_schema",
@@ -143,7 +151,10 @@ async def _ask(
         raise _Rejected(f"response_format rejected ({resp.status_code})")
     resp.raise_for_status()
     data = resp.json()
-    return data["choices"][0]["message"]["content"] or ""
+    choice = data["choices"][0]
+    if choice.get("finish_reason") == "length":
+        raise _Truncated()
+    return choice["message"]["content"] or ""
 
 
 def _parse[T: BaseModel](raw: str, schema: type[T]) -> T:
@@ -162,14 +173,19 @@ async def call[T: BaseModel](
     check: Callable[[T], str | None] | None = None,
     model: str | None = None,
     timeout: float | None = None,
+    max_tokens: int | None = None,
 ) -> CallResult[T]:
     """One feature call. `system` is the rendered prompt, `user` the facts or the user's text,
-    `log_input` what is stored in `llm_calls`. `check` returns a rejection reason or None."""
+    `log_input` what is stored in `llm_calls`. `check` returns a rejection reason or None.
+    `max_tokens` (default `LLM_MAX_TOKENS`) is always sent; an answer cut at the limit
+    (finish_reason "length") is retried once, then the caller falls back."""
     global _last_latency_ms
     settings = get_settings()
     # The planner may use a bigger model and a longer timeout (TASK-011).
     model = (model or settings.LLM_MODEL).strip()
     timeout = timeout or settings.LLM_TIMEOUT_S
+    max_tokens = max_tokens or settings.LLM_MAX_TOKENS
+    truncated = False
     if not configured(settings):
         return CallResult(value=None, model=model, latency_ms=0, error="disabled")
 
@@ -185,7 +201,12 @@ async def call[T: BaseModel](
                     {"role": "system", "content": system},
                     {"role": "user", "content": user},
                 ]
-                for structured in (True, False):  # one retry, with the schema in the prompt
+                # one retry: with the schema in the prompt after a rejected format or an
+                # invalid answer; the same request again after a cut answer (TASK-012)
+                attempts = [True, False]
+                cut = 0
+                while attempts:
+                    structured = attempts[0]
                     msgs = messages
                     if not structured:
                         msgs = [
@@ -193,15 +214,25 @@ async def call[T: BaseModel](
                             messages[1],
                         ]
                     try:
-                        raw = await _ask(client, settings, msgs, schema, structured, model)
+                        raw = await _ask(client, settings, msgs, schema, structured, model,
+                                         max_tokens)  # fmt: skip
                         _last_latency_ms = int((time.monotonic() - start) * 1000)
                         value = _parse(raw, schema)
                         schema_ok = True
                         break
+                    except _Truncated:
+                        truncated = True
+                        cut += 1
+                        errors.append(f"answer cut at max_tokens ({max_tokens})")
+                        if cut >= 2:
+                            break
+                        attempts = [structured]  # retry once, same request
                     except _Rejected as exc:
                         errors.append(str(exc))
+                        attempts = attempts[1:]
                     except (ValidationError, ValueError) as exc:
                         errors.append(f"invalid output: {_short(exc)}")
+                        attempts = attempts[1:]
     except TimeoutError:
         errors.append(f"timeout after {timeout:g} s")
     except httpx.HTTPStatusError as exc:
@@ -235,7 +266,9 @@ async def call[T: BaseModel](
     )
     if not schema_ok:
         value = None
-    return CallResult(value=value, model=model, latency_ms=latency, error=error)
+    return CallResult(
+        value=value, model=model, latency_ms=latency, error=error, truncated=truncated
+    )
 
 
 def _short(exc: Exception) -> str:

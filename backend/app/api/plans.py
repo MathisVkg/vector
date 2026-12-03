@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +15,9 @@ from app.explain.templates import sentence
 from app.llm_gateway import client as llm_client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, PlanRejected
+from app.planner.llm_planner import meta_json
+from app.planner.strategy import PlanStrategy, apply_choices
+from app.planner.strategy_call import checks_for
 from app.plans import store
 from app.plans.parse import ParseResult, parse_request
 from app.plans.schema import PlanDraft, PlanItem, PlanSession, RemovedSlot
@@ -23,8 +26,12 @@ from app.plans.service import (
     PlanInvalid,
     SwapRefused,
     build_context,
+    form_values,
     generate,
+    generate_strategist,
+    strategy_request,
     swap,
+    with_strategy,
 )
 from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
 from app.profiles.tables import Profile, User
@@ -45,6 +52,15 @@ class GenerateBody(BaseModel):
     goal_mode: str | None = None
     days: list[str] | None = None
     days_since_last_session: int | Literal["unknown"] | None = None
+    # TASK-012: a confirmed strategy (review card) plans with the strategist; admin test toggle
+    strategy: dict[str, Any] | None = None
+    test_skip_break: bool = False
+
+
+def require_test_admin(user: User, test_skip_break: bool) -> None:
+    """The "plan as if trained recently" test toggle is for admins only."""
+    if test_skip_break and not user.is_superuser:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
 
 
 class ParseBody(BaseModel):
@@ -263,7 +279,9 @@ def _monday(day: date) -> date:
 
 @router.post("/plans/generate", status_code=status.HTTP_201_CREATED, response_model=PlanRead)
 async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session) -> PlanRead:
-    """Generate a weekly plan with the RulePlanner, validate it and store it as a draft."""
+    """Generate a weekly plan with the RulePlanner (with a confirmed strategy: the strategist),
+    validate it and store it as a draft."""
+    require_test_admin(user, body.test_skip_break)
     profile = await session.get(Profile, user.id)
     if profile is None:
         profile = default_profile(user)
@@ -277,12 +295,32 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
         goal_mode=body.goal_mode,
         days=tuple(body.days) if body.days else None,
         days_since_last_session=None if days_since in (None, "unknown") else int(days_since),
+        skip_break_rule=body.test_skip_break,
     )
+    meta = None
     try:
-        ctx = await build_context(
-            session, user.id, profile, options, get_rules(), get_catalogue(), date.today()
-        )
-        draft = generate(ctx)
+        if body.strategy is not None:
+            rules = get_rules()
+            form = form_values(profile, options, rules)
+            base = await build_context(
+                session, user.id, profile, options, rules, get_catalogue(), date.today()
+            )
+            try:
+                strategy = PlanStrategy.model_validate(body.strategy)
+            except ValidationError as exc:
+                raise InvalidRequest("strategy", str(exc)[:300]) from None
+            strategy = apply_choices(strategy, form, checks_for(base))
+            ctx = await build_context(
+                session, user.id, profile, strategy_request(options, strategy), rules,
+                get_catalogue(), date.today(),
+            )  # fmt: skip
+            draft, meta = generate_strategist(with_strategy(ctx, strategy))
+            meta = meta_json(meta)
+        else:
+            ctx = await build_context(
+                session, user.id, profile, options, get_rules(), get_catalogue(), date.today()
+            )
+            draft = generate(ctx)
     except InvalidRequest as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -300,7 +338,7 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
             status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail={"code": "PLAN_INVALID", "violations": [str(v) for v in exc.violations]},
         ) from None
-    plan = await store.save_draft(session, user.id, draft)
+    plan = await store.save_draft(session, user.id, draft, meta=meta)
     await session.commit()
     return await _read(session, plan)
 
@@ -367,6 +405,9 @@ async def get_plan(plan_id: int, user: CurrentUser, session: Session) -> PlanRea
 async def activate_plan(plan_id: int, user: CurrentUser, session: Session) -> PlanRead:
     """Make the plan the active one of its week; the previous active plan is archived."""
     plan = await _owned(session, user, plan_id)
+    if (plan.inputs or {}).get("test_skip_break"):
+        # TASK-012: a test plan (break rule skipped) is never activated
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "TEST_PLAN"})
     if plan.status != "active":
         await session.execute(
             update(Plan)

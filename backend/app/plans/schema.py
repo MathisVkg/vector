@@ -88,7 +88,11 @@ class RemovedSlot(Model):
 
     slot_id: str
     pattern: str
-    reason: Literal["time_budget_trim", "finisher_off", "finisher_no_time", "no_candidate"]
+    # emphasis_balance (TASK-012): a strategist plan dropped a secondary / accessory item to keep
+    # a preset's balance (e.g. pull >= 1.3 x push)
+    reason: Literal[
+        "time_budget_trim", "finisher_off", "finisher_no_time", "no_candidate", "emphasis_balance"
+    ]
 
 
 class PlanSession(Model):
@@ -104,7 +108,7 @@ class PlanSession(Model):
 class WeekModifier(Model):
     """§9: return after a break or deload. `sets_factor` scales the §5 set ranges."""
 
-    kind: Literal["return_from_break", "deload_week"]
+    kind: Literal["return_from_break", "deload_week", "light_week"]  # light: block outline
     reason_code: str
     sets_factor: float = Field(gt=0, le=1)
     rir_delta: int = 0  # return from break: RIR + delta
@@ -154,6 +158,11 @@ class PlanInputs(Model):
     climbing_days: list[date] = []  # logged / planned climbing days around the week (§7)
     setup_id: int | None = None
     capabilities: Capabilities
+    # strategist mode (TASK-012)
+    strategy: dict | None = None  # PlanStrategy snapshot (the validator rebuilds the layout)
+    running_days: list[date] = []  # from the strategy (§17 running day)
+    week_focus: dict | None = None  # block outline week: volume_level, deload, preset
+    test_skip_break: bool = False  # admin test toggle: §9 break rule skipped, never activated
 
 
 class PlanDraft(Model):
