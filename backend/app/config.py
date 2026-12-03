@@ -15,6 +15,9 @@ def _default_dir(name: str) -> Path:
     return next((c for c in candidates if c.is_dir()), candidates[-1])
 
 
+DEFAULT_RULES_VERSION = "0.3.1"
+
+
 def default_rules_dir() -> Path:
     return _default_dir("rules")
 
@@ -44,9 +47,11 @@ class Settings(BaseSettings):
     BOOTSTRAP_ADMIN_EMAIL: str = ""
     BOOTSTRAP_ADMIN_PASSWORD: SecretStr = SecretStr("")
 
-    # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect.
+    # Training rules (rules/v<major>.<minor>/). Empty RULES_DIR = auto-detect. This default is
+    # the single source of the rules version (TASK-013): an empty RULES_VERSION means it, so
+    # Compose passes the variable through without a default of its own.
     RULES_DIR: Path = default_rules_dir()
-    RULES_VERSION: str = "0.3.0"
+    RULES_VERSION: str = DEFAULT_RULES_VERSION
 
     # Exercise catalogue (catalogue/). Empty CATALOGUE_DIR = auto-detect.
     CATALOGUE_DIR: Path = default_catalogue_dir()
@@ -59,18 +64,15 @@ class Settings(BaseSettings):
     LLM_API_KEY: SecretStr = SecretStr("")
     # Total time for one feature call, including the wait for the one-at-a-time slot.
     LLM_TIMEOUT_S: float = Field(30.0, gt=0, le=600)
-    # LLMPlanner (TASK-011): may use a bigger model than the explanations (default: LLM_MODEL)
-    # and gets much more time (a week plan can take minutes).
+    # Planner calls (strategy and block outline): may use a bigger model than the
+    # explanations (default: LLM_MODEL) and get more time.
     LLM_PLANNER_MODEL: str = ""
     LLM_PLANNER_TIMEOUT_S: float = Field(600.0, gt=0, le=3600)
-    # TASK-011b: model repair rounds per week (only for issues the model fixes better than code)
-    LLM_PLANNER_REPAIR_ROUNDS: int = Field(1, ge=0, le=2)
     # Send limitation details (health data) to the model. Off: only "a joint you protect".
     LLM_ALLOW_HEALTH_DATA: bool = False
     # TASK-012: max_tokens sent with every call (an answer cut at the limit is retried once,
-    # then the feature falls back). The planner's week plans are the longest answers.
+    # then the feature falls back). The block outline is the longest answer (TASK-013).
     LLM_MAX_TOKENS: int = Field(2048, ge=64, le=32768)
-    LLM_PLANNER_MAX_TOKENS: int = Field(6144, ge=256, le=32768)
 
     @field_validator("RULES_DIR", "CATALOGUE_DIR", mode="before")
     @classmethod
@@ -79,6 +81,13 @@ class Settings(BaseSettings):
             return (
                 default_rules_dir() if info.field_name == "RULES_DIR" else default_catalogue_dir()
             )
+        return value
+
+    @field_validator("RULES_VERSION", mode="before")
+    @classmethod
+    def _empty_version(cls, value: object) -> object:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return DEFAULT_RULES_VERSION
         return value
 
 

@@ -1,7 +1,7 @@
 # session.yaml – session structure, time budget and finisher
 # Source: docs/training-rules-v0.1.md §4, §4.1
 
-version: 0.3.0
+version: 0.3.1
 units: { duration: seconds, rest: seconds }
 
 # §4 – blocks in session order
@@ -45,6 +45,9 @@ reduction_order:
 # §4 – main slots are never reduced below 2 sets
 main_min_sets: 2
 
+# §4 (0.3.1) – at most this many items in a session, the finisher included
+max_items_per_session: 8
+
 # §4.1 – conditioning finisher
 finisher:
   settings: [auto, always, "off"]   # profile setting `finisher` (quoted: YAML reads bare off as false)
@@ -57,3 +60,20 @@ finisher:
     intervals: { work: 30, rest: 30 }
     emom: { interval: 60 }          # a set every minute on the minute
   examples: [burpees, mountain climbers, jumping jacks, light DB complex]
+
+# §4.2 (0.3.1) – time fill (strategist plans; soft rule, applied by the app, not a check).
+# A session below `below` × max_session_min gets one more set at a time on its items, role by
+# role in `set_roles` order and within the §5 set ranges, until `target` × max_session_min.
+# Only when it is still below `below` (and under max_items_per_session) a new accessory from
+# `new_items` (a pattern not yet in the session), with at least `new_item_min_sets` sets.
+# Never past the time budget or a §6 volume cap; never undoes a trim.
+time_fill:
+  below: 0.75
+  target: 0.90
+  set_roles: [main, secondary, accessory]
+  new_items:
+    - { pattern: shoulder, dosing: shoulder }
+    - { pattern: core_ext, dosing: core }
+    - { pattern: core_rot, dosing: core }
+  new_item_min_sets: 2
+  reason_code: time_fill

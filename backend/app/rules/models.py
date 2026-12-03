@@ -338,6 +338,35 @@ class Finisher(Frozen):
     examples: tuple[str, ...] = ()
 
 
+class FillItem(Frozen):
+    """A pattern the time fill may add as a new accessory, with its §5 dosing profile."""
+
+    pattern: Pattern
+    dosing: str
+
+
+class TimeFill(Frozen):
+    """§4.2 (0.3.1) soft rule: fill short sessions up to `target` × max_session_min. First one
+    more set at a time on the items of `set_roles` (in that order, within the §5 ranges); only
+    when the session is still below `below` a new accessory from `new_items`, with at least
+    `new_item_min_sets` sets (never a one-set extra)."""
+
+    below: float = Field(gt=0, le=1)
+    target: float = Field(gt=0, le=1)
+    set_roles: tuple[Role, ...] = Field(min_length=1)
+    new_items: tuple[FillItem, ...] = ()
+    new_item_min_sets: StrictInt = Field(ge=1)
+    reason_code: Name
+
+    @model_validator(mode="after")
+    def _order(self) -> "TimeFill":
+        if self.target < self.below:
+            raise ValueError("time_fill.target must be at least time_fill.below")
+        if Role.finisher in self.set_roles:
+            raise ValueError("time_fill.set_roles: the finisher has rounds, not sets")
+        return self
+
+
 class SessionFile(Frozen):
     version: str
     units: SecondsUnits
@@ -346,7 +375,9 @@ class SessionFile(Frozen):
     budget: Budget
     reduction_order: tuple[ReductionStep, ...] = Field(min_length=1)
     main_min_sets: StrictInt = Field(ge=1)
+    max_items_per_session: StrictInt = Field(ge=1)  # 0.3.1: finisher included
     finisher: Finisher
+    time_fill: TimeFill
 
 
 # --- dosing.yaml (§5) -------------------------------------------------------
@@ -424,11 +455,24 @@ class VolumeCap(Frozen):
     reason_code: str | None = None
 
 
+class PresetScaling(Frozen):
+    factor: float = Field(gt=0, le=1)
+    muscles: tuple[str, ...] = Field(min_length=1)
+
+
+class MinimumScaling(Frozen):
+    """0.3.1: factors on the §6 minimum and target band (rounded down)."""
+
+    sessions: dict[StrictInt, float] = {}
+    presets: dict[str, PresetScaling] = {}
+
+
 class VolumeFile(Frozen):
     version: str
     counting: VolumeCounting
     levels: dict[Level, VolumeLevel]
     below_minimum: Literal["warning"]
+    minimum_scaling: MinimumScaling = MinimumScaling()
     above_maximum: Literal["error"]
     mode_caps: dict[GoalMode, tuple[VolumeCap, ...]] = {}
     # §6 – never counted against a cap; names are catalogue muscles (checked with the catalogue)
@@ -474,10 +518,13 @@ class ClimbingDay(Frozen):
 
 
 class GripHeavy(Frozen):
-    """0.3.0: no exercise with one of these primary muscles the day(s) before climbing."""
+    """0.3.0: no exercise with one of these primary muscles the day(s) before climbing.
+    0.3.1: and no item of these patterns, whatever its role (the slot uses its fallback pattern
+    or is left out)."""
 
     days_before: StrictInt = Field(ge=1)
     primary_muscles: tuple[str, ...] = Field(min_length=1)
+    patterns: tuple[Pattern, ...] = ()
 
 
 class RunningDay(Frozen):
@@ -816,84 +863,6 @@ class ReasonCodesFile(Frozen):
         return next((c for c in self.codes if c.code == code), None)
 
 
-# --- structure.yaml (§3.4, plans without a template) ------------------------
-
-
-class CoverageGroup(Frozen):
-    id: Name
-    patterns: tuple[Pattern, ...] = Field(min_length=1)
-    role: Literal["main", "any"]
-    use_fallbacks: bool = False
-
-
-class SameExercise(Frozen):
-    max_per_session: StrictInt = Field(ge=1)
-    max_per_week: StrictInt = Field(ge=1)
-
-
-class RoleMapping(Frozen):
-    role: Role
-    dosing: str | None = None  # dosing.yaml profile; None for the finisher
-
-
-class ClimbingStructure(Frozen):
-    """0.2.1: weekly push sets ≥ ratio × weekly pull sets (work items, by pattern)."""
-
-    push_patterns: tuple[Pattern, ...] = Field(min_length=1)
-    pull_patterns: tuple[Pattern, ...] = Field(min_length=1)
-    min_push_to_pull_ratio: float = Field(ge=0)
-
-
-TimeFillStep = Literal["main_sets", "secondary_sets", "finisher", "accessory"]
-
-
-class TimeFill(Frozen):
-    """0.2.1 soft rule: fill short sessions up to `target` × max_session_min."""
-
-    below: float = Field(gt=0, le=1)
-    target: float = Field(gt=0, le=1)
-    steps: tuple[TimeFillStep, ...] = Field(min_length=1)
-    accessory_patterns: tuple[Pattern, ...] = ()
-    reason_code: Name
-
-    @model_validator(mode="after")
-    def _order(self) -> "TimeFill":
-        if self.target < self.below:
-            raise ValueError("time_fill.target must be at least time_fill.below")
-        return self
-
-
-class LlmStructure(Frozen):
-    work_items_per_session: Range
-    min_main_items_per_session: StrictInt = Field(ge=0)
-    max_finishers_per_session: StrictInt = Field(ge=0)
-    weekly_coverage: tuple[CoverageGroup, ...]
-    same_exercise: SameExercise
-    roles: dict[str, RoleMapping] = Field(min_length=1)
-    # mode -> model role -> pattern -> dosing profile
-    mode_dosing: dict[GoalMode, dict[str, dict[Pattern, str]]] = {}
-    max_items_per_pattern_per_session: StrictInt = Field(ge=1)
-    no_linked_variants_in_session: bool
-    climbing_complement: ClimbingStructure
-    time_fill: TimeFill
-
-    def dosing_for(self, mode: GoalMode, model_role: str, pattern: str) -> str | None:
-        """The §5 dosing profile of a model item (None: the role has none, e.g. finisher)."""
-        mapping = self.roles.get(model_role)
-        if mapping is None:
-            return None
-        override = self.mode_dosing.get(mode, {}).get(model_role, {})
-        for p, profile in override.items():
-            if p.value == pattern:
-                return profile
-        return mapping.dosing
-
-
-class StructureFile(Frozen):
-    version: str
-    llm_structure: LlmStructure
-
-
 # --- emphasis.yaml (§17, 0.3.0) ---------------------------------------------
 
 
@@ -960,8 +929,16 @@ class Balance(Frozen):
     min: float = Field(gt=0)
 
 
+class PresetSlotChange(Frozen):
+    """0.3.1: a template slot's pattern changed by a preset (e.g. posterior_chain: C4 → hinge)."""
+
+    slot: str
+    replace_pattern: Pattern
+
+
 class Preset(Frozen):
     conflicts: tuple[str, ...] = ()
+    slot_changes: tuple[PresetSlotChange, ...] = ()
     bonus: Match | None = None
     main_sessions: tuple[MainSessions, ...] = ()
     every_session: tuple[Requirement, ...] = ()
@@ -979,6 +956,29 @@ class WeekLevel(Frozen):
     reason_code: str | None = None
 
 
+class WeekFocusRule(Frozen):
+    """0.3.1: the block week's focus preset adds sets, up to `above_range` over §5."""
+
+    extra_sets: StrictInt = Field(ge=1)
+    above_range: StrictInt = Field(ge=0)
+    reason_code: Name
+
+
+class Compatibility(Frozen):
+    """0.3.1: a strategy part that can't work in a situation is dropped (with a note) when the
+    strategy is resolved, or a preset balance is not applied. `mode` / `presets` say when."""
+
+    id: Name
+    mode: GoalMode | None = None
+    presets: tuple[str, ...] = ()  # all of them in the strategy
+    drop_presets: tuple[str, ...] = ()
+    drop_required: tuple[Pattern, ...] = ()
+    skip_balances: tuple[str, ...] = ()  # balance ids of `presets`
+
+    def applies(self, mode: GoalMode, emphasis) -> bool:
+        return (self.mode is None or self.mode == mode) and all(p in emphasis for p in self.presets)
+
+
 class EmphasisFile(Frozen):
     version: str
     max_presets: StrictInt = Field(ge=0)
@@ -986,8 +986,14 @@ class EmphasisFile(Frozen):
     bonus_weight: float = Field(ge=0, le=1)
     prefer_weight: float = Field(ge=0, le=1)
     prefer_max_load_fit_gap: float = Field(ge=0, le=1)
+    # 0.3.1: a preferred exercise on a ladder → the rung to start on without logs: the hardest
+    # rung up to the preferred one with at most this difficulty (the target is noted)
+    ladder_start_difficulty: dict[Level, StrictInt] = {}
+    ladder_reason_code: Name | None = None
     week_levels: dict[Literal["low", "normal", "high"], WeekLevel]
+    week_focus: WeekFocusRule | None = None
     presets: dict[Name, Preset] = Field(min_length=1)
+    compatibility: tuple[Compatibility, ...] = ()
 
 
 # --- RuleSet ----------------------------------------------------------------
@@ -1010,5 +1016,4 @@ class RuleSet(Frozen):
     deload: DeloadFile
     selection: SelectionFile
     reason_codes: ReasonCodesFile
-    structure: StructureFile
     emphasis: EmphasisFile

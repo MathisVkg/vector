@@ -89,9 +89,16 @@ class RemovedSlot(Model):
     slot_id: str
     pattern: str
     # emphasis_balance (TASK-012): a strategist plan dropped a secondary / accessory item to keep
-    # a preset's balance (e.g. pull >= 1.3 x push)
+    # a preset's balance (e.g. pull >= 1.3 x push); climbing_recovery (0.3.1): a strategist
+    # plan left a vertical pull out the day before climbing (no fallback pattern fitted)
     reason: Literal[
-        "time_budget_trim", "finisher_off", "finisher_no_time", "no_candidate", "emphasis_balance"
+        "time_budget_trim",
+        "finisher_off",
+        "finisher_no_time",
+        "no_candidate",
+        "emphasis_balance",
+        "climbing_recovery",
+        "item_cap",  # 0.3.1: over max_items_per_session (preset slots)
     ]
 
 

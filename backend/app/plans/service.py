@@ -3,7 +3,9 @@
 Every plan that reaches the database has passed the validator (`validate_plan`).
 """
 
+import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 
@@ -14,6 +16,7 @@ from app.exercises.models import Catalogue
 from app.planner.base import (
     InvalidRequest,
     PlanContext,
+    PlanRejected,
     PlanRequest,
     ProfileInputs,
     check_days,
@@ -22,7 +25,7 @@ from app.planner.base import (
 )
 from app.planner.rule_planner import RulePlanner
 from app.planner.strategist import StrategistPlanner
-from app.planner.strategy import FormValues, PlanStrategy, strategy_options
+from app.planner.strategy import FormValues, PlanStrategy, relaxations, strategy_options
 from app.plans.schema import (
     WEEKDAYS,
     Capabilities,
@@ -42,6 +45,8 @@ from app.validator.emphasis import unmet
 from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
 
 PLANNER = RulePlanner()
+
+logger = logging.getLogger(__name__)
 
 
 class PlanInvalid(Exception):
@@ -266,6 +271,43 @@ def generate_strategist(ctx: PlanContext) -> tuple[PlanDraft, dict]:
     if violations:
         raise PlanInvalid(violations)
     return draft, meta
+
+
+async def generate_relaxed(
+    strategy: PlanStrategy,
+    form: FormValues,
+    base_context: Callable[[PlanStrategy], Awaitable[PlanContext]],
+    week_focus=None,
+) -> tuple[PlanDraft, dict, PlanStrategy]:
+    """TASK-013 (B2): the strategist never fails. When the week can't be planned with the
+    strategy, it is relaxed step by step, with a note at each step: the required patterns the
+    week can't meet, the second preset, the first preset, the preferred exercises, then
+    `default_strategy(form)`. Only a failing options-only plan is an error. `base_context`
+    builds the planner context of a strategy's request (without the strategy attached)."""
+    contexts: dict[tuple, PlanContext] = {}
+    failed: list[str] = []
+    error: Exception | None = None
+    for s, step in [(strategy, "strategy"), *relaxations(strategy, form)]:
+        key = tuple((k, tuple(v) if isinstance(v, list) else v)
+                    for k, v in strategy_options(s).items())  # fmt: skip
+        try:
+            if key not in contexts:
+                contexts[key] = await base_context(s)
+            wf = week_focus
+            if wf is not None and wf.preset not in s.emphasis:
+                wf = replace(wf, preset=None)
+            draft, meta = generate_strategist(with_strategy(contexts[key], s, wf))
+        except (PlanRejected, PlanInvalid, InvalidRequest) as exc:
+            if isinstance(exc, PlanInvalid):
+                logger.warning("strategist plan failed the rules check (%s): %s", step,
+                               [str(v) for v in exc.violations][:5])  # fmt: skip
+            failed.append(f"{step}: {getattr(exc, 'code', type(exc).__name__)}")
+            error = exc
+            continue
+        meta["relaxed"] = failed
+        return draft, meta, s
+    assert error is not None
+    raise error
 
 
 # --- swap ---------------------------------------------------------------------------------

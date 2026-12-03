@@ -49,6 +49,16 @@ def active_presets(rules: RuleSet, names: Iterable[str]) -> list[tuple[str, Pres
     return out
 
 
+def skipped_balances(rules: RuleSet, mode: GoalMode, names: Iterable[str]) -> set[tuple[str, str]]:
+    """(preset, balance id) not applied in this mode (emphasis.yaml compatibility, 0.3.1)."""
+    names = list(names)
+    out: set[tuple[str, str]] = set()
+    for c in rules.emphasis.compatibility:
+        if c.skip_balances and c.applies(mode, names):
+            out |= {(p, b) for p in c.presets for b in c.skip_balances}
+    return out
+
+
 def dropped_presets(rules: RuleSet, names: Iterable[str]) -> list[str]:
     kept = {n for n, _ in active_presets(rules, names)}
     return [n for n in names if n not in kept]
@@ -115,6 +125,13 @@ def strategy_layout(
     def restricted(slot_id: str) -> bool:
         return slot_id in lay.restrict
 
+    for pname, preset in active_presets(rules, emphasis):
+        # 0.3.1: preset slot changes (e.g. posterior_chain: C4 → hinge), before the requirements
+        for c in preset.slot_changes:
+            for n in names:
+                for i, s in enumerate(slots[n]):
+                    if s.id == c.slot and s.pattern != c.replace_pattern:
+                        replace(n, i, f"{pname}.slot_changes", pattern=c.replace_pattern)
     for pname, preset in active_presets(rules, emphasis):
         lay.protect |= {p.value for p in preset.protect}
         # main_sessions: swaps and promotions
@@ -281,6 +298,7 @@ def unmet(
     sessions (anything with `.items`); `finisher` the effective setting (auto/always/off)."""
     out: list[tuple[str, str]] = []
     plyo = set(rules.recovery.running_day.plyo_exercises) if rules.recovery.running_day else set()
+    skipped = skipped_balances(rules, rctx.goal_mode, emphasis)
     for pname, preset in active_presets(rules, emphasis):
         for m in preset.main_sessions:
             need = len(sessions) if m.min == "all" else min(m.min, len(sessions))
@@ -318,6 +336,8 @@ def unmet(
             if hits < q.min:
                 out.append((pname, q.id))
         for b in preset.balance:
+            if (pname, b.id) in skipped:
+                continue
             num, den = _balance(sessions, b.by, b.numerator, b.denominator, rctx)
             if den > 0 and num + 1e-9 < b.min * den:
                 out.append((pname, b.id))

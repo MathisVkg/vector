@@ -222,6 +222,11 @@ export const api = {
 		request<void>('DELETE', `/blocks/${id}${confirm ? '?confirm=true' : ''}`),
 	comparePlans: (body: CompareRequest) => request<JobRead>('POST', '/plans/compare', body),
 	planStrategy: (body: StrategyRequest) => request<JobRead>('POST', '/plans/strategy', body),
+	// TASK-013: the strategy review waiting for confirm / discard (24 h), or null
+	pendingStrategy: (f?: Fetch) => getJson<JobRead | null>('/plans/strategy/pending', f),
+	saveStrategyEdits: (jobId: number, strategy: PlanStrategy) =>
+		request<JobRead>('PUT', `/plans/strategy/${jobId}`, { strategy }),
+	discardStrategy: (jobId: number) => request<void>('POST', `/plans/strategy/${jobId}/discard`),
 	editBlockStrategy: (id: number, strategy: PlanStrategy) =>
 		request<BlockRead>('PATCH', `/blocks/${id}/strategy`, { strategy }),
 	job: (id: number, f?: Fetch) => getJson<JobRead>(`/jobs/${id}`, f),

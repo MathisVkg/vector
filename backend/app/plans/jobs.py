@@ -1,4 +1,4 @@
-"""Planner jobs (TASK-011): slow LLMPlanner runs in the background with visible steps.
+"""Planner jobs (TASK-011): slow model calls run in the background with visible steps.
 
 Jobs run in-process as asyncio tasks (they share the gateway's one-at-a-time model slot). One
 queued / running job per user; the last 50 jobs per user are kept. A job keeps running when
@@ -6,16 +6,18 @@ the client leaves; the steps and the result are stored on the job row.
 
 Kinds:
 - strategy         the goal → a plan strategy for the review card (TASK-012)
-- block_start      a 4-week block: outline + week 1 (a draft plan); planner `strategist`
-                   (the RulePlanner builds the weeks from the confirmed strategy) or `llm`
-- block_next_week  the next week of a block, from the outline and last week's logs
-- compare          up to three drafts for the same week: rules, strategist, assistant (LLM)
+- block_start      a 4-week strategist block: outline + week 1 (a draft plan); the RulePlanner
+                   builds every week from the confirmed strategy
+- block_next_week  the next week of a block, from the outline and the block's strategy
+- compare          up to two drafts for the same week: rules, strategist
+
+The assistant planner (`llm`) was removed in TASK-013. Its old blocks stay readable; their next
+weeks are built by the strategist with `default_strategy(form)` from the block's options.
 """
 
 import asyncio
 import logging
 import uuid
-from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
@@ -26,7 +28,7 @@ from app.db import get_async_sessionmaker
 from app.exercises import get_catalogue
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, PlanRejected, WeekFocus
-from app.planner.llm_planner import LLMPlanner, WeekResult, meta_json, planner_model
+from app.planner.outline_call import WeekResult, ask_outline, meta_json, planner_model
 from app.planner.strategy import FormValues, PlanStrategy, apply_choices, default_strategy
 from app.planner.strategy_call import ask_strategy, checks_for
 from app.plans import store
@@ -36,7 +38,7 @@ from app.plans.service import (
     build_context,
     form_values,
     generate,
-    generate_strategist,
+    generate_relaxed,
     strategy_request,
     with_strategy,
 )
@@ -49,9 +51,7 @@ from app.tracking.tables import SessionLog, SetLog
 logger = logging.getLogger(__name__)
 
 KEEP_JOBS = 50
-FALLBACK_MESSAGE = (
-    "The assistant's plan could not be validated; this week was planned by the rules."
-)
+LEGACY_NOTE = "This block was planned by the assistant; its next weeks are built from your options."
 _tasks: set[asyncio.Task] = set()  # strong references while running
 
 
@@ -242,9 +242,8 @@ async def _strategy_for(
     return strategy, meta
 
 
-async def _strategy_context(
-    user_id: uuid.UUID, request: dict[str, Any], strategy: PlanStrategy, week_focus=None
-):
+async def _base_context(user_id: uuid.UUID, request: dict[str, Any], strategy: PlanStrategy):
+    """The planner context of the strategy's request (the strategy is not attached)."""
     options = strategy_request(options_from(request), strategy)
     async with get_async_sessionmaker()() as s:
         user = await s.get(User, user_id)
@@ -253,7 +252,18 @@ async def _strategy_context(
             s, user_id, profile, options, get_rules(), get_catalogue(), date.today()
         )
         await s.rollback()
-    return with_strategy(ctx, strategy, week_focus)
+    return ctx
+
+
+def focus_view(outline: dict, n: int, focus: WeekFocus, meta: dict) -> dict | None:
+    """What the plan page says about the week's focus (TASK-013, F): the outline's focus text,
+    the preset and how many items got a set; None without a focus preset."""
+    if focus.preset is None:
+        return None
+    weeks = outline.get("weeks") or []
+    text = (weeks[n - 1].get("focus") if 0 < n <= len(weeks) else None) or None
+    changed = [c for c in meta.get("week_focus") or [] if c.startswith("+")]
+    return {"week": n, "focus": text, "preset": focus.preset, "sets_added": len(changed)}
 
 
 def week_focus(outline: dict, n: int, strategy: PlanStrategy) -> WeekFocus:
@@ -267,9 +277,15 @@ def week_focus(outline: dict, n: int, strategy: PlanStrategy) -> WeekFocus:
     )
 
 
-def _strategist_week(ctx) -> WeekResult:
-    draft, meta = generate_strategist(ctx)
-    meta["strategy"] = ctx.strategy.model_dump(mode="json")
+async def _strategist_week(
+    user_id: uuid.UUID, request: dict[str, Any], strategy: PlanStrategy, focus=None
+) -> WeekResult:
+    """The week the RulePlanner builds from the strategy; relaxed when it can't (TASK-013)."""
+    form = await _form(user_id, request)
+    draft, meta, used = await generate_relaxed(
+        strategy, form, lambda s: _base_context(user_id, request, s), focus
+    )
+    meta["strategy"] = used.model_dump(mode="json")
     return WeekResult(draft=draft, meta=meta)
 
 
@@ -298,52 +314,18 @@ async def _save_week(
 
 
 def _week_result(week: WeekResult, plan_id: int) -> dict[str, Any]:
-    out: dict[str, Any] = {"plan_id": plan_id, "fallback": week.fallback}
-    if week.fallback:
-        out["message"] = FALLBACK_MESSAGE
-        out["reason"] = week.meta.get("fallback_reason")
-    return out
+    return {"plan_id": plan_id}
 
 
 async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
-    if request.get("planner", "strategist") == "strategist":
-        return await _block_start_strategist(user_id, request, steps)
-    ctx = await _context(user_id, request)
-    planner = LLMPlanner(user_id=user_id, on_step=steps)
-    goal = request["goal"]
-    outline = await planner.outline(ctx, goal)
-    week = await planner.week(ctx, goal, outline=outline.outline, week_index=1)
-    await steps("save", "running", None)
-    options = {
-        "week_start": ctx.request.week_start.isoformat(),
-        "sessions_per_week": ctx.request.sessions_per_week,
-        "max_session_min": ctx.request.max_session_min,
-        "goal_mode": ctx.request.goal_mode.value,
-        "days": list(ctx.request.days),
-    }
-    async with get_async_sessionmaker()() as s:
-        block = PlanBlock(
-            user_id=user_id, goal=goal, start_week=ctx.request.week_start, weeks=4,
-            outline=outline.outline, options=options, planner="llm", model=planner_model(),
-            prompt_versions=week.meta.get("prompt_versions", {}), status="active",
-        )  # fmt: skip
-        s.add(block)
-        await s.commit()
-        block_id = block.id
-    week.meta["outline"] = meta_json(outline.meta) | {"from_model": outline.from_model}
-    plan_id = await _save_week(user_id, week, block_id=block_id, week_index=1)
-    await steps("save", "done", None)
-    return {"block_id": block_id, **_week_result(week, plan_id)}
-
-
-async def _block_start_strategist(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     goal = request["goal"]
     strategy, smeta = await _strategy_for(user_id, request, steps, goal)
-    ctx = await _strategy_context(user_id, request, strategy)
-    planner = LLMPlanner(user_id=user_id, on_step=steps)
-    outline = await planner.outline(ctx, goal)
+    ctx = with_strategy(await _base_context(user_id, request, strategy), strategy)
+    outline = await ask_outline(ctx, goal, user_id, steps)
     await steps("rules", "running", None)
-    week = _strategist_week(replace(ctx, week_focus=week_focus(outline.outline, 1, strategy)))
+    focus = week_focus(outline.outline, 1, strategy)
+    week = await _strategist_week(user_id, request, strategy, focus)
+    week.meta["week_focus_view"] = focus_view(outline.outline, 1, focus, week.meta)
     await steps("rules", "done", None)
     await steps("save", "running", None)
     options = {
@@ -431,17 +413,27 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
         planner_kind, strategy_data = block.planner, block.strategy
         options["week_start"] = (block.start_week + timedelta(weeks=n - 1)).isoformat()
         await s.rollback()
+    # the block's (latest) strategy; the RulePlanner builds the week, no model call. Old
+    # assistant blocks (TASK-013): the default strategy from the block's options.
     if planner_kind == "strategist" and strategy_data:
-        # the block's (latest) strategy; the RulePlanner builds the week, no model call
         strategy = PlanStrategy.model_validate(strategy_data)
-        await steps("rules", "running", None)
-        ctx = await _strategy_context(user_id, options, strategy)
-        week = _strategist_week(replace(ctx, week_focus=week_focus(outline, n, strategy)))
-        await steps("rules", "done", None)
     else:
-        ctx = await _context(user_id, options)
-        planner = LLMPlanner(user_id=user_id, on_step=steps)
-        week = await planner.week(ctx, goal, outline=outline, week_index=n, last_week=last_week)
+        strategy = default_strategy(await _form(user_id, options))
+        strategy = strategy.model_copy(update={"notes": [LEGACY_NOTE]})
+    await steps("rules", "running", None)
+    focus = week_focus(outline, n, strategy)
+    week = await _strategist_week(user_id, options, strategy, focus)
+    week.meta["week_focus_view"] = focus_view(outline, n, focus, week.meta)
+    mod = week.draft.modifier
+    if (
+        mod is not None
+        and mod.kind == "return_from_break"
+        and not any(s["status"] == "completed" for s in last_week["sessions"])
+    ):  # the break rule made this week easier: say why (TASK-013, F)
+        week.meta["no_logs_last_week"] = True
+    week.meta["last_week"] = last_week
+    week.meta["goal"] = goal
+    await steps("rules", "done", None)
     await steps("save", "running", None)
     plan_id = await _save_week(user_id, week, block_id=block_id, week_index=n)
     if n == 4:
@@ -454,12 +446,12 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
     return {"block_id": block_id, "week_index": n, **_week_result(week, plan_id)}
 
 
-COLUMNS = ("rules", "strategist", "llm")
+COLUMNS = ("rules", "strategist")
 
 
 async def _compare(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
-    """Up to three columns for the same week: Rules (the default strategy = today's
-    RulePlanner), Strategist (the strategy from the goal) and the assistant LLM (experimental)."""
+    """Up to two columns for the same week: Rules (the default strategy = today's RulePlanner)
+    and Strategist (the strategy from the goal)."""
     columns = [c for c in COLUMNS if c in (request.get("columns") or COLUMNS)]
     if not columns:
         raise ValueError("Pick at least one column.")
@@ -477,22 +469,56 @@ async def _compare(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
         await steps("rules", "done", None)
     if "strategist" in columns:
         strategy, smeta = await _strategy_for(user_id, request, steps, raw_goal)
-        sctx = await _strategy_context(user_id, request, strategy)
-        week = _strategist_week(sctx)
+        week = await _strategist_week(user_id, request, strategy)
         week.meta["compare"] = True
         week.meta["strategy_call"] = meta_json(smeta)
         out["strategist_plan_id"] = await _save_week(user_id, week, block_id=None,
                                                      week_index=None)  # fmt: skip
         out["strategy"] = strategy.model_dump(mode="json")
-    if "llm" in columns:
-        goal = raw_goal or "A balanced week for my profile goal."
-        planner = LLMPlanner(user_id=user_id, on_step=steps)
-        week = await planner.week(ctx, goal)
-        week.meta["compare"] = True
-        llm_id = await _save_week(user_id, week, block_id=None, week_index=None)
-        out["llm_plan_id"] = llm_id
-        out |= {k: v for k, v in _week_result(week, llm_id).items() if k != "plan_id"}
     return out
+
+
+# --- the pending strategy review (TASK-013, D) ------------------------------------------------
+
+PENDING_HOURS = 24
+
+
+async def pending_strategy(session: AsyncSession, user_id: uuid.UUID) -> PlannerJob | None:
+    """The user's last strategy job, when it finished with a strategy within `PENDING_HOURS`
+    and was neither confirmed nor discarded: the Plan sheet shows its review card again."""
+    job = await session.scalar(
+        select(PlannerJob)
+        .where(PlannerJob.user_id == user_id, PlannerJob.kind == "strategy")
+        .order_by(PlannerJob.id.desc())
+        .limit(1)
+    )
+    if job is None or job.status != "done" or not (job.result or {}).get("strategy"):
+        return None
+    if (job.result or {}).get("closed"):
+        return None
+    finished = job.finished_at
+    if finished is not None and finished.tzinfo is None:
+        finished = finished.replace(tzinfo=UTC)
+    if finished is None or datetime.now(UTC) - finished > timedelta(hours=PENDING_HOURS):
+        return None
+    return job
+
+
+async def close_strategy(
+    session: AsyncSession, user_id: uuid.UUID, job_id: int, how: str, strategy: dict | None = None
+) -> PlannerJob | None:
+    """Mark a strategy review `confirmed` or `discarded` (the caller commits). Edits made on
+    the card are kept with it (`strategy`) so a reload shows them."""
+    job = await session.get(PlannerJob, job_id)
+    if job is None or job.user_id != user_id or job.kind != "strategy":
+        return None
+    result = dict(job.result or {})
+    if how == "edited":
+        result["strategy"] = strategy
+    else:
+        result["closed"] = how
+    job.result = result
+    return job
 
 
 async def delete_counts(session: AsyncSession, plan_ids: list[int]) -> dict[str, int]:

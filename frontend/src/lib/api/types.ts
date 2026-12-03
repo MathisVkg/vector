@@ -531,6 +531,7 @@ export interface GenerateRequest {
 	days_since_last_session?: number | 'unknown';
 	test_skip_break?: boolean; // TASK-012: admin test toggle
 	strategy?: PlanStrategy | null; // TASK-012: confirmed strategy (strategist plan)
+	strategy_job_id?: number | null; // TASK-013: the pending review this confirms
 }
 
 // --- LLM assistant (TASK-009) ---------------------------------------------------------------
@@ -730,6 +731,18 @@ export interface PlannerMeta {
 	week_note?: string | null;
 	total_ms?: number;
 	compare?: boolean;
+	// TASK-013: block weeks of the strategist
+	week_focus_view?: WeekFocusView | null;
+	no_logs_last_week?: boolean;
+	relaxed?: string[];
+}
+
+/** What the plan page says about the week's focus (the outline's text, the preset, sets added). */
+export interface WeekFocusView {
+	week: number;
+	focus: string | null;
+	preset: string;
+	sets_added: number;
 }
 
 export interface BlockWeek {
@@ -749,7 +762,7 @@ export interface BlockRead {
 	outline: BlockOutline;
 	options: Record<string, unknown>;
 	model: string;
-	planner?: 'llm' | 'strategist';
+	planner?: 'llm' | 'strategist'; // 'llm': old assistant blocks (removed in TASK-013)
 	strategy?: PlanStrategy | null;
 	status: 'active' | 'completed' | 'archived';
 	created_at: string;
@@ -795,10 +808,10 @@ export interface JobRead {
 
 export interface BlockRequest extends GenerateRequest {
 	goal: string;
-	planner?: 'strategist' | 'llm';
+	planner?: 'strategist';
 }
 
-export type CompareColumn = 'rules' | 'strategist' | 'llm';
+export type CompareColumn = 'rules' | 'strategist';
 
 export interface CompareRequest extends GenerateRequest {
 	goal?: string | null;
@@ -808,11 +821,9 @@ export interface CompareRequest extends GenerateRequest {
 export interface RatingCreate {
 	job_id: number | null;
 	rule_plan_id: number | null;
-	llm_plan_id: number | null;
 	strategist_plan_id?: number | null;
-	preferred: 'rule' | 'strategist' | 'llm' | 'none';
+	preferred: 'rule' | 'strategist' | 'none';
 	rule_rating: number | null;
-	llm_rating: number | null;
 	strategist_rating?: number | null;
 	strategy?: PlanStrategy | null;
 	note: string | null;
@@ -820,7 +831,27 @@ export interface RatingCreate {
 
 // --- strategist mode (TASK-012) -------------------------------------------------------------
 
-export type StrategySource = 'text' | 'form' | 'default';
+// TASK-013: text = a quote from the goal and a value other than the form's; options = the
+// form's value; adjusted = changed to fit the rules (see `adjustments`); edited = the user
+// changed it on the card; default = nothing set.
+export type StrategySource = 'text' | 'options' | 'adjusted' | 'edited' | 'default';
+
+export type AdjustReason =
+	| 'range'
+	| 'days_fit'
+	| 'days_overlap'
+	| 'mode_needs_climbing'
+	| 'compatibility'
+	| 'preset_conflict'
+	| 'equipment';
+
+export interface StrategyAdjustment {
+	field: string;
+	original: unknown;
+	value: unknown;
+	reason: AdjustReason;
+	params: Record<string, string>;
+}
 
 export interface StrategyConflict {
 	field: string;
@@ -830,7 +861,7 @@ export interface StrategyConflict {
 }
 
 export interface PlanStrategy {
-	mode: 'general_fitness' | 'strength' | 'climbing_complement';
+	mode: 'general_fitness' | 'climbing_complement';
 	sessions_per_week: number;
 	max_session_min: number;
 	days: Weekday[];
@@ -843,6 +874,8 @@ export interface PlanStrategy {
 	summary: string;
 	sources: Record<string, StrategySource>;
 	conflicts: StrategyConflict[];
+	adjustments?: StrategyAdjustment[];
+	evidence?: Record<string, string>;
 	notes: string[];
 	fallback: boolean;
 }

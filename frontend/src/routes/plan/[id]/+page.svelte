@@ -8,13 +8,13 @@
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
 	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
 	import { report } from '#lib/plans/assistant.js';
-	import { isTestPlan } from '#lib/plans/strategy.js';
+	import { blockWeekKey, isTestPlan, weekFocusLine } from '#lib/plans/strategy.js';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
 	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
 	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
-	import { label } from '#lib/i18n.js';
+	import { label, message } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { dateParts } from '#lib/plans/view.js';
 	import { localIsoDate, orderedItems } from '#lib/today.js';
@@ -37,6 +37,12 @@
 		((plan?.inputs.strategy as { summary?: string } | null | undefined)?.summary ?? '').trim()
 	);
 	let toast = $state<string | null>(null);
+	// TASK-013 (F): the week focus and the break-rule note of a strategist block week
+	const focusLine = $derived.by(() => {
+		const meta = plan?.planner_meta;
+		const line = weekFocusLine(meta, label('emphasis', meta?.week_focus_view?.preset ?? ''));
+		return line ? message(line.key, line.params) : null;
+	});
 
 	async function activate() {
 		if (!plan) return;
@@ -82,10 +88,14 @@
 		<aside class="assistant">
 			{#if plan.block_id}
 				<a href={resolve('/blocks/[id]', { id: String(plan.block_id) })}>
-					{m.plan_block_week({ n: String(plan.week_index ?? '') })}
+					{message(blockWeekKey(plan.planner_meta), { n: String(plan.week_index ?? '') })}
 				</a>
 			{/if}
 			{#if plan.planner_meta.week_note}<p>{plan.planner_meta.week_note}</p>{/if}
+			{#if focusLine}<p class="small">{focusLine}</p>{/if}
+			{#if plan.planner_meta.no_logs_last_week}
+				<p class="small">{m.plan_no_logs_last_week()}</p>
+			{/if}
 			{#if plan.planner_meta.planner === 'strategist' && summary}
 				<p class="small">{m.plan_strategist_summary({ summary })}</p>
 			{/if}

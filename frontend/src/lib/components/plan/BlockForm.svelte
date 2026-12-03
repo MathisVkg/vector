@@ -1,10 +1,11 @@
 <script lang="ts">
 	// "Plan a block (assistant)" and "Compare planners" (TASK-011): a goal plus the usual
 	// options, pre-filled from the profile; "Fill in" uses the TASK-009 parse on the goal text.
-	// TASK-012: blocks choose the planner (Strategist by default, the LLM planner is
-	// experimental); "goal" plans one week with the strategist. Strategist requests first ask
-	// for the strategy (a job), show the review card, and plan on "Confirm and plan". Compare
-	// mode picks its columns. Admins can plan "as if trained recently" (test plans).
+	// TASK-012 / 013: blocks and "goal" use the strategist (the assistant planner was removed).
+	// They first ask for the strategy (a job), show the review card, and plan on "Confirm and
+	// plan". Compare mode picks its columns (Rules, Strategist). Admins can plan "as if trained
+	// recently" (test plans).
+	import { onMount } from 'svelte';
 	import { goto } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { Sparkles } from '@lucide/svelte';
@@ -31,7 +32,6 @@
 	import { COMPARE_COLUMNS, toggleColumn } from '../../plans/strategy.js';
 	import Button from '../ui/Button.svelte';
 	import Chip from '../ui/Chip.svelte';
-	import SegmentedControl from '../ui/SegmentedControl.svelte';
 	import JobProgress from './JobProgress.svelte';
 	import StrategyReview from './StrategyReview.svelte';
 
@@ -68,19 +68,72 @@
 	let filling = $state(false);
 	let error = $state<string | null>(null);
 	// TASK-012
-	let planner = $state<'strategist' | 'llm'>('strategist');
 	let columns = $state<CompareColumn[]>([...COMPARE_COLUMNS]);
 	let testSkip = $state(false);
 	let strategyJob = $state<JobRead | null>(null);
 	let strategy = $state<PlanStrategy | null>(null);
-	const usesStrategy = $derived(mode === 'goal' || (mode === 'block' && planner === 'strategist'));
+	// TASK-013: the review waits with its job (24 h); closing the sheet keeps it
+	let pendingId = $state<number | null>(null);
+	let saveTimer: ReturnType<typeof setTimeout> | undefined;
+	const usesStrategy = $derived(mode !== 'compare');
+
+	/** Show a strategy job's review, with the goal and the options it was asked with. */
+	function showPending(job: JobRead) {
+		const s = job.result?.strategy;
+		if (!s) return;
+		const r = job.request;
+		if (typeof r.goal === 'string') goal = r.goal;
+		if (typeof r.week_start === 'string') form.weekStart = r.week_start;
+		if (typeof r.sessions_per_week === 'number') form.sessions = r.sessions_per_week;
+		if (typeof r.max_session_min === 'number') form.minutes = r.max_session_min;
+		if (Array.isArray(r.days)) form.days = r.days as Weekday[];
+		if (typeof r.days_since_last_session === 'number') {
+			form.daysSince = String(r.days_since_last_session);
+			form.unknownBreak = false;
+		}
+		testSkip = Boolean(r.test_skip_break);
+		pendingId = job.id;
+		strategy = s;
+	}
+
+	onMount(async () => {
+		if (!usesStrategy) return;
+		try {
+			const job = await api.pendingStrategy();
+			if (job && !strategy && !strategyJob) showPending(job);
+		} catch {
+			// no pending review shown; the form works as usual
+		}
+	});
+
+	/** Card edits are kept with the pending review (debounced). */
+	function keepEdits(s: PlanStrategy) {
+		const id = pendingId;
+		if (id === null) return;
+		clearTimeout(saveTimer);
+		saveTimer = setTimeout(() => {
+			api.saveStrategyEdits(id, s).catch(() => {
+				// the edits still apply on confirm; only a reload would lose them
+			});
+		}, 500);
+	}
+
+	async function discard() {
+		const id = pendingId;
+		clearTimeout(saveTimer);
+		strategy = null;
+		pendingId = null;
+		if (id !== null) {
+			try {
+				await api.discardStrategy(id);
+			} catch (err) {
+				failed(err);
+			}
+		}
+	}
 
 	function columnLabel(c: CompareColumn): string {
-		return c === 'rules'
-			? m.compare_rule()
-			: c === 'strategist'
-				? m.compare_strategist()
-				: m.compare_llm_experimental();
+		return c === 'rules' ? m.compare_rule() : m.compare_strategist();
 	}
 
 	function body() {
@@ -101,16 +154,20 @@
 
 	function strategyDone(job: JobRead) {
 		strategyJob = null;
-		if (job.status === 'done' && job.result?.strategy) strategy = job.result.strategy;
-		else error = m.job_failed({ error: job.error ?? '' });
+		if (job.status === 'done' && job.result?.strategy) {
+			strategy = job.result.strategy;
+			pendingId = job.id;
+		} else error = m.job_failed({ error: job.error ?? '' });
 	}
 
 	async function confirm(confirmed: PlanStrategy) {
 		busy = true;
 		error = null;
+		clearTimeout(saveTimer);
+		const strategy_job_id = pendingId;
 		try {
 			if (mode === 'goal') {
-				const plan = await api.generatePlan({ ...body(), strategy: confirmed });
+				const plan = await api.generatePlan({ ...body(), strategy: confirmed, strategy_job_id });
 				await goto(resolve('/plan/[id]', { id: String(plan.id) }));
 			} else {
 				onstarted(
@@ -118,11 +175,13 @@
 						...body(),
 						goal: goal.trim(),
 						planner: 'strategist',
-						strategy: confirmed
+						strategy: confirmed,
+						strategy_job_id
 					})
 				);
 			}
 			strategy = null;
+			pendingId = null;
 		} catch (err) {
 			failed(err);
 		} finally {
@@ -174,9 +233,8 @@
 		try {
 			if (usesStrategy) {
 				strategy = null;
+				pendingId = null;
 				strategyJob = await api.planStrategy({ ...body(), goal: goal.trim() });
-			} else if (mode === 'block') {
-				onstarted(await api.startBlock({ ...body(), goal: goal.trim(), planner: 'llm' }));
 			} else {
 				onstarted(await api.comparePlans({ ...body(), goal: goal.trim() || null, columns }));
 			}
@@ -191,23 +249,20 @@
 {#if strategyJob}
 	<JobProgress job={strategyJob} onfinish={strategyDone} />
 {:else if strategy}
-	<StrategyReview bind:strategy {busy} onconfirm={confirm} oncancel={() => (strategy = null)} />
+	{#if pendingId !== null}<p class="muted small">{m.strategy_pending()}</p>{/if}
+	<StrategyReview
+		bind:strategy
+		{busy}
+		sessionsRange={rules.rule_set.inputs.sessions_per_week}
+		minutesRange={rules.rule_set.inputs.max_session_min}
+		onconfirm={confirm}
+		oncancel={() => (strategy = null)}
+		ondiscard={pendingId !== null ? discard : undefined}
+		onedit={keepEdits}
+	/>
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 {:else}
 	<form class="block-form" onsubmit={submit}>
-		{#if mode === 'block'}
-			<fieldset>
-				<legend>{m.block_planner()}</legend>
-				<SegmentedControl
-					options={[
-						{ value: 'strategist', label: m.block_planner_strategist() },
-						{ value: 'llm', label: m.block_planner_llm() }
-					]}
-					bind:value={planner}
-					label={m.block_planner()}
-				/>
-			</fieldset>
-		{/if}
 		<label>
 			<span>
 				{mode === 'block' ? m.block_goal() : mode === 'goal' ? m.goal_goal() : m.compare_goal()}

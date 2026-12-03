@@ -15,10 +15,10 @@ from app.explain.templates import sentence
 from app.llm_gateway import client as llm_client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, PlanRejected
-from app.planner.llm_planner import meta_json
+from app.planner.outline_call import meta_json
 from app.planner.strategy import PlanStrategy, apply_choices
 from app.planner.strategy_call import checks_for
-from app.plans import store
+from app.plans import jobs, store
 from app.plans.parse import ParseResult, parse_request
 from app.plans.schema import PlanDraft, PlanItem, PlanSession, RemovedSlot
 from app.plans.service import (
@@ -28,10 +28,9 @@ from app.plans.service import (
     build_context,
     form_values,
     generate,
-    generate_strategist,
+    generate_relaxed,
     strategy_request,
     swap,
-    with_strategy,
 )
 from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
 from app.profiles.tables import Profile, User
@@ -54,6 +53,7 @@ class GenerateBody(BaseModel):
     days_since_last_session: int | Literal["unknown"] | None = None
     # TASK-012: a confirmed strategy (review card) plans with the strategist; admin test toggle
     strategy: dict[str, Any] | None = None
+    strategy_job_id: int | None = None  # TASK-013: the pending review this confirms
     test_skip_break: bool = False
 
 
@@ -310,11 +310,15 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
             except ValidationError as exc:
                 raise InvalidRequest("strategy", str(exc)[:300]) from None
             strategy = apply_choices(strategy, form, checks_for(base))
-            ctx = await build_context(
-                session, user.id, profile, strategy_request(options, strategy), rules,
-                get_catalogue(), date.today(),
-            )  # fmt: skip
-            draft, meta = generate_strategist(with_strategy(ctx, strategy))
+
+            async def base_context(s: PlanStrategy):
+                return await build_context(
+                    session, user.id, profile, strategy_request(options, s), rules,
+                    get_catalogue(), date.today(),
+                )  # fmt: skip
+
+            draft, meta, used = await generate_relaxed(strategy, form, base_context)
+            meta["strategy"] = used.model_dump(mode="json")
             meta = meta_json(meta)
         else:
             ctx = await build_context(
@@ -339,6 +343,8 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
             detail={"code": "PLAN_INVALID", "violations": [str(v) for v in exc.violations]},
         ) from None
     plan = await store.save_draft(session, user.id, draft, meta=meta)
+    if body.strategy_job_id is not None:
+        await jobs.close_strategy(session, user.id, body.strategy_job_id, "confirmed")
     await session.commit()
     return await _read(session, plan)
 

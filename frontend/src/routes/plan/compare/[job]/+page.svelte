@@ -15,7 +15,7 @@
 	import Chip from '#lib/components/ui/Chip.svelte';
 	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
-	import { label, labelWith } from '#lib/i18n.js';
+	import { label, labelWith, muscleList } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { compareSide, jobActive, type CompareSide } from '#lib/plans/assistant.js';
 	import { RATING_NAME, strategyLine } from '#lib/plans/strategy.js';
@@ -42,11 +42,7 @@
 	const focus = $derived(strategyLine(strategy));
 
 	function name(c: CompareColumn): string {
-		return c === 'rules'
-			? m.compare_rule()
-			: c === 'strategist'
-				? m.compare_strategist()
-				: m.compare_llm_experimental();
+		return c === 'rules' ? m.compare_rule() : m.compare_strategist();
 	}
 
 	async function use(which: CompareColumn) {
@@ -77,11 +73,9 @@
 			await api.rate({
 				job_id: data.id,
 				rule_plan_id: id('rules'),
-				llm_plan_id: id('llm'),
 				strategist_plan_id: id('strategist'),
 				preferred: preferred === 'none' ? 'none' : RATING_NAME[preferred],
 				rule_rating: ratings.rules ?? null,
-				llm_rating: ratings.llm ?? null,
 				strategist_rating: ratings.strategist ?? null,
 				strategy,
 				note: note.trim() || null
@@ -97,7 +91,8 @@
 		const params = {
 			...w.params,
 			day: w.params.day ? label('weekday', w.params.day) : '',
-			preset: w.params.preset ? label('emphasis', w.params.preset) : ''
+			preset: w.params.preset ? label('emphasis', w.params.preset) : '',
+			muscles: muscleList(w.params.muscles)
 		};
 		const text = labelWith('plan_warning', w.code, params) ?? w.code;
 		return w.params.muscle ? `${text}: ${label('muscle', w.params.muscle)}` : text;

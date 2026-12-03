@@ -26,7 +26,20 @@ export function labelWith(
 		: null;
 }
 
+/** A whole message key with parameters (keys built in pure helpers); unknown keys show as is. */
+export function message(key: string, params: Record<string, string> = {}): string {
+	const fn = messages[key];
+	return typeof fn === 'function' ? (fn as (p: Record<string, string>) => string)(params) : key;
+}
+
 export const patternLabel = (id: string) => label('pattern', id);
+/** "chest,triceps" (a grouped volume warning) → "Chest, Triceps". */
+export const muscleList = (ids: string | undefined) =>
+	(ids ?? '')
+		.split(',')
+		.filter(Boolean)
+		.map((id) => label('muscle', id.trim()))
+		.join(', ');
 export const muscleLabel = (id: string) => label('muscle', id);
 export const equipmentLabel = (id: string) => label('equipment', id);
 export const loadLabel = (id: string) => label('load', id);

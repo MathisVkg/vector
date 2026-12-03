@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §7
 # Minimum rest days per weekly layout are in templates.yaml (§3.2).
 
-version: 0.3.0
+version: 0.3.1
 
 spacing:
   no_consecutive_full_body_days: true          # §7 [HARD]
@@ -35,10 +35,13 @@ climbing_day:
   other_alternatives: [C]
   actions: [swap_session_variant, move_session]
   reason_code: climbing_recovery
-  # 0.3.0 (TASK-012): the day before a climbing day, no grip-heavy item (forearms primary)
+  # 0.3.0 (TASK-012): the day before a climbing day, no grip-heavy item (forearms primary).
+  # 0.3.1: and no vertical pull in any role (accessories and required patterns included); the
+  # slot uses its §2 fallback pattern or is left out (removed slot `climbing_recovery`).
   grip_heavy:
     days_before: 1
     primary_muscles: [forearms]
+    patterns: [v_pull]
 
 # 0.3.0 (TASK-012) – running day (from the plan strategy): the day before a run, no heavy
 # single-leg work (a single-leg main of these patterns) and no plyometric item.

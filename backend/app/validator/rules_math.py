@@ -40,6 +40,7 @@ class RuleContext:
     capabilities: Capabilities
     limitations: dict[str, str] = field(default_factory=dict)  # joint -> mild / severe
     pain_flagged: frozenset[str] = frozenset()
+    emphasis: tuple[str, ...] = ()  # strategist presets (0.3.1: they scale §6 minimums)
 
     def exercise(self, exercise_id: str) -> Exercise | None:
         return self.catalogue.get(exercise_id)
@@ -237,70 +238,32 @@ def volume_lines(sessions: Iterable[PlanSession], ctx: RuleContext) -> dict[str,
     """The plan's volume summary: sets per muscle against the §6 minimum / target / maximum."""
     level = ctx.rules.volume.levels[ctx.level]
     volume = weekly_volume(sessions, ctx)
-    return {
-        muscle: VolumeLine(
+    out = {}
+    for muscle in sorted(volume):
+        f = minimum_factor(ctx, muscle)
+        maximum = int(volume_maximum(ctx, muscle))
+        t_min = max(int(level.minimum * f), min(int(level.target.min * f), maximum))
+        out[muscle] = VolumeLine(
             sets=round(volume[muscle], 1),
-            minimum=level.minimum,
-            target_min=level.target.min,
-            target_max=level.target.max,
-            maximum=int(volume_maximum(ctx, muscle)),
+            minimum=int(level.minimum * f),
+            target_min=t_min,
+            target_max=max(t_min, min(int(level.target.max * f), maximum)),
+            maximum=maximum,
         )
-        for muscle in sorted(volume)
-    }
-
-
-# --- 0.2.1 structure helpers (LLMPlanner plans, TASK-011b) ---------------------------------
-
-
-def linked(a: Exercise, b: Exercise) -> bool:
-    """Substitutes of each other, or adjacent rungs of one ladder (easier / harder)."""
-    if a.id == b.id:
-        return False
-    return (
-        b.id in a.substitutes
-        or a.id in b.substitutes
-        or a.harder == b.id
-        or a.easier == b.id
-        or b.harder == a.id
-        or b.easier == a.id
-    )
-
-
-def push_pull_sets(sessions, rules: RuleSet) -> tuple[int, int]:
-    """Weekly hard sets of push and pull work items (climbing complement, §3.4)."""
-    c = rules.structure.llm_structure.climbing_complement
-    push = {p.value for p in c.push_patterns}
-    pull = {p.value for p in c.pull_patterns}
-    items = [it for s in sessions for it in s.items if it.role != "finisher"]
-    return (
-        sum(it.sets for it in items if it.pattern in push),
-        sum(it.sets for it in items if it.pattern in pull),
-    )
-
-
-def model_role_of(item: PlanItem, ctx: "RuleContext") -> str | None:
-    """The §3.4 model role (main, secondary, accessory, shoulder, core, finisher) of an item."""
-    s = ctx.rules.structure.llm_structure
-    for name, mapping in s.roles.items():
-        if mapping.role.value != item.role:
-            continue
-        if s.dosing_for(ctx.goal_mode, name, item.pattern) == item.dosing_profile:
-            return name
-    return None
-
-
-def allowed_roles(ex: Exercise, ctx: "RuleContext", finisher: bool = True) -> list[str]:
-    """Model roles an exercise can take: its measure fits the role's dose (reps vs. seconds)
-    and it passes every §10.1 filter; `finisher` for conditioning exercises."""
-    s = ctx.rules.structure.llm_structure
-    out = []
-    for name, mapping in s.roles.items():
-        if mapping.dosing is None:
-            if finisher and ex.pattern == "conditioning" and exclusion(ex, ex.pattern, ctx) is None:
-                out.append(name)
-            continue
-        profile = s.dosing_for(ctx.goal_mode, name, ex.pattern)
-        dose = dose_for(ctx, profile) if profile else None
-        if dose is not None and exclusion(ex, ex.pattern, ctx, dose) is None:
-            out.append(name)
     return out
+
+
+def minimum_factor(ctx: RuleContext, muscle: str) -> float:
+    """0.3.1: the §6 minimum / target factor (sessions per week, the strategy's presets)."""
+    s = ctx.rules.volume.minimum_scaling
+    f = s.sessions.get(ctx.sessions_per_week, 1.0)
+    for name in ctx.emphasis:
+        p = s.presets.get(name)
+        if p is not None and muscle in p.muscles:
+            f *= p.factor
+    return f
+
+
+def volume_minimum(ctx: RuleContext, muscle: str) -> int:
+    """The scaled §6 weekly minimum (rounded down)."""
+    return int(ctx.rules.volume.levels[ctx.level].minimum * minimum_factor(ctx, muscle))

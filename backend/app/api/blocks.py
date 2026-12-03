@@ -1,4 +1,5 @@
-"""LLMPlanner blocks, compare mode, planner jobs and ratings (TASK-011).
+"""Strategist blocks, compare mode, planner jobs and ratings (TASK-011, TASK-012; TASK-013:
+the assistant planner `llm` was removed: asking for it is a 422, its old blocks stay readable).
 
 Generation is slow (minutes), so POST endpoints start a job and return it at once (202); the
 client polls `GET /jobs/{id}` for the steps and the result. The assistant must be on.
@@ -8,7 +9,7 @@ from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,12 +42,25 @@ class PlanOptions(BaseModel):
     test_skip_break: bool = False  # TASK-012: admin test toggle (break rule skipped)
 
 
+REMOVED_PLANNER = (
+    "The assistant planner ('llm') was removed; blocks and compare use 'strategist' "
+    "(the strategy from your goal, weeks built by the rules)."
+)
+
+
 class BlockBody(PlanOptions):
     goal: str = Field(min_length=3, max_length=1000)
-    # TASK-012: strategist (default; the confirmed strategy from the review card) or the
-    # experimental assistant planner
-    planner: Literal["strategist", "llm"] = "strategist"
+    # the confirmed strategy from the review card; `planner` stays for old clients
+    planner: str = "strategist"
     strategy: dict[str, Any] | None = None
+    strategy_job_id: int | None = None  # the pending review this confirms (TASK-013)
+
+    @field_validator("planner")
+    @classmethod
+    def _strategist_only(cls, value: str) -> str:
+        if value != "strategist":
+            raise ValueError(REMOVED_PLANNER)
+        return value
 
 
 class StrategyBody(PlanOptions):
@@ -61,8 +75,18 @@ class StrategyEdit(BaseModel):
 
 class CompareBody(PlanOptions):
     goal: str | None = Field(default=None, max_length=1000)
-    columns: list[Literal["rules", "strategist", "llm"]] | None = None
+    columns: list[str] | None = None  # rules, strategist
     strategy: dict[str, Any] | None = None
+    strategy_job_id: int | None = None
+
+    @field_validator("columns")
+    @classmethod
+    def _known_columns(cls, value: list[str] | None) -> list[str] | None:
+        if value is not None and "llm" in value:
+            raise ValueError(REMOVED_PLANNER)
+        if value is not None and set(value) - set(jobs.COLUMNS):
+            raise ValueError(f"columns: pick from {', '.join(jobs.COLUMNS)}")
+        return value
 
 
 class JobRead(BaseModel):
@@ -109,19 +133,29 @@ class RatingBody(BaseModel):
 
     job_id: int | None = None
     rule_plan_id: int | None = None
-    llm_plan_id: int | None = None
-    strategist_plan_id: int | None = None  # TASK-012: three columns
-    preferred: Literal["rule", "strategist", "llm", "none"]
+    strategist_plan_id: int | None = None
+    preferred: Literal["rule", "strategist", "none"]
     rule_rating: int | None = Field(default=None, ge=1, le=5)
-    llm_rating: int | None = Field(default=None, ge=1, le=5)
     strategist_rating: int | None = Field(default=None, ge=1, le=5)
     strategy: dict[str, Any] | None = None  # the strategy the strategist column used
     note: str | None = Field(default=None, max_length=1000)
 
 
-class RatingRead(RatingBody):
+class RatingRead(BaseModel):
+    """Old ratings (TASK-011 / 012) keep their assistant columns."""
+
     id: int
     created_at: datetime
+    job_id: int | None = None
+    rule_plan_id: int | None = None
+    llm_plan_id: int | None = None
+    strategist_plan_id: int | None = None
+    preferred: str
+    rule_rating: int | None = None
+    llm_rating: int | None = None
+    strategist_rating: int | None = None
+    strategy: dict[str, Any] | None = None
+    note: str | None = None
 
 
 def _job(j: PlannerJob) -> JobRead:
@@ -137,6 +171,9 @@ async def _start(session: AsyncSession, user: CurrentUser, kind: str, request: d
     if request.get("test_skip_break") and not user.is_superuser:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
     try:
+        if request.get("strategy_job_id") is not None:  # the review is confirmed (TASK-013)
+            await jobs.close_strategy(session, user.id, int(request["strategy_job_id"]),
+                                      "confirmed")  # fmt: skip
         job = await jobs.create_job(session, user.id, kind, request)
     except jobs.JobBusy as exc:
         raise HTTPException(
@@ -202,6 +239,37 @@ async def plan_strategy(body: StrategyBody, user: CurrentUser, session: Session)
     """The strategy for a goal, for the review card (a job; nothing is planned yet)."""
     _require_assistant()
     return await _start(session, user, "strategy", body.model_dump(mode="json"))
+
+
+@router.get("/plans/strategy/pending", response_model=JobRead | None)
+async def pending_strategy(user: CurrentUser, session: Session) -> JobRead | None:
+    """The strategy review waiting for "Confirm" or "Discard" (24 h), or null (TASK-013)."""
+    job = await jobs.pending_strategy(session, user.id)
+    return _job(job) if job is not None else None
+
+
+@router.put("/plans/strategy/{job_id}", response_model=JobRead)
+async def save_strategy_edits(
+    job_id: int, body: StrategyEdit, user: CurrentUser, session: Session
+) -> JobRead:
+    """Keep the card's edits with the pending review (a reload shows them). Checked again
+    on confirm."""
+    try:
+        strategy = PlanStrategy.model_validate(body.strategy).model_dump(mode="json")
+    except ValidationError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)[:500]) from None
+    job = await jobs.close_strategy(session, user.id, job_id, "edited", strategy)
+    if job is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
+    await session.commit()
+    return _job(job)
+
+
+@router.post("/plans/strategy/{job_id}/discard", status_code=status.HTTP_204_NO_CONTENT)
+async def discard_strategy(job_id: int, user: CurrentUser, session: Session) -> None:
+    if await jobs.close_strategy(session, user.id, job_id, "discarded") is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
+    await session.commit()
 
 
 @router.patch("/blocks/{block_id}/strategy", response_model=BlockRead)
@@ -283,7 +351,7 @@ async def delete_block(
 
 @router.post("/plans/compare", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
 async def compare(body: CompareBody, user: CurrentUser, session: Session) -> JobRead:
-    """Up to three drafts for the same week: rules, strategist, assistant (a job)."""
+    """Up to two drafts for the same week: rules, strategist (a job)."""
     _require_assistant()
     return await _start(session, user, "compare", body.model_dump(mode="json"))
 

@@ -14,23 +14,22 @@ from app.config import get_settings
 from app.llm_gateway import client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import PlanContext
-from app.planner.llm_brief import setup_summary
-from app.planner.llm_convert import text_problem
-from app.planner.llm_planner import planner_model
+from app.planner.outline_call import planner_model
 from app.planner.rule_planner import _Run
 from app.planner.strategy import (
     FALLBACK_NOTE,
     Checks,
     FormValues,
+    ModelAnswer,
     PlanStrategy,
-    StrategyAnswer,
     default_strategy,
     resolve,
 )
-from app.validator.rules_math import exclusion
+from app.planner.texts import text_problem
+from app.validator.rules_math import achievable_loads, exclusion
 
 FEATURE = "planner_strategy"
-MAX_TOKENS = 1200
+MAX_TOKENS = 1500  # planner_strategy/3: a quote with every value
 PRESET_TEXT = {
     "pull_priority": "more pulling: vertical pull mains, rows every session",
     "push_priority": "more pushing: overhead press mains, push-ups or presses every session",
@@ -59,9 +58,14 @@ def checks_for(ctx: PlanContext) -> Checks:
                 return True
         return False
 
-    def summary_problem(text: str) -> str | None:
-        problem = text_problem(text, cat, set(), allow_week_digits=True)
+    def summary_problem(text: str, names: set[str]) -> str | None:
+        # the summary may name the strategy's preferred exercises (TASK-013)
+        problem = text_problem(text, cat, names, allow_week_digits=True)
         return None if problem == "contains a digit" else problem  # "two sessions" or "2": both ok
+
+    def name(ex_id: str) -> str:
+        ex = cat.get(ex_id)
+        return ex.name if ex is not None else ex_id
 
     return Checks(
         rules=ctx.rules,
@@ -69,15 +73,36 @@ def checks_for(ctx: PlanContext) -> Checks:
         eligible=eligible,
         pattern_ok=pattern_ok,
         text_problem=summary_problem,
+        name=name,
     )
 
 
-def strategy_facts(ctx: PlanContext, form: FormValues, goal: str) -> dict[str, Any]:
-    run = _Run(ctx)
+def setup_summary(ctx: PlanContext) -> dict[str, Any]:
+    caps = ctx.capabilities
+    loads = {}
+    for kind in ("dumbbell_pair", "dumbbell_single", "kettlebell", "barbell"):
+        values = achievable_loads(caps, kind) or []
+        if values:
+            loads[kind] = [min(values), max(values)]
+    return {
+        "equipment": sorted(caps.equipment),
+        "best_support": caps.support.value if caps.support else None,
+        "load_ranges_kg": loads,
+    }
+
+
+def eligible_by_pattern(ctx: PlanContext) -> dict[str, list[str]]:
+    """Exercise ids passing the §10.1 hard filters for this person, by pattern."""
+    rctx = _Run(ctx).rctx
     by_pattern: dict[str, list[str]] = {}
     for ex in sorted(ctx.catalogue.exercises, key=lambda e: e.id):
-        if exclusion(ex, ex.pattern, run.rctx) is None:
+        if exclusion(ex, ex.pattern, rctx) is None:
             by_pattern.setdefault(ex.pattern, []).append(ex.id)
+    return by_pattern
+
+
+def strategy_facts(ctx: PlanContext, form: FormValues, goal: str) -> dict[str, Any]:
+    by_pattern = eligible_by_pattern(ctx)
     facts: dict[str, Any] = {
         "goal": goal,
         "form": {
@@ -111,7 +136,7 @@ async def ask_strategy(
         prompt=prompt,
         system=prompt.render(),
         user="Facts (JSON):\n" + json.dumps(facts, ensure_ascii=False, separators=(",", ":")),
-        schema=StrategyAnswer,
+        schema=ModelAnswer,
         log_input={"goal": goal, "form": facts["form"]},
         user_id=user_id,
         model=planner_model(),
@@ -128,7 +153,7 @@ async def ask_strategy(
         meta["fallback_reason"] = res.error
         strategy = default_strategy(form, FALLBACK_NOTE)
     else:
-        strategy = resolve(res.value, form, checks_for(ctx))
+        strategy = resolve(res.value.to_answer(), form, checks_for(ctx), goal)
         meta["answer"] = res.value.model_dump(mode="json")
     meta["total_ms"] = int((time.monotonic() - started) * 1000)
     return strategy, meta

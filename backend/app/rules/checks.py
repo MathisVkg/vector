@@ -560,6 +560,13 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
             r.deload.return_after_break.reason_code,
         ),
         ("emphasis.yaml", "reason_code", r.emphasis.reason_code),
+        ("emphasis.yaml", "ladder_reason_code", r.emphasis.ladder_reason_code),
+        (
+            "emphasis.yaml",
+            "week_focus.reason_code",
+            r.emphasis.week_focus.reason_code if r.emphasis.week_focus else None,
+        ),
+        ("session.yaml", "time_fill.reason_code", r.session.time_fill.reason_code),
     ]
     refs += [
         ("emphasis.yaml", f"week_levels.{k}.reason_code", w.reason_code)
@@ -588,60 +595,27 @@ def check_reason_codes(r: RuleSet, out: list[Issue]) -> None:
             out.append(Issue(file, key, f"unknown reason code {code!r} (reason_codes.yaml)"))
 
 
-def check_structure(r: RuleSet, out: list[Issue]) -> None:
-    """structure.yaml: the model roles name existing dosing profiles in every mode."""
-    f = "structure.yaml"
-    s = r.structure.llm_structure
-    for required in ("main", "finisher"):
-        if required not in s.roles:
-            out.append(Issue(f, "llm_structure.roles", f"role {required!r} is required"))
-    for name, mapping in s.roles.items():
-        if (mapping.role.value == "finisher") != (mapping.dosing is None):
-            out.append(
-                Issue(f, f"llm_structure.roles.{name}", "only the finisher has no dosing profile")
-            )
+def check_time_fill(r: RuleSet, out: list[Issue]) -> None:
+    """session.yaml `time_fill` (0.3.1): new items name dosing profiles of every mode; the
+    reason code exists; templates fit the item cap."""
+    f = "session.yaml"
+    tf = r.session.time_fill
+    for i, item in enumerate(tf.new_items):
         for mode in r.rule_set.goal_modes:
-            if mapping.dosing and mapping.dosing not in r.dosing.profiles(mode):
+            if item.dosing not in r.dosing.profiles(mode):
                 out.append(
-                    Issue(
-                        f,
-                        f"llm_structure.roles.{name}.dosing",
-                        f"unknown dosing profile {mapping.dosing!r} in {mode.value}",
-                    )
-                )
-    for mode, roles in s.mode_dosing.items():
-        for role, by_pattern in roles.items():
-            if role not in s.roles:
+                    Issue(f, f"time_fill.new_items[{i}].dosing",
+                          f"unknown dosing profile {item.dosing!r} in {mode.value}")
+                )  # fmt: skip
+    if r.reason_codes.get(tf.reason_code) is None:
+        out.append(Issue(f, "time_fill.reason_code", f"unknown reason code {tf.reason_code!r}"))
+    for mode in r.rule_set.goal_modes:
+        for name, slots in r.templates.resolved(mode).items():
+            if len(slots) > r.session.max_items_per_session:
                 out.append(
-                    Issue(f, f"llm_structure.mode_dosing.{mode.value}", f"unknown role {role!r}")
-                )
-            for pattern, profile in by_pattern.items():
-                if profile not in r.dosing.profiles(mode):
-                    out.append(
-                        Issue(
-                            f,
-                            f"llm_structure.mode_dosing.{mode.value}.{role}.{pattern.value}",
-                            f"unknown dosing profile {profile!r}",
-                        )
-                    )
-    if s.work_items_per_session.min < s.min_main_items_per_session:
-        out.append(Issue(f, "llm_structure.work_items_per_session", "fewer items than mains"))
-    ids = [g.id for g in s.weekly_coverage]
-    if len(set(ids)) != len(ids):
-        out.append(Issue(f, "llm_structure.weekly_coverage", "duplicate group id"))
-    climb = s.climbing_complement
-    if set(climb.push_patterns) & set(climb.pull_patterns):
-        out.append(Issue(f, "llm_structure.climbing_complement", "a pattern is both push and pull"))
-    if r.reason_codes.get(s.time_fill.reason_code) is None:
-        out.append(
-            Issue(
-                f,
-                "llm_structure.time_fill.reason_code",
-                f"unknown reason code {s.time_fill.reason_code!r}",
-            )
-        )
-    if "finisher" in s.time_fill.steps and "finisher" not in s.roles:
-        out.append(Issue(f, "llm_structure.time_fill.steps", "finisher step without the role"))
+                    Issue(f, "max_items_per_session",
+                          f"template {name} ({mode.value}) has {len(slots)} slots")
+                )  # fmt: skip
 
 
 def check_emphasis(r: RuleSet, out: list[Issue]) -> None:
@@ -688,6 +662,26 @@ def check_emphasis(r: RuleSet, out: list[Issue]) -> None:
                 for p in (*b.numerator, *b.denominator):
                     if p not in patterns:
                         out.append(Issue(f, f"{key}.balance.{b.id}", f"unknown pattern {p!r}"))
+        all_slots = {s.id for t in r.templates.sessions.values() for s in t.slots}
+        for c in preset.slot_changes:
+            if c.slot not in all_slots:
+                out.append(Issue(f, f"{key}.slot_changes", f"unknown slot {c.slot!r}"))
+    # 0.3.1: compatibility names presets and their balances
+    seen: set[str] = set()
+    for i, c in enumerate(e.compatibility):
+        key = f"compatibility[{i}]"
+        if c.id in seen:
+            out.append(Issue(f, key, f"duplicate id {c.id!r}"))
+        seen.add(c.id)
+        for p in (*c.presets, *c.drop_presets):
+            if p not in names:
+                out.append(Issue(f, key, f"unknown preset {p!r}"))
+        balances = {b.id for p in c.presets if p in names for b in e.presets[p].balance}
+        for b in c.skip_balances:
+            if b not in balances:
+                out.append(Issue(f, key, f"balance {b!r} is not a balance of {list(c.presets)}"))
+        if not (c.drop_presets or c.drop_required or c.skip_balances):
+            out.append(Issue(f, key, "drops nothing"))
     day = r.recovery.climbing_day
     for alt in day.other_alternatives:
         if alt not in r.templates.sessions:
@@ -724,7 +718,7 @@ DEPENDENT_CHECKS: tuple[Check, ...] = (
     check_deload,
     check_selection,
     check_reason_codes,
-    check_structure,
+    check_time_fill,
     check_emphasis,
 )
 

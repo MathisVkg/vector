@@ -67,6 +67,7 @@ class _Pick:
     reasons: list[Reason] = field(default_factory=list)
     prescription: "progression.Prescription | None" = None  # §8 from the logs
     emphasis: bool = False  # strategist: chosen or changed for the strategy (emphasis_swap)
+    climbing_blocked: bool = False  # 0.3.1: left out the day before climbing
 
 
 class RulePlanner:
@@ -93,6 +94,7 @@ class _Run:
             capabilities=ctx.capabilities,
             limitations=dict(ctx.limitations),
             pain_flagged=ctx.pain_flagged,
+            emphasis=tuple(ctx.strategy.emphasis) if ctx.strategy is not None else (),
         )
         self.warnings: list[PlanWarning] = []
         self.used: dict[str, str] = {}  # exercise id -> slot id (no duplicates in a week)
@@ -102,13 +104,48 @@ class _Run:
         st = self.strategy
         self.presets = active_presets(self.rules, st.emphasis) if st is not None else []
         self.avoid: set[str] = set(st.avoid_exercises) if st is not None else set()
-        self.prefer: set[str] = set(st.prefer_exercises) if st is not None else set()
+        self.ladder_target: dict[str, str] = {}  # rung id -> preferred (target) id, 0.3.1
+        self.prefer: set[str] = (
+            self._ladder_prefer(st.prefer_exercises) if st is not None else set()
+        )
         self.layout: Layout | None = None
         run_rule = self.rules.recovery.running_day
         self.plyo: set[str] = set(run_rule.plyo_exercises) if run_rule else set()
         self.before_climb: set[str] = set()  # templates the day before a climbing day
         self.before_run: set[str] = set()  # templates the day before a run
         self._best_fit = 0.0
+
+    def _ladder_prefer(self, ids) -> set[str]:
+        """0.3.1: a preferred exercise with easier rungs is planned on the fitting rung: the
+        ladder's last logged rung (§8 moves it up from there), else the hardest rung up to the
+        preferred one within `ladder_start_difficulty` for the level. The rung is preferred and
+        notes its target (`ladder_target`)."""
+        cat = self.ctx.catalogue
+        cap = self.rules.emphasis.ladder_start_difficulty.get(self.level)
+        # a rung links down with `easier`, or the rung below links up with `harder`
+        below = {e.harder: e.id for e in self.exercises if e.harder}
+        out: set[str] = set()
+        for pid in ids:
+            target = cat.get(pid)
+            chain, seen = [], set()
+            ex = target
+            while ex is not None and ex.id not in seen:
+                seen.add(ex.id)
+                chain.append(ex)
+                down = ex.easier or below.get(ex.id)
+                ex = cat.get(down) if down else None
+            usable = [e for e in chain if e.id not in self.avoid
+                      and exclusion(e, e.pattern, self.rctx) is None]  # fmt: skip
+            if target is None or len(chain) == 1 or not usable:
+                out.add(pid)
+                continue
+            logged = next((e for e in usable if self.ctx.log.last(e.id)), None)
+            fitting = [e for e in usable if cap is None or e.difficulty <= cap]
+            rung = logged or (fitting[0] if fitting else usable[-1])
+            out.add(rung.id)
+            if rung.id != pid:
+                self.ladder_target[rung.id] = pid
+        return out
 
     # --- 1. template and layout (§3, §7) ---------------------------------------------------
 
@@ -148,9 +185,10 @@ class _Run:
             key=lambda p: (ROLE_ORDER[p.slot.role.value], order.index(p.template), p.slot_index),
         ):
             if not self._fill(pick):
+                reason = "climbing_recovery" if pick.climbing_blocked else "no_candidate"
                 removed[pick.template].append(
                     RemovedSlot(
-                        slot_id=pick.slot.id, pattern=pick.slot.pattern.value, reason="no_candidate"
+                        slot_id=pick.slot.id, pattern=pick.slot.pattern.value, reason=reason
                     )
                 )
 
@@ -161,6 +199,7 @@ class _Run:
         for name in self.multiplicity:
             mine = [p for p in picks if p.template == name]
             self._finisher(name, mine, removed[name])
+            self._item_cap(mine, removed[name])
             self._time_budget(name, mine, removed[name])
 
         sessions = self._sessions(order, days, picks, removed)
@@ -406,7 +445,16 @@ class _Run:
             slot.pattern.value,
             *self.rules.selection.slot_fallbacks.chain(slot.pattern.value),
         ]
+        grip = self.rules.recovery.climbing_day.grip_heavy
+        blocked = (
+            {p.value for p in grip.patterns}
+            if grip is not None and pick.template in self.before_climb
+            else set()
+        )
         for i, pattern in enumerate(patterns):
+            if pattern in blocked:
+                pick.climbing_blocked = True
+                continue
             ranked, joints = self._rank(pick, pattern, dose)
             if not ranked:
                 continue
@@ -418,6 +466,9 @@ class _Run:
                 best_ex = pick.prescription.exercise
                 if all(e.id != best_ex.id for e, _ in ranked):
                     ranked = [(best_ex, self._candidate(pick, best_ex)), *ranked[:-1]]
+            if pick.climbing_blocked:
+                code = self.rules.recovery.climbing_day.reason_code or "climbing_recovery"
+                pick.reasons.append(Reason(code=code))
             if i > 0:
                 pick.reasons.append(
                     Reason(
@@ -432,11 +483,12 @@ class _Run:
             pick.item = self._item(pick, best_ex, pattern, dose, ranked)
             self.used[best_ex.id] = slot.id
             return True
-        self.warnings.append(
-            PlanWarning(
-                code="no_candidate", params={"slot": slot.id, "pattern": slot.pattern.value}
+        if not pick.climbing_blocked:
+            self.warnings.append(
+                PlanWarning(
+                    code="no_candidate", params={"slot": slot.id, "pattern": slot.pattern.value}
+                )
             )
-        )
         return False
 
     def _rank(self, pick: _Pick, pattern: str, dose: Dose):
@@ -648,6 +700,11 @@ class _Run:
         if role == "accessory" and history.previous_exercise not in (None, ex.id):
             reasons.append(Reason(code="variety_rotation"))
         reasons += self._mode_reasons(pick.slot)
+        target = self.ladder_target.get(ex.id)
+        if target is not None and self.rules.emphasis.ladder_reason_code:
+            name = self.ctx.catalogue.get(target).name
+            reasons.append(Reason(code=self.rules.emphasis.ladder_reason_code,
+                                  params={"target": name}))  # fmt: skip
         if mod is not None:
             reasons.append(Reason(code=mod.reason_code))
         # §8 progression from the logs: rep range (ladder rungs), load, target, stall set
@@ -827,6 +884,34 @@ class _Run:
             candidates=[c for _, c in ranked],
         )
 
+    def _item_cap(self, picks: list[_Pick], removed: list[RemovedSlot]) -> None:
+        """0.3.1: at most `max_items_per_session` items, the finisher included. Over it (preset
+        slots), the finisher goes first, then accessories from the last one, keeping protected
+        patterns and required patterns while others are left (removed slot `item_cap`)."""
+        cap = self.rules.session.max_items_per_session
+        required = set(self.strategy.required_patterns) if self.strategy is not None else set()
+        protect = self.layout.protect if self.layout is not None else set()
+
+        def rank(p: _Pick) -> tuple:
+            pat = p.slot.pattern.value
+            if p.slot.role is Role.finisher:
+                return (0, 0)
+            return (1 + (pat in protect) + (pat in required), -p.slot_index)
+
+        while True:
+            live = [p for p in picks if p.item is not None]
+            if len(live) <= cap:
+                return
+            options = [p for p in live if p.slot.role in (Role.finisher, Role.accessory)]
+            if not options:
+                return
+            p = min(options, key=rank)
+            removed.append(
+                RemovedSlot(slot_id=p.slot.id, pattern=p.slot.pattern.value, reason="item_cap")
+            )
+            self.used.pop(p.item.exercise_id, None)
+            p.item = None
+
     def _seconds_items(self, items) -> int:
         return session_seconds(items, self.ctx.catalogue, self.rules)
 
@@ -916,35 +1001,56 @@ class _Run:
         return sessions
 
     def _volume(self, sessions: list[PlanSession]) -> dict[str, VolumeLine]:
+        self.warnings.extend(self.volume_warnings(sessions))
+        return volume_lines(sessions, self.rctx)
+
+    def volume_warnings(self, sessions) -> list[PlanWarning]:
+        """§6 minimums (0.3.1: scaled, see `minimum_factor`) of the trained muscles: one
+        warning for one muscle, one grouped warning for several. None in a modifier week."""
+        if self.modifier is not None:
+            return []
+        low = below_minimum(sessions, self)
+        if not low:
+            return []
         lines = volume_lines(sessions, self.rctx)
-        trained = {
-            m
-            for s in sessions
-            for it in s.items
-            if it.role != "finisher"
-            for m in self.ctx.catalogue.get(it.exercise_id).muscles.primary
-        }
-        caps = self.rules.volume.mode_caps.get(self.mode, ())
-        for muscle, line in lines.items():
-            # muscles under a mode cap are low on purpose (e.g. climbing lats)
-            capped = any(muscle in cap.muscles for cap in caps)
-            if (
-                muscle in trained
-                and line.sets < line.minimum
-                and self.modifier is None
-                and not capped
-            ):
-                self.warnings.append(
-                    PlanWarning(
-                        code="volume_below_minimum",
-                        params={
-                            "muscle": muscle,
-                            "sets": f"{line.sets:g}",
-                            "minimum": str(line.minimum),
-                        },
-                    )
+        if len(low) == 1:
+            m = next(iter(low))
+            return [
+                PlanWarning(
+                    code="volume_below_minimum",
+                    params={
+                        "muscle": m,
+                        "sets": f"{lines[m].sets:g}",
+                        "minimum": str(lines[m].minimum),
+                    },
                 )
-        return lines
+            ]
+        order = sorted(low, key=lambda m: (lines[m].sets - lines[m].minimum, m))
+        return [
+            PlanWarning(
+                code="volume_below_minimum_group",
+                params={"count": str(len(order)), "muscles": ",".join(order)},
+            )
+        ]
+
+
+def below_minimum(sessions, run: "_Run") -> set[str]:
+    """Trained muscles (primary of a work item) below their scaled §6 minimum. Muscles under a
+    mode cap are low on purpose (e.g. climbing lats)."""
+    lines = volume_lines(sessions, run.rctx)
+    trained = {
+        m
+        for s in sessions
+        for it in s.items
+        if it.role != "finisher"
+        for m in run.ctx.catalogue.get(it.exercise_id).muscles.primary
+    }
+    caps = run.rules.volume.mode_caps.get(run.mode, ())
+    return {
+        m
+        for m, line in lines.items()
+        if m in trained and line.sets < line.minimum and not any(m in cap.muscles for cap in caps)
+    }
 
 
 def _stress(ex: Exercise) -> int:

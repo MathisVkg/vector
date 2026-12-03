@@ -1,7 +1,9 @@
 """Rules §12 [HARD] checks. Each check is a named function returning `Violation`s.
 
 The validator only depends on the plan data (`app.plans.schema`), the rules and the catalogue,
-never on a planner: it checks RulePlanner output, later LLMPlanner output, and edited plans.
+never on a planner: it checks RulePlanner and strategist output, and edited plans. Plans of the
+removed assistant planner (`llm`, `rule_fallback`, TASK-013) keep every check except the
+template structure (they have no template): they stay readable, loggable and swappable.
 """
 
 from collections.abc import Callable
@@ -17,13 +19,9 @@ from app.validator.rules_math import (
     RuleContext,
     achievable_loads,
     allowed_reps,
-    allowed_roles,
     dose_for,
     exclusion,
-    linked,
     measure_fits,
-    model_role_of,
-    push_pull_sets,
     rir_range,
     session_seconds,
     sets_range,
@@ -65,6 +63,9 @@ def context_for(plan: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> RuleCo
         capabilities=i.capabilities,
         limitations=dict(i.limitations),
         pain_flagged=frozenset(i.pain_flagged),
+        emphasis=tuple((i.strategy or {}).get("emphasis", []))
+        if plan.planner == "strategist"
+        else (),
     )
 
 
@@ -111,18 +112,22 @@ def check_exercises(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
 
 
 def role_measure_text(ex, it, ctx: RuleContext) -> str:
-    """TASK-011b: a role whose dose doesn't fit the exercise's measure (reps vs. seconds)."""
-    role = model_role_of(it, ctx) or it.role
-    options = [r for r in allowed_roles(ex, ctx) if r != role]
-    use = " or ".join(f"`{r}`" for r in options[:3])
-    return f"Role `{role}` can't be used for `{ex.id}` (measured in {ex.measure}); " + (
-        f"use {use} or another exercise." if use else "use another exercise."
+    """A dose that doesn't fit the exercise's measure (reps vs. seconds)."""
+    return (
+        f"The {it.dosing_profile or it.role} dose can't be used for `{ex.id}` "
+        f"(measured in {ex.measure}); use another exercise."
     )
 
 
 # 2 ---------------------------------------------------------------------------------------
 
-REMOVE_REASONS_FINISHER = {"finisher_off", "finisher_no_time", "time_budget_trim", "no_candidate"}
+REMOVE_REASONS_FINISHER = {
+    "finisher_off",
+    "finisher_no_time",
+    "time_budget_trim",
+    "no_candidate",
+    "item_cap",
+}
 
 
 def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
@@ -130,7 +135,7 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     out = []
     layout = plan_layout(plan, ctx.rules, ctx.goal_mode)  # strategist plans (TASK-012)
     templates = layout.templates if layout else ctx.rules.templates.resolved(ctx.goal_mode)
-    fill_code = ctx.rules.structure.llm_structure.time_fill.reason_code
+    fill_code = ctx.rules.session.time_fill.reason_code
     removable = _time_budget_removable(ctx)
     for s in plan.sessions:
         slots = templates.get(s.template)
@@ -145,7 +150,7 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 break
         known = {slot.id for slot in slots}
         if layout is not None:
-            # the strategist's time fill may add accessories and a finisher (structure.yaml)
+            # the strategist's time fill may add accessories (session.yaml time_fill)
             extra = {
                 it.slot_id
                 for it in s.items
@@ -189,20 +194,49 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                         "only strategist plans drop non-main items for a focus balance",
                     )  # fmt: skip
                 )
-            elif r.reason not in ("time_budget_trim", "no_candidate", "emphasis_balance"):
+            elif r.reason == "climbing_recovery" and layout is None:
+                out.append(
+                    Violation("slot", s.order, slot.id,
+                              "only strategist plans leave a slot out for a climbing day")
+                )  # fmt: skip
+            elif r.reason == "item_cap" and slot.role.value != "accessory":
+                out.append(
+                    Violation("slot", s.order, slot.id, "the item cap only drops accessories")
+                )
+            elif r.reason not in (
+                "time_budget_trim",
+                "no_candidate",
+                "emphasis_balance",
+                "climbing_recovery",
+                "item_cap",
+            ):
                 out.append(Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}"))
     return out
 
 
+LEGACY_PLANNERS = ("llm", "rule_fallback")  # the removed assistant planner (TASK-013)
+
+
 def check_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
-    """Templates for the RulePlanner (check 2); `llm_structure` for plans without a template.
-    Strategist plans (TASK-012): the templates with the strategy's preset changes, plus the
-    strategy checks (required patterns, avoided exercises, emphasis minimums or warnings)."""
-    if plan.planner == "rule":
-        return check_slots_filled(plan, ctx)
+    """Templates for the RulePlanner (check 2). Strategist plans (TASK-012): the templates with
+    the strategy's preset changes, plus the strategy checks (required patterns, avoided
+    exercises, emphasis minimums or warnings). Both: at most `max_items_per_session` items
+    (0.3.1). Plans of the removed assistant planner have no template: not checked here."""
+    if plan.planner in LEGACY_PLANNERS:
+        return []
+    out = check_items_per_session(plan, ctx) + check_slots_filled(plan, ctx)
     if plan.planner == "strategist":
-        return check_slots_filled(plan, ctx) + check_strategy(plan, ctx)
-    return check_llm_structure(plan, ctx)
+        out += check_strategy(plan, ctx)
+    return out
+
+
+def check_items_per_session(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    cap = ctx.rules.session.max_items_per_session
+    return [
+        Violation("structure", s.order, None, f"{len(s.items)} items; at most {cap} a session")
+        for s in plan.sessions
+        if len(s.items) > cap
+    ]
 
 
 def check_strategy(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
@@ -235,120 +269,6 @@ def check_strategy(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 )
             )
     return out
-
-
-def check_llm_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
-    """structure.yaml `llm_structure` (§3.4): items per session, roles and their dosing
-    profiles, repeats, weekly coverage, climbing push items."""
-    s = ctx.rules.structure.llm_structure
-    out: list[Violation] = []
-    v = lambda session, slot, msg: out.append(Violation("structure", session, slot, msg))  # noqa: E731
-    week_counts: dict[str, int] = {}
-    for sess in plan.sessions:
-        work = [it for it in sess.items if it.role != "finisher"]
-        finishers = [it for it in sess.items if it.role == "finisher"]
-        if len(work) not in s.work_items_per_session:
-            v(
-                sess.order,
-                None,
-                f"{len(work)} work items; a session needs "
-                f"{s.work_items_per_session.min}-{s.work_items_per_session.max}",
-            )
-        if sum(it.role == "main" for it in work) < s.min_main_items_per_session:
-            v(sess.order, None, f"needs at least {s.min_main_items_per_session} main item")
-        if len(finishers) > s.max_finishers_per_session:
-            v(
-                sess.order,
-                None,
-                f"{len(finishers)} finishers; at most {s.max_finishers_per_session}",
-            )
-        seen: dict[str, int] = {}
-        for it in sess.items:
-            seen[it.exercise_id] = seen.get(it.exercise_id, 0) + 1
-            if seen[it.exercise_id] == s.same_exercise.max_per_session + 1:
-                v(sess.order, it.slot_id, f"{it.exercise_id} is used more than once in a session")
-            week_counts[it.exercise_id] = week_counts.get(it.exercise_id, 0) + 1
-            if not _role_allowed(it, ctx):
-                v(
-                    sess.order,
-                    it.slot_id,
-                    f"role {it.role!r} with dosing {it.dosing_profile!r} is not allowed "
-                    f"for a {it.pattern} item",
-                )
-        by_pattern: dict[str, int] = {}
-        for it in work:
-            by_pattern[it.pattern] = by_pattern.get(it.pattern, 0) + 1
-        for pattern, n in sorted(by_pattern.items()):
-            if n > s.max_items_per_pattern_per_session:
-                v(
-                    sess.order,
-                    None,
-                    f"{n} {pattern} items; at most {s.max_items_per_pattern_per_session} "
-                    "of one pattern per session",
-                )
-        if s.no_linked_variants_in_session:
-            for i, a in enumerate(work):
-                ea = ctx.exercise(a.exercise_id)
-                for b in work[i + 1 :]:
-                    eb = ctx.exercise(b.exercise_id)
-                    if ea is not None and eb is not None and linked(ea, eb):
-                        v(
-                            sess.order,
-                            b.slot_id,
-                            f"{eb.id} is a variant of {ea.id} in the same session; "
-                            "use a different exercise",
-                        )
-    if ctx.goal_mode is GoalMode.climbing_complement:
-        push, pull = push_pull_sets(plan.sessions, ctx.rules)
-        ratio = s.climbing_complement.min_push_to_pull_ratio
-        if push < ratio * pull - 1e-9:
-            v(
-                None,
-                None,
-                f"climbing complement: {push} push sets < {pull} pull sets this week; "
-                "add push work or reduce pull work",
-            )
-    for exercise_id, n in sorted(week_counts.items()):
-        if n > s.same_exercise.max_per_week:
-            v(
-                None,
-                None,
-                f"{exercise_id} is used {n} times; at most {s.same_exercise.max_per_week}",
-            )
-    for group in s.weekly_coverage:
-        patterns = {p.value for p in group.patterns}
-        if group.use_fallbacks and not _any_eligible(patterns, ctx):
-            chains = ctx.rules.selection.slot_fallbacks
-            patterns |= {c for p in list(patterns) for c in chains.chain(p)}
-        hit = any(
-            it.pattern in patterns and (group.role == "any" or it.role == group.role)
-            for sess in plan.sessions
-            for it in sess.items
-            if it.role != "finisher"
-        )
-        if not hit:
-            what = "a main item" if group.role == "main" else "an item"
-            v(None, None, f"the week needs {what} from {'/'.join(sorted(patterns))} ({group.id})")
-    return out
-
-
-def _role_allowed(it, ctx: RuleContext) -> bool:
-    s = ctx.rules.structure.llm_structure
-    for name, mapping in s.roles.items():
-        if mapping.role.value != it.role:
-            continue
-        if s.dosing_for(ctx.goal_mode, name, it.pattern) == it.dosing_profile:
-            return it.role != "finisher" or it.block == "finisher"
-    return False
-
-
-def _any_eligible(patterns: set[str], ctx: RuleContext) -> bool:
-    """Some catalogue exercise of these patterns passes the §10.1 filters for this setup."""
-    return any(
-        exclusion(ex, ex.pattern, ctx) is None
-        for ex in ctx.catalogue.exercises
-        if ex.pattern in patterns
-    )
 
 
 def _time_budget_removable(ctx: RuleContext):
@@ -453,6 +373,13 @@ def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
             if it.role == "main" and it.sets < ctx.rules.session.main_min_sets:
                 v(f"main slot with {it.sets} sets < {ctx.rules.session.main_min_sets}")
             allowed = sets_range(dose, it.role, plan.modifier, trims_of(it.reasons))
+            wf = ctx.rules.emphasis.week_focus
+            if (
+                wf is not None
+                and plan.planner == "strategist"
+                and any(r.code == wf.reason_code for r in it.reasons)
+            ):  # 0.3.1: the block week's focus may add sets over the §5 range
+                allowed = allowed.model_copy(update={"max": allowed.max + wf.above_range})
             if it.sets not in allowed:
                 v(f"{it.sets} sets outside {allowed.min}-{allowed.max}")
             ex = ctx.exercise(it.exercise_id)
@@ -588,7 +515,7 @@ def check_support(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
 
 CHECKS: tuple[Check, ...] = (
     check_exercises,
-    check_structure,  # templates (rule) or llm_structure (other planners)
+    check_structure,  # templates (rule, strategist); none for legacy assistant plans
     check_session_time,
     check_volume,
     check_spacing,

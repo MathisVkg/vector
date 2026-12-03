@@ -24,7 +24,6 @@ from app.rules.models import (
     RuleSetFile,
     SelectionFile,
     SessionFile,
-    StructureFile,
     TemplatesFile,
     VolumeFile,
 )
@@ -42,7 +41,6 @@ RULE_FILES: dict[str, tuple[str, type[BaseModel]]] = {
     "deload.yaml": ("deload", DeloadFile),
     "selection.yaml": ("selection", SelectionFile),
     "reason_codes.yaml": ("reason_codes", ReasonCodesFile),
-    "structure.yaml": ("structure", StructureFile),
     "emphasis.yaml": ("emphasis", EmphasisFile),
 }
 

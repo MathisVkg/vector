@@ -4,7 +4,7 @@
 	import { CircleAlert } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import type { PlanRead } from '../../api/types.js';
-	import { label, labelWith, levelLabel, modeLabel, muscleLabel } from '../../i18n.js';
+	import { label, labelWith, levelLabel, modeLabel, muscleLabel, muscleList } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
 	import { modifierMessage } from '../../plans/modifier.js';
 	import { isTestPlan, strategyLine } from '../../plans/strategy.js';
@@ -32,7 +32,8 @@
 		const params = {
 			...w.params,
 			day: w.params.day ? label('weekday', w.params.day) : '',
-			preset: w.params.preset ? label('emphasis', w.params.preset) : ''
+			preset: w.params.preset ? label('emphasis', w.params.preset) : '',
+			muscles: muscleList(w.params.muscles)
 		};
 		return labelWith('plan_warning', w.code, params) ?? w.code;
 	}

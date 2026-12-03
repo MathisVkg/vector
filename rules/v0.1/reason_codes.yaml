@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.3.0
+version: 0.3.1
 
 codes:
   - code: fits_equipment
@@ -107,3 +107,13 @@ codes:
     key: reason.block_light_week
     meaning: lighter week planned by the block outline (volume level low)
     sentence: A slightly lighter week, as planned for this block.
+  # --- 0.3.1: strategist refinement (TASK-013) ---
+  - code: ladder_target
+    key: reason.ladder_target
+    params: [target]
+    meaning: a step of the ladder towards the exercise the strategy prefers
+    sentence: "Working towards: {target}."
+  - code: week_focus
+    key: reason.week_focus
+    meaning: one more set for the block week's focus (may be one over the §5 range)
+    sentence: One more set for this week's focus.
