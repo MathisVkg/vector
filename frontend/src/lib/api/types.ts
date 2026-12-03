@@ -73,7 +73,8 @@ export type Severity = 'mild' | 'severe';
 
 export interface Profile {
 	display_name: string;
-	goal_mode: GoalMode;
+	goal_mode: GoalMode; // the default goal's mode
+	goal_id?: string | null; // TASK-014: the Plan sheet's default goal (the last one planned)
 	level: Level;
 	sessions_per_week: number;
 	max_session_min: number;
@@ -522,16 +523,23 @@ export interface PlanListItem {
 	logged_sets?: number;
 }
 
-export interface GenerateRequest {
+/** The Plan sheet's goal fields (TASK-014). */
+export interface GoalFields {
+	goal_id?: string | null;
+	other_sport_days?: Weekday[];
+	extra_focus?: string | null;
+	prefer?: string[];
+	avoid?: string[];
+}
+
+/** The Plan sheet (TASK-014): the goal + the form; one week (`/plans/generate`) or a block. */
+export interface GenerateRequest extends GoalFields {
 	week_start?: string;
 	sessions_per_week?: number;
 	max_session_min?: number;
-	goal_mode?: GoalMode;
 	days?: Weekday[];
 	days_since_last_session?: number | 'unknown';
 	test_skip_break?: boolean; // TASK-012: admin test toggle
-	strategy?: PlanStrategy | null; // TASK-012: confirmed strategy (strategist plan)
-	strategy_job_id?: number | null; // TASK-013: the pending review this confirms
 }
 
 // --- LLM assistant (TASK-009) ---------------------------------------------------------------
@@ -735,6 +743,9 @@ export interface PlannerMeta {
 	week_focus_view?: WeekFocusView | null;
 	no_logs_last_week?: boolean;
 	relaxed?: string[];
+	// TASK-014: the strategy planned with (goal profile + form) and the goal tester's mark
+	strategy?: PlanStrategy;
+	goal_test?: { job_id: number; goal_id: string };
 }
 
 /** What the plan page says about the week's focus (the outline's text, the preset, sets added). */
@@ -757,6 +768,7 @@ export interface BlockWeek {
 export interface BlockRead {
 	id: number;
 	goal: string;
+	goal_id?: string | null; // TASK-014; null: an old block (continues as General fitness)
 	start_week: string;
 	weeks: number;
 	outline: BlockOutline;
@@ -771,7 +783,8 @@ export interface BlockRead {
 	logged_sets: number;
 }
 
-export type JobStatus = 'queued' | 'running' | 'done' | 'failed';
+export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
+export type JobKind = 'block_start' | 'block_next_week' | 'goal_test';
 
 export interface JobStep {
 	key: string;
@@ -780,9 +793,15 @@ export interface JobStep {
 	at: string;
 }
 
+export interface GoalTestResult {
+	goal_id: string;
+	plan_id?: number;
+	error?: string;
+}
+
 export interface JobRead {
 	id: number;
-	kind: 'block_start' | 'block_next_week' | 'compare' | 'strategy';
+	kind: JobKind;
 	status: JobStatus;
 	request: Record<string, unknown>;
 	steps: JobStep[];
@@ -790,15 +809,8 @@ export interface JobRead {
 		block_id?: number;
 		plan_id?: number;
 		week_index?: number;
-		rule_plan_id?: number;
-		llm_plan_id?: number;
-		strategist_plan_id?: number;
-		columns?: CompareColumn[];
-		strategy?: PlanStrategy;
-		strategy_notes?: string[];
-		fallback?: boolean;
-		message?: string;
-		reason?: string | null;
+		plans?: GoalTestResult[]; // goal_test
+		frame?: Record<string, unknown>;
 	} | null;
 	error: string | null;
 	created_at: string;
@@ -807,79 +819,115 @@ export interface JobRead {
 }
 
 export interface BlockRequest extends GenerateRequest {
-	goal: string;
-	planner?: 'strategist';
+	goal_text?: string | null; // "Describe your goal"
 }
 
-export type CompareColumn = 'rules' | 'strategist';
+/** "Change goal or focus" on the block page (TASK-014). */
+export interface GoalChange extends GoalFields {
+	sessions_per_week?: number;
+	max_session_min?: number;
+	days?: Weekday[];
+}
 
-export interface CompareRequest extends GenerateRequest {
-	goal?: string | null;
-	columns?: CompareColumn[];
+// --- goals (TASK-014) -----------------------------------------------------------------------
+
+export type GoalGroup = 'general' | 'sport' | 'skill';
+
+export interface GoalRead {
+	id: string;
+	label_key: string;
+	description_key: string;
+	group: GoalGroup;
+	mode: GoalMode;
+	presets: string[];
+	required_patterns: string[];
+	other_sport: { type: 'none' | 'climbing' | 'running'; ask_days: boolean; required: boolean };
+	extra_focus_allowed: boolean;
+}
+
+export interface GoalsRead {
+	default_goal: string;
+	profile_goal: string;
+	goals: GoalRead[];
+	presets: string[];
+}
+
+export interface SuggestedField {
+	value: unknown;
+	quote: string;
+}
+
+export interface SuggestResult {
+	source: 'model' | 'unavailable';
+	goal_id: SuggestedField | null;
+	fields: Partial<
+		Record<
+			| 'other_sport_days'
+			| 'sessions_per_week'
+			| 'max_session_min'
+			| 'training_days'
+			| 'extra_focus',
+			SuggestedField
+		>
+	>;
+	dropped: { field: string; reason: string }[];
+	model: string | null;
+	latency_ms: number;
+	prompt_version: string | null;
+}
+
+export interface GoalTestRequest {
+	goals: string[];
+	week_start?: string;
+	sessions_per_week?: number;
+	max_session_min?: number;
+	days?: Weekday[];
+	other_sport_days?: Weekday[];
+	level?: Level;
 }
 
 export interface RatingCreate {
 	job_id: number | null;
-	rule_plan_id: number | null;
-	strategist_plan_id?: number | null;
-	preferred: 'rule' | 'strategist' | 'none';
-	rule_rating: number | null;
-	strategist_rating?: number | null;
-	strategy?: PlanStrategy | null;
+	goal_id: string;
+	plan_id: number | null;
+	rating: number;
 	note: string | null;
 }
 
-// --- strategist mode (TASK-012) -------------------------------------------------------------
+export interface RatingRead {
+	id: number;
+	created_at: string;
+	job_id: number | null;
+	preferred: string;
+	goal_id: string | null;
+	plan_id: number | null;
+	rating: number | null;
+	note: string | null;
+}
 
-// TASK-013: text = a quote from the goal and a value other than the form's; options = the
-// form's value; adjusted = changed to fit the rules (see `adjustments`); edited = the user
-// changed it on the card; default = nothing set.
-export type StrategySource = 'text' | 'options' | 'adjusted' | 'edited' | 'default';
+// --- the plan strategy (TASK-012; TASK-014: built from the goal profile) ---------------------
 
-export type AdjustReason =
-	| 'range'
-	| 'days_fit'
-	| 'days_overlap'
-	| 'mode_needs_climbing'
-	| 'compatibility'
-	| 'preset_conflict'
-	| 'equipment';
-
-export interface StrategyAdjustment {
-	field: string;
-	original: unknown;
-	value: unknown;
-	reason: AdjustReason;
+/** A note on the plan page: `strategy_note_<key>` with its parameters. */
+export interface StrategyNote {
+	key: string;
 	params: Record<string, string>;
 }
 
-export interface StrategyConflict {
-	field: string;
-	text: unknown;
-	form: unknown;
-	use: 'text' | 'form';
-}
-
 export interface PlanStrategy {
+	goal_id?: string | null;
 	mode: 'general_fitness' | 'climbing_complement';
 	sessions_per_week: number;
 	max_session_min: number;
 	days: Weekday[];
 	external_activity: { type: string; days: Weekday[] };
 	emphasis: string[];
+	extra_focus?: string | null;
 	required_patterns: string[];
+	required_every_session?: string[];
 	prefer_exercises: string[];
 	avoid_exercises: string[];
 	finisher: 'auto' | 'always' | 'never';
-	summary: string;
-	sources: Record<string, StrategySource>;
-	conflicts: StrategyConflict[];
-	adjustments?: StrategyAdjustment[];
-	evidence?: Record<string, string>;
-	notes: string[];
-	fallback: boolean;
-}
-
-export interface StrategyRequest extends GenerateRequest {
-	goal: string;
+	summary?: string;
+	notes: (StrategyNote | string)[]; // strings: strategies of TASK-012 / 013
+	fallback?: boolean;
 }

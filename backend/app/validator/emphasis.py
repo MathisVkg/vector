@@ -77,11 +77,14 @@ def strategy_layout(
     required: Sequence[str],
     order: Sequence[str],
     blocked: Iterable[int] = (),
+    short: bool = False,
+    every_session: Sequence[str] = (),
 ) -> Layout:
     """The week's templates after the preset changes. `order` is the template of every session
     in week order; `blocked` the session indexes next to a climbing day (no `v_pull` main is
-    swapped into their template, §7)."""
-    base = rules.templates.resolved(mode)
+    swapped into their template, §7). `short`: the short template variants (0.4.0).
+    `every_session`: patterns the goal needs in every session (goals.yaml, 0.4.0)."""
+    base = rules.templates.resolved(mode, short=short)
     names = list(dict.fromkeys(order))
     slots: dict[str, list[Slot]] = {n: list(base[n]) for n in names}
     lay = Layout(templates={})
@@ -227,6 +230,13 @@ def strategy_layout(
                 s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
                              q.add.dosing, key)  # fmt: skip
                 lay.restrict.setdefault(s.id, []).append((key, q.match))
+    # 0.4.0: the goal's patterns of every session (e.g. first pull-up: v_pull)
+    for p in every_session:
+        if p not in {x.value for x in Pattern} or p == "conditioning":
+            continue
+        for n in names:
+            if not any(s.pattern.value == p for s in slots[n]):
+                add_slot(n, p, "accessory", accessory_dosing(p), f"goal.every_session.{p}")
     # required patterns: an item of each somewhere in the week
     for p in required:
         if p not in {x.value for x in Pattern} or p == "conditioning":
@@ -271,6 +281,8 @@ def plan_layout(plan, rules: RuleSet, mode: GoalMode) -> Layout | None:
         [s.template for s in sessions],
         blocked_sessions(rules, plan.week_start, [s.weekday for s in sessions],
                          plan.inputs.climbing_days),
+        short=rules.session.is_short(plan.inputs.max_session_min),
+        every_session=st.get("required_every_session", []),
     )  # fmt: skip
 
 
@@ -338,7 +350,7 @@ def unmet(
         for b in preset.balance:
             if (pname, b.id) in skipped:
                 continue
-            num, den = _balance(sessions, b.by, b.numerator, b.denominator, rctx)
+            num, den = _balance(sessions, b.by, b.numerator, b.denominator, rctx, b.roles)
             if den > 0 and num + 1e-9 < b.min * den:
                 out.append((pname, b.id))
         if preset.max_plyo_items is not None:
@@ -354,7 +366,10 @@ def unmet(
     return out
 
 
-def _balance(sessions, by: str, numerator, denominator, rctx: RuleContext) -> tuple[float, float]:
+def _balance(
+    sessions, by: str, numerator, denominator, rctx: RuleContext, roles=()
+) -> tuple[float, float]:
+    """(numerator, denominator) sets; `roles` (0.4.0): only items of these roles count."""
     if by == "muscles":
         volume = weekly_volume(sessions, rctx)
         return (
@@ -364,6 +379,8 @@ def _balance(sessions, by: str, numerator, denominator, rctx: RuleContext) -> tu
     num = den = 0.0
     for s in sessions:
         for it in _work(s.items):
+            if roles and it.role not in roles:
+                continue
             if it.pattern in numerator:
                 num += it.sets
             if it.pattern in denominator:

@@ -1,0 +1,233 @@
+// The Plan sheet (pure, TASK-014): one form for a week or a 4-week block. The goal + the form
+// is what gets planned (no review card). "Suggest" fills fields from the goal text: each field
+// it changed carries a "suggested" chip with its quote; a field the user edited is never
+// overwritten by a later Suggest; a field suggested before but not this time goes back to its
+// value from before the suggestion.
+
+import type {
+	BlockRequest,
+	GenerateRequest,
+	GoalChange,
+	GoalGroup,
+	GoalRead,
+	SuggestResult,
+	Weekday
+} from '../api/types.js';
+import { isMonday, layoutDays, sortDays } from './form.js';
+
+export type Length = 'week' | 'block';
+
+export interface SheetForm {
+	goalId: string;
+	goalText: string;
+	length: Length;
+	weekStart: string;
+	sessions: number;
+	minutes: number;
+	days: Weekday[];
+	otherSportDays: Weekday[];
+	daysSince: string; // typed number
+	unknownBreak: boolean;
+	extraFocus: string | null;
+	prefer: string[];
+	avoid: string[];
+	testSkip: boolean;
+}
+
+/** The fields Suggest may fill. */
+export type SheetField =
+	'goalId' | 'sessions' | 'minutes' | 'days' | 'otherSportDays' | 'extraFocus';
+
+export interface SuggestState {
+	/** suggested fields and their quotes (the chip) */
+	quotes: Partial<Record<SheetField, string>>;
+	/** fields the user changed: Suggest never touches them again */
+	edited: SheetField[];
+	/** each suggested field's value from before the first suggestion */
+	base: Partial<Record<SheetField, unknown>>;
+}
+
+export const emptySuggest = (): SuggestState => ({ quotes: {}, edited: [], base: {} });
+
+export const GROUPS: GoalGroup[] = ['general', 'sport', 'skill'];
+
+/** The goal list grouped General / Sport / Skill (empty groups left out). */
+export function groupedGoals(goals: GoalRead[]): { group: GoalGroup; goals: GoalRead[] }[] {
+	return GROUPS.map((group) => ({ group, goals: goals.filter((g) => g.group === group) })).filter(
+		(g) => g.goals.length
+	);
+}
+
+export function goalById(goals: GoalRead[], id: string): GoalRead | undefined {
+	return goals.find((g) => g.id === id);
+}
+
+/** The goal asks for the other sport's days (climbing, running). */
+export function asksSportDays(goal: GoalRead | undefined): boolean {
+	return Boolean(goal && goal.other_sport.type !== 'none' && goal.other_sport.ask_days);
+}
+
+/** The user changed a field: its chip goes, and Suggest leaves it alone from now on. */
+export function markEdited(s: SuggestState, field: SheetField): SuggestState {
+	const quotes = { ...s.quotes };
+	delete quotes[field];
+	return {
+		quotes,
+		edited: s.edited.includes(field) ? s.edited : [...s.edited, field],
+		base: s.base
+	};
+}
+
+type Layouts = Record<string, { example_days: string[] }>;
+
+const FIELD_OF: Record<string, SheetField> = {
+	sessions_per_week: 'sessions',
+	max_session_min: 'minutes',
+	training_days: 'days',
+	other_sport_days: 'otherSportDays',
+	extra_focus: 'extraFocus'
+};
+
+function read(form: SheetForm, field: SheetField): unknown {
+	return structuredClone(form[field]);
+}
+
+/**
+ * Apply a suggestion: suggested fields the user did not edit take the new values (with their
+ * quotes); fields suggested before but not now return to their earlier value. Changing the
+ * sessions without suggested days resets the days to the layout's.
+ */
+export function applySuggestion(
+	form: SheetForm,
+	state: SuggestState,
+	res: SuggestResult,
+	goals: GoalRead[],
+	layouts: Layouts
+): { form: SheetForm; state: SuggestState } {
+	const next: SheetForm = structuredClone(form);
+	const quotes: Partial<Record<SheetField, string>> = {};
+	const base = { ...state.base };
+	const free = (f: SheetField) => !state.edited.includes(f);
+
+	const values: Partial<Record<SheetField, { value: unknown; quote: string }>> = {};
+	if (res.goal_id && goalById(goals, String(res.goal_id.value))) {
+		values.goalId = { value: res.goal_id.value, quote: res.goal_id.quote };
+	}
+	for (const [key, field] of Object.entries(FIELD_OF)) {
+		const v = res.fields[key as keyof SuggestResult['fields']];
+		if (v) values[field] = { value: v.value, quote: v.quote };
+	}
+	const v = values.goalId?.value;
+	const goalId = typeof v === 'string' ? v : next.goalId;
+	const goal = goalById(goals, goalId);
+	if (values.extraFocus && !goal?.extra_focus_allowed) delete values.extraFocus;
+	if (values.otherSportDays && !asksSportDays(goal)) delete values.otherSportDays;
+
+	// fields suggested before but not this time: back to their value from before
+	for (const f of Object.keys(state.quotes) as SheetField[]) {
+		if (!values[f] && free(f) && f in base) {
+			(next as unknown as Record<string, unknown>)[f] = structuredClone(base[f]);
+			delete base[f];
+		}
+	}
+	for (const [f, v] of Object.entries(values) as [
+		SheetField,
+		{ value: unknown; quote: string }
+	][]) {
+		if (!free(f)) continue;
+		if (!(f in base)) base[f] = read(form, f);
+		(next as unknown as Record<string, unknown>)[f] =
+			f === 'days' || f === 'otherSportDays' ? sortDays(v.value as Weekday[]) : v.value;
+		quotes[f] = v.quote;
+	}
+	if (quotes.sessions !== undefined && !quotes.days && free('days')) {
+		if (!('days' in base)) base.days = read(form, 'days');
+		next.days = layoutDays(layouts, next.sessions);
+	}
+	return { form: next, state: { quotes, edited: state.edited, base } };
+}
+
+/** Problems that stop planning (message keys with params), or [] when the form can plan. */
+export function formProblems(form: SheetForm): { key: string; params: Record<string, string> }[] {
+	const out: { key: string; params: Record<string, string> }[] = [];
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(form.weekStart) || !isMonday(form.weekStart)) {
+		out.push({ key: 'plan_week_not_monday', params: {} });
+	}
+	if (form.days.length !== form.sessions) {
+		out.push({ key: 'plan_pick_days', params: { n: String(form.sessions) } });
+	}
+	return out;
+}
+
+function daysSinceValue(form: SheetForm): number | 'unknown' {
+	const since = Number(form.daysSince);
+	return form.unknownBreak || form.daysSince.trim() === '' || !Number.isInteger(since) || since < 0
+		? 'unknown'
+		: since;
+}
+
+/** The request for `/plans/generate` (a week) or `/blocks` (a block). */
+export function requestOf(
+	form: SheetForm,
+	goal: GoalRead | undefined,
+	admin: boolean
+): BlockRequest {
+	const body: GenerateRequest & BlockRequest = {
+		goal_id: form.goalId,
+		week_start: form.weekStart,
+		sessions_per_week: form.sessions,
+		max_session_min: form.minutes,
+		days: sortDays(form.days),
+		days_since_last_session: daysSinceValue(form),
+		other_sport_days: asksSportDays(goal) ? sortDays(form.otherSportDays) : [],
+		extra_focus: goal?.extra_focus_allowed ? form.extraFocus : null,
+		prefer: [...form.prefer],
+		avoid: [...form.avoid]
+	};
+	if (admin && form.testSkip) body.test_skip_break = true;
+	if (form.length === 'block' && form.goalText.trim()) body.goal_text = form.goalText.trim();
+	return body;
+}
+
+/** "Change goal or focus" on the block page: the fields that apply from the next week. */
+export function changeOf(form: SheetForm, goal: GoalRead | undefined): GoalChange {
+	const r = requestOf(form, goal, false);
+	return {
+		goal_id: r.goal_id,
+		sessions_per_week: r.sessions_per_week,
+		max_session_min: r.max_session_min,
+		days: r.days,
+		other_sport_days: r.other_sport_days,
+		extra_focus: r.extra_focus,
+		prefer: r.prefer,
+		avoid: r.avoid
+	};
+}
+
+/** Toggle a training day, or an other-sport day (an other-sport day is not a training day). */
+export function toggle(days: Weekday[], day: Weekday): Weekday[] {
+	return sortDays(days.includes(day) ? days.filter((d) => d !== day) : [...days, day]);
+}
+
+/** The Plan sheet's form from a block's stored options ("Change goal or focus"). */
+export function formFromBlock(
+	options: Record<string, unknown>,
+	goalId: string,
+	fallback: SheetForm
+): SheetForm {
+	const list = (k: string) => (Array.isArray(options[k]) ? (options[k] as string[]) : null);
+	return {
+		...fallback,
+		goalId,
+		length: 'block',
+		sessions:
+			typeof options.sessions_per_week === 'number' ? options.sessions_per_week : fallback.sessions,
+		minutes:
+			typeof options.max_session_min === 'number' ? options.max_session_min : fallback.minutes,
+		days: (list('days') as Weekday[] | null) ?? fallback.days,
+		otherSportDays: (list('other_sport_days') as Weekday[] | null) ?? [],
+		extraFocus: typeof options.extra_focus === 'string' ? options.extra_focus : null,
+		prefer: list('prefer') ?? [],
+		avoid: list('avoid') ?? []
+	};
+}

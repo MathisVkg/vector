@@ -221,6 +221,7 @@ def default_profile(user: User) -> Profile:
         user_id=user.id,
         display_name=user.email.split("@")[0][:80],
         goal_mode="general_fitness",
+        goal_id=get_rules().goals.default_goal,
         level="beginner",
         sessions_per_week=min(max(3, inputs.sessions_per_week.min), inputs.sessions_per_week.max),
         max_session_min=min(max(60, inputs.max_session_min.min), inputs.max_session_min.max),

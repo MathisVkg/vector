@@ -48,7 +48,13 @@ class StrategistPlanner:
         if ctx.strategy is None:
             raise ValueError("the strategist planner needs a strategy")
         st = ctx.strategy
-        finisher = effective_finisher(ctx.rules, st.finisher, st.emphasis, ctx.profile.finisher)
+        # 0.4.0: a goal week's finisher (block week, or the ramp week) wins over the goal's
+        choice = ctx.week_focus.finisher if ctx.week_focus is not None else None
+        if choice is None and st.ramp:
+            ramp = _Run(ctx).ramp_week()
+            choice = ramp.finisher if ramp is not None else None
+        finisher = effective_finisher(ctx.rules, choice or st.finisher, st.emphasis,
+                                      ctx.profile.finisher)  # fmt: skip
         ctx = replace(ctx, profile=replace(ctx.profile, finisher=finisher))
         run = _Run(ctx)
         draft = run.build()
@@ -161,10 +167,24 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
     return out, done
 
 
+def _last_of_required(draft: PlanDraft, si: int, item, strategy) -> bool:
+    """The item is the week's last of a required pattern, or the session's last of an
+    every-session pattern."""
+    mine = {item.pattern, item.slot_pattern}
+
+    def others(sessions) -> set[str]:
+        return {p for s in sessions for it in s.items if it is not item
+                for p in (it.pattern, it.slot_pattern)}  # fmt: skip
+
+    if mine & (set(strategy.required_every_session) - others([draft.sessions[si]])):
+        return True
+    return bool(mine & (set(strategy.required_patterns) - others(draft.sessions)))
+
+
 def _failing(draft: PlanDraft, rules_b, run: _Run) -> set[tuple[str, str]]:
     out = set()
     for name, b in rules_b:
-        num, den = _balance(draft.sessions, b.by, b.numerator, b.denominator, run.rctx)
+        num, den = _balance(draft.sessions, b.by, b.numerator, b.denominator, run.rctx, b.roles)
         if den > 0 and num + 1e-9 < b.min * den:
             out.add((name, b.id))
     return out
@@ -197,7 +217,8 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
     code = ctx.rules.emphasis.reason_code
 
     def fits(d: PlanDraft, si: int) -> bool:
-        if session_seconds(d.sessions[si].items, ctx.catalogue, ctx.rules) > budget:
+        minutes = ctx.request.max_session_min
+        if session_seconds(d.sessions[si].items, ctx.catalogue, ctx.rules, minutes) > budget:
             return False
         volume = weekly_volume(d.sessions, run.rctx)
         return all(v <= volume_maximum(run.rctx, m) + 1e-9 for m, v in volume.items())
@@ -213,6 +234,8 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
             for it in s.items:  # 0.3.1: one more set on the favoured side first
                 if it.role not in add_rank or it.pattern not in b.numerator:
                     continue
+                if b.roles and it.role not in b.roles:
+                    continue  # 0.4.0: this balance counts other roles only
                 if not it.dosing_profile or trims_of(it.reasons):
                     continue
                 dose = dose_for(run.rctx, it.dosing_profile)
@@ -220,13 +243,23 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
                     continue
                 options.append((-1, add_rank[it.role], it.sets, si, it.order, it))
             for it in s.items:
-                if it.role not in rank or it.pattern not in b.denominator:
+                if b.roles and it.role not in b.roles:
                     continue
-                if {it.pattern, it.slot_pattern} & set(ctx.strategy.required_patterns):
+                if it.role == "main" and it.pattern in b.denominator and it.dosing_profile:
+                    # 0.4.0: last, a main loses one set (never below 2, one trim at most)
+                    dose = dose_for(run.rctx, it.dosing_profile)
+                    if dose is not None and not trims_of(it.reasons):
+                        low = sets_range(dose, it.role, run.modifier, trims=1).min
+                        if it.sets > low:
+                            options.append((2, 0, -it.sets, si, it.order, it))
+                    continue
+                if it.role not in rank or it.pattern not in b.denominator:
                     continue
                 dose = dose_for(run.rctx, it.dosing_profile) if it.dosing_profile else None
                 low = sets_range(dose, it.role, run.modifier).min if dose else it.sets
                 kind = 0 if it.sets > low else 1  # trim before drop
+                if kind == 1 and _last_of_required(draft, si, it, ctx.strategy):
+                    continue  # 0.4.0: a required pattern keeps its last item (week / session)
                 options.append((kind, rank[it.role], -it.sets, si, it.order, it))
         changed = False
         for kind, _r, _s, si, _o, it in sorted(options, key=lambda t: t[:5]):
@@ -237,8 +270,9 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
                 items = [new if x is it else x for x in s.items]
                 removed = list(s.removed)
                 what = f"+1 set {it.slot_id} ({it.exercise_id}) for {name} {b.id}"
-            elif kind == 0:
-                reasons = _dedupe([*it.reasons, Reason(code=code)])
+            elif kind in (0, 2):
+                trim = code if kind == 0 else ctx.rules.emphasis.trim_reason_code
+                reasons = _dedupe([*it.reasons, Reason(code=trim)])
                 new = it.model_copy(update={"sets": it.sets - 1, "reasons": reasons})
                 items = [new if x is it else x for x in s.items]
                 removed = list(s.removed)

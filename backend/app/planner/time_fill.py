@@ -29,7 +29,11 @@ def refresh_estimates(draft: PlanDraft, ctx: PlanContext, run: _Run) -> PlanDraf
     sessions = [
         s.model_copy(
             update={
-                "estimated_min": round(session_seconds(s.items, ctx.catalogue, ctx.rules) / 60, 1)
+                "estimated_min": round(
+                    session_seconds(s.items, ctx.catalogue, ctx.rules, ctx.request.max_session_min)
+                    / 60,
+                    1,
+                )
             }
         )
         for s in draft.sessions
@@ -68,7 +72,12 @@ class TimeFill:
     # --- helpers --------------------------------------------------------------------------
 
     def _seconds(self, draft: PlanDraft, idx: int) -> float:
-        return session_seconds(draft.sessions[idx].items, self.ctx.catalogue, self.ctx.rules)
+        return session_seconds(
+            draft.sessions[idx].items,
+            self.ctx.catalogue,
+            self.ctx.rules,
+            self.ctx.request.max_session_min,
+        )
 
     def _with(self, draft: PlanDraft, idx: int, items: list[PlanItem]) -> PlanDraft:
         fixed = [it.model_copy(update={"order": k}) for k, it in enumerate(items)]

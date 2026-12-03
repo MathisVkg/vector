@@ -3,18 +3,18 @@
 	import { resolve } from '$app/paths';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { ApiError, api } from '#lib/api/client.js';
-	import type { PlanRead } from '#lib/api/types.js';
+	import type { PlanRead, PlanStrategy } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
 	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
 	import { report } from '#lib/plans/assistant.js';
-	import { blockWeekKey, isTestPlan, weekFocusLine } from '#lib/plans/strategy.js';
+	import { blockWeekKey, isTestPlan, strategyNotes, weekFocusLine } from '#lib/plans/strategy.js';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
 	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
 	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
-	import { label, message } from '#lib/i18n.js';
+	import { goalLabel, label, message, modeLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { dateParts } from '#lib/plans/view.js';
 	import { localIsoDate, orderedItems } from '#lib/today.js';
@@ -35,6 +35,20 @@
 	// TASK-012: the strategy summary of a strategist plan
 	const summary = $derived(
 		((plan?.inputs.strategy as { summary?: string } | null | undefined)?.summary ?? '').trim()
+	);
+	// TASK-014: the goal and the strategy's notes (translation keys with params)
+	const strategy = $derived(
+		(plan?.planner_meta?.strategy ?? plan?.inputs.strategy ?? null) as PlanStrategy | null
+	);
+	const notes = $derived(
+		strategyNotes(strategy).map((n) =>
+			message(n.key, {
+				...n.params,
+				preset: n.params.preset ? label('emphasis', n.params.preset) : '',
+				pattern: n.params.pattern ? label('pattern', n.params.pattern) : '',
+				mode: n.params.mode ? modeLabel(n.params.mode) : ''
+			})
+		)
 	);
 	let toast = $state<string | null>(null);
 	// TASK-013 (F): the week focus and the break-rule note of a strategist block week
@@ -98,6 +112,14 @@
 			{/if}
 			{#if plan.planner_meta.planner === 'strategist' && summary}
 				<p class="small">{m.plan_strategist_summary({ summary })}</p>
+			{/if}
+			{#if strategy?.goal_id}
+				<p class="small">{m.plan_goal_line({ goal: goalLabel(strategy.goal_id) })}</p>
+			{/if}
+			{#if notes.length}
+				<ul class="notes small">
+					{#each notes as note, i (i)}<li>{note}</li>{/each}
+				</ul>
 			{/if}
 			{#if r}
 				<p class="small" class:rules={r.byRules}>
@@ -165,6 +187,12 @@
 		border-radius: var(--radius-control);
 		background: var(--surface);
 		border: 1px solid var(--border);
+	}
+
+	.notes {
+		margin: 0;
+		padding-left: 1.1rem;
+		color: var(--text-2);
 	}
 
 	.assistant p {

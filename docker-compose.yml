@@ -7,7 +7,8 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # PGDATA_PATH unset = named volume `pgdata`; set it (e.g. in Portainer) to a host folder for a bind mount.
+      - ${PGDATA_PATH:-pgdata}:/var/lib/postgresql/data
     # No published port: the backend reaches `db` over the internal Compose network.
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
@@ -32,13 +33,14 @@ services:
       RULES_VERSION: ${RULES_VERSION:-}
       # LLM gateway (off unless LLM_ENABLED=true): an OpenAI-compatible server, e.g. LM Studio on a PC
       LLM_ENABLED: ${LLM_ENABLED:-false}
-      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://127.0.0.1:1234/v1}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-30}
       LLM_PLANNER_MODEL: ${LLM_PLANNER_MODEL:-}
       LLM_PLANNER_TIMEOUT_S: ${LLM_PLANNER_TIMEOUT_S:-600}
       LLM_ALLOW_HEALTH_DATA: ${LLM_ALLOW_HEALTH_DATA:-false}
+      LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-2048}   # answer limit of every model call
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}   # remove after the first start

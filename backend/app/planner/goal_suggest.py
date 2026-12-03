@@ -1,0 +1,249 @@
+"""The goal suggestion (prompt `goal_suggest/1`, TASK-014 D; replaces `planner_strategy`).
+
+The person describes their goal; the model picks a goal id from the list and copies the numbers
+and days the text gives, each value with a quote beside it. Deterministic checks decide what
+reaches the form (TASK-013 suggestion 1b):
+
+- every quote must be an exact quote of the text (`quote_ok`);
+- a number must appear in its quote, as digits or a word ("3", "three", "twice" = 2);
+- every day must appear in its quote ("tue", "Tuesday"; "weekend" = Saturday and Sunday);
+- one quote may support at most 2 fields (the goal id not counted);
+- a value outside the rules' ranges is dropped;
+- the goal id needs a quote but no strict match (it is a suggestion the user sees).
+
+A value that fails is dropped and its form field stays unchanged. Without a model the
+suggestion is `unavailable`; planning never needs it.
+"""
+
+import json
+import re
+import uuid
+from functools import lru_cache
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, create_model
+
+from app.llm_gateway import client
+from app.llm_gateway.prompts import load_prompt
+from app.planner.base import InvalidRequest, check_days
+from app.planner.strategy import normalize, quote_ok
+from app.plans.schema import WEEKDAYS
+from app.rules.models import RuleSet
+
+FEATURE = "goal_suggest"
+Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+FIELDS = ("other_sport_days", "sessions_per_week", "max_session_min", "training_days",
+          "extra_focus")  # fmt: skip
+MAX_FIELDS_PER_QUOTE = 2
+
+NUMBER_WORDS = {
+    "one": 1, "once": 1, "two": 2, "twice": 2, "three": 3, "thrice": 3, "four": 4, "five": 5,
+    "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "fifteen": 15, "twenty": 20,
+    "thirty": 30, "forty": 40, "forty-five": 45, "fifty": 50, "sixty": 60,
+}  # fmt: skip
+NUMBER_PHRASES = {"half an hour": 30, "half hour": 30, "an hour": 60, "one hour": 60}
+DAY_WORDS = {
+    "mon": ("mon", "monday", "mondays"),
+    "tue": ("tue", "tues", "tuesday", "tuesdays"),
+    "wed": ("wed", "weds", "wednesday", "wednesdays"),
+    "thu": ("thu", "thur", "thurs", "thursday", "thursdays"),
+    "fri": ("fri", "friday", "fridays"),
+    "sat": ("sat", "saturday", "saturdays"),
+    "sun": ("sun", "sunday", "sundays"),
+}
+WEEKEND = ("weekend", "weekends")
+
+
+@lru_cache
+def answer_model(goal_ids: tuple[str, ...], presets: tuple[str, ...]) -> type[BaseModel]:
+    """The strict answer schema: the goal id and the extra focus are enums of the rules."""
+    quote = (str | None, Field(default=None, description="Exact words from the text."))
+    return create_model(
+        "GoalSuggestion",
+        goal_id=(Literal[goal_ids], ...),  # type: ignore[valid-type]
+        goal_quote=(str, Field(description="Exact words from the text.")),
+        other_sport_days=(list[Weekday], []),
+        other_sport_days_quote=quote,
+        sessions_per_week=(int | None, None),
+        sessions_per_week_quote=quote,
+        max_session_min=(int | None, None),
+        max_session_min_quote=quote,
+        training_days=(list[Weekday], []),
+        training_days_quote=quote,
+        extra_focus=(Literal[presets] | None, None),  # type: ignore[valid-type]
+        extra_focus_quote=quote,
+    )
+
+
+def model_for(rules: RuleSet) -> type[BaseModel]:
+    return answer_model(tuple(g.id for g in rules.goals.goals),
+                        tuple(sorted(rules.emphasis.presets)))  # fmt: skip
+
+
+# --- the value checks -------------------------------------------------------------------------
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z]+(?:-[a-z]+)?|\d+", normalize(text))
+
+
+def numbers_in(quote: str) -> set[int]:
+    """The numbers a quote states: digits, number words, "twice", "an hour"."""
+    q = normalize(quote)
+    out: set[int] = set()
+    for phrase, n in sorted(NUMBER_PHRASES.items(), key=lambda t: -len(t[0])):
+        if phrase in q:  # longest first: "half an hour" is not also "an hour"
+            out.add(n)
+            q = q.replace(phrase, " ")
+    out |= {int(n) for n in re.findall(r"\d+", q)}
+    out |= {NUMBER_WORDS[w] for w in _words(q) if w in NUMBER_WORDS}
+    return out
+
+
+def days_in(quote: str) -> set[str]:
+    """The weekdays a quote names ("weekend" = Saturday and Sunday)."""
+    words = set(_words(quote))
+    out = {day for day, names in DAY_WORDS.items() if words & set(names)}
+    if words & set(WEEKEND):
+        out |= {"sat", "sun"}
+    return out
+
+
+class SuggestedField(BaseModel):
+    value: Any
+    quote: str
+
+
+class Dropped(BaseModel):
+    field: str
+    reason: str  # no_quote / quote_not_in_text / value_not_in_quote / quote_reused / range /
+    #              not_asked / days
+
+
+class SuggestResult(BaseModel):
+    source: Literal["model", "unavailable"]
+    goal_id: SuggestedField | None = None
+    fields: dict[str, SuggestedField] = {}
+    dropped: list[Dropped] = []
+    model: str | None = None
+    latency_ms: int = 0
+    prompt_version: str | None = None
+
+
+def check_answer(answer: BaseModel, text: str, rules: RuleSet,
+                 form: dict[str, Any] | None = None) -> SuggestResult:  # fmt: skip
+    """Apply the deterministic value checks to a model answer."""
+    form = form or {}
+    a = answer.model_dump()
+    out = SuggestResult(source="model")
+    goal = rules.goals.get(a.get("goal_id"))
+    if goal is not None and (a.get("goal_quote") or "").strip():
+        out.goal_id = SuggestedField(value=goal.id, quote=a["goal_quote"].strip())
+    elif goal is not None:
+        out.dropped.append(Dropped(field="goal_id", reason="no_quote"))
+    chosen = (
+        goal or rules.goals.get(form.get("goal_id")) or rules.goals.get(rules.goals.default_goal)
+    )
+    inputs = rules.rule_set.inputs
+    uses: dict[str, int] = {}
+    for name in FIELDS:
+        value, quote = a.get(name), (a.get(f"{name}_quote") or "").strip()
+        if value in (None, [], ""):
+            continue
+
+        def drop(reason: str, field: str = name) -> None:
+            out.dropped.append(Dropped(field=field, reason=reason))
+
+        if not quote:
+            drop("no_quote")
+            continue
+        if not quote_ok(quote, text):
+            drop("quote_not_in_text")
+            continue
+        if name in ("sessions_per_week", "max_session_min"):
+            if value not in numbers_in(quote):
+                drop("value_not_in_quote")
+                continue
+            rng = (
+                inputs.sessions_per_week if name == "sessions_per_week" else inputs.max_session_min
+            )
+            if value not in rng:
+                drop("range")
+                continue
+        if name in ("other_sport_days", "training_days"):
+            if not set(value) <= days_in(quote):
+                drop("value_not_in_quote")
+                continue
+            value = sorted(set(value), key=WEEKDAYS.index)
+        if name == "other_sport_days" and not chosen.other_sport.ask_days:
+            drop("not_asked")
+            continue
+        if name == "training_days":
+            spw = out.fields["sessions_per_week"].value if "sessions_per_week" in out.fields \
+                else form.get("sessions_per_week") or len(value)  # fmt: skip
+            try:
+                check_days(rules, spw, tuple(value))
+            except InvalidRequest:  # wrong count or spacing
+                drop("days")
+                continue
+        key = normalize(quote)
+        if uses.get(key, 0) >= MAX_FIELDS_PER_QUOTE:
+            drop("quote_reused")
+            continue
+        uses[key] = uses.get(key, 0) + 1
+        out.fields[name] = SuggestedField(value=value, quote=quote)
+    return out
+
+
+# --- the call ---------------------------------------------------------------------------------
+
+
+def brief(text: str, rules: RuleSet, form: dict[str, Any]) -> dict[str, Any]:
+    """What the model gets: the text, the goal list, the form values and the limits (no
+    health data)."""
+    inputs = rules.rule_set.inputs
+    return {
+        "text": text,
+        "goals": [
+            {
+                "id": g.id,
+                "group": g.group,
+                "for": g.model_hint,
+                "asks_sport_days": g.other_sport.type if g.other_sport.ask_days else None,
+            }
+            for g in rules.goals.goals
+        ],  # fmt: skip
+        "focus_options": sorted(rules.emphasis.presets),
+        "form": {
+            k: form.get(k)
+            for k in ("goal_id", "sessions_per_week", "max_session_min", "days", "other_sport_days")
+        },  # fmt: skip
+        "limits": {
+            "sessions_per_week": [inputs.sessions_per_week.min, inputs.sessions_per_week.max],
+            "max_session_min": [inputs.max_session_min.min, inputs.max_session_min.max],
+        },
+    }
+
+
+async def suggest(
+    text: str, rules: RuleSet, form: dict[str, Any], user_id: uuid.UUID | None
+) -> SuggestResult:
+    prompt = load_prompt(FEATURE)
+    if not client.configured():
+        return SuggestResult(source="unavailable", prompt_version=prompt.version)
+    facts = brief(text, rules, form)
+    res = await client.call(
+        feature=FEATURE,
+        prompt=prompt,
+        system=prompt.render(),
+        user=json.dumps(facts, ensure_ascii=False, separators=(",", ":")),
+        schema=model_for(rules),
+        log_input=facts,
+        user_id=user_id,
+    )
+    if res.value is None:
+        return SuggestResult(source="unavailable", model=res.model, latency_ms=res.latency_ms,
+                             prompt_version=prompt.version)  # fmt: skip
+    out = check_answer(res.value, text, rules, form)
+    out.model, out.latency_ms, out.prompt_version = res.model, res.latency_ms, prompt.version
+    return out

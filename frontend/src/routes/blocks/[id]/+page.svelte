@@ -1,20 +1,21 @@
 <script lang="ts">
 	// A 4-week assistant block (TASK-011): title, summary, the four week cards (focus, intent,
 	// volume, deload), links to the generated weeks, "Plan week N", and an assistant report.
-	// TASK-012: strategist blocks show their strategy line and "Edit strategy" (applies from the
-	// next unplanned week).
+	// TASK-012: strategist blocks show their strategy line.
+	// TASK-014: the block's goal and "Change goal or focus" (the Plan sheet; applies from the
+	// next unplanned week). Old blocks (no goal) continue as General fitness with their presets.
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
 	import { ApiError, api } from '#lib/api/client.js';
-	import type { JobRead, PlanStrategy } from '#lib/api/types.js';
+	import type { JobRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
-	import StrategyReview from '#lib/components/plan/StrategyReview.svelte';
+	import PlanSheet from '#lib/components/plan/PlanSheet.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
-	import { label } from '#lib/i18n.js';
+	import { goalLabel, label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { blockView, jobActive, type Report } from '#lib/plans/assistant.js';
 	import { deleteInfo } from '#lib/plans/delete.js';
@@ -29,7 +30,7 @@
 	let error = $state<string | null>(null);
 	$effect(() => {
 		const j = data.latestJob;
-		if (!job && j && jobActive(j) && j.kind === 'block_next_week') job = j;
+		if (!job && j && jobActive(j) && j.request?.block_id === data.id) job = j;
 	});
 
 	async function planNext() {
@@ -64,27 +65,6 @@
 	// TASK-012: the strategy of a strategist block
 	const focus = $derived(data.block.ok ? strategyLine(data.block.data.strategy) : null);
 	let editOpen = $state(false);
-	let editing = $state<PlanStrategy | null>(null);
-	let saving = $state(false);
-	function openEdit() {
-		if (!data.block.ok || !data.block.data.strategy) return;
-		editing = structuredClone($state.snapshot(data.block.data.strategy));
-		editOpen = true;
-	}
-	async function saveStrategy(s: PlanStrategy) {
-		if (!data.block.ok) return;
-		saving = true;
-		error = null;
-		try {
-			await api.editBlockStrategy(data.block.data.id, s);
-			editOpen = false;
-			await invalidate('app:plans');
-		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
-		} finally {
-			saving = false;
-		}
-	}
 
 	let deleteOpen = $state(false);
 	const del = $derived(data.block.ok ? deleteInfo(data.block.data) : null);
@@ -115,7 +95,12 @@
 		</p>
 		<h1>{b.outline.title}</h1>
 		{#if b.outline.summary}<p class="summary">{b.outline.summary}</p>{/if}
-		<p class="muted small goal">{m.block_goal_line({ goal: b.goal })}</p>
+		<p class="muted small goal">
+			{m.block_goal_line({
+				goal: goalLabel(b.goal_id ?? data.goals?.default_goal ?? 'general_fitness')
+			})}
+		</p>
+		{#if !b.goal_id}<p class="muted small">{m.block_no_goal()}</p>{/if}
 		{#if b.outline.session_pattern}<p class="muted small">{b.outline.session_pattern}</p>{/if}
 		{#if b.planner === 'strategist' && b.strategy}
 			<div class="strategy">
@@ -127,8 +112,8 @@
 							focus?.required.map((p) => label('pattern', p)).join(', ') || m.strategy_none()
 					})}
 				</p>
-				{#if view.next !== null}
-					<Button variant="ghost" onclick={openEdit}>{m.strategy_edit_block()}</Button>
+				{#if view.next !== null && data.goals && data.rules}
+					<Button variant="ghost" onclick={() => (editOpen = true)}>{m.block_change_goal()}</Button>
 				{/if}
 			</div>
 		{/if}
@@ -137,7 +122,12 @@
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 	{#if job}
 		<div class="job-wrap">
-			<JobProgress {job} onfinish={() => invalidate('app:plans')} />
+			<JobProgress
+				{job}
+				onfinish={() => invalidate('app:plans')}
+				onclose={() => (job = null)}
+				onretry={(j: JobRead) => (job = j)}
+			/>
 		</div>
 	{/if}
 
@@ -184,15 +174,17 @@
 		</Button>
 	</div>
 
-	<Sheet bind:open={editOpen} title={m.strategy_edit_block()}>
-		{#if editing}
+	<Sheet bind:open={editOpen} title={m.block_change_goal()}>
+		{#if editOpen && data.goals && data.rules}
 			<p class="muted small">{m.strategy_edit_block_help()}</p>
-			<StrategyReview
-				bind:strategy={editing}
-				busy={saving}
-				confirmLabel={m.strategy_save()}
-				onconfirm={saveStrategy}
-				oncancel={() => (editOpen = false)}
+			<PlanSheet
+				mode="change"
+				rules={data.rules}
+				profile={data.profile}
+				goals={data.goals}
+				assistant={data.assistant}
+				block={b}
+				onchanged={() => (editOpen = false)}
 			/>
 		{/if}
 	</Sheet>

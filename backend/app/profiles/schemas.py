@@ -27,7 +27,8 @@ class ProfileRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     display_name: str
-    goal_mode: str
+    goal_mode: str  # the default goal's mode (set with `goal_id`)
+    goal_id: str | None = None  # TASK-014: the default goal of the Plan sheet
     level: str
     sessions_per_week: int
     max_session_min: int
@@ -42,7 +43,8 @@ class ProfileUpdate(Strict):
     """Partial update; omitted fields stay unchanged."""
 
     display_name: str | None = Field(default=None, min_length=1, max_length=80)
-    goal_mode: str | None = None
+    goal_mode: str | None = None  # kept for old clients; `goal_id` sets it too
+    goal_id: str | None = Field(default=None, max_length=40)
     level: str | None = None
     sessions_per_week: int | None = None
     max_session_min: int | None = None

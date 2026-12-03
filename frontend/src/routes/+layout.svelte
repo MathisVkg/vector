@@ -12,7 +12,7 @@
 
 	let { data, children }: LayoutProps = $props();
 
-	const links = $derived(topLinks(data.me?.is_superuser ?? false));
+	const links = topLinks();
 	let loggingOut = $state(false);
 
 	async function logout() {

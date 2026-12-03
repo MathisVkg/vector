@@ -19,13 +19,21 @@ from app.planner.base import (
     PlanRejected,
     PlanRequest,
     ProfileInputs,
+    WeekFocus,
     check_days,
     default_days,
     default_week_start,
 )
 from app.planner.rule_planner import RulePlanner
 from app.planner.strategist import StrategistPlanner
-from app.planner.strategy import FormValues, PlanStrategy, relaxations, strategy_options
+from app.planner.strategy import (
+    Checks,
+    FormValues,
+    PlanStrategy,
+    goal_of,
+    relaxations,
+    strategy_options,
+)
 from app.plans.schema import (
     WEEKDAYS,
     Capabilities,
@@ -66,6 +74,12 @@ class GenerateOptions:
     days: tuple[str, ...] | None = None
     days_since_last_session: int | None = None  # None = unknown
     skip_break_rule: bool = False  # admin test toggle (TASK-012)
+    # TASK-014: the goal and the Plan sheet's goal fields
+    goal_id: str | None = None
+    other_sport_days: tuple[str, ...] = ()
+    extra_focus: str | None = None
+    prefer: tuple[str, ...] = ()
+    avoid: tuple[str, ...] = ()
 
 
 async def active_capabilities(
@@ -193,6 +207,25 @@ def generate(ctx: PlanContext) -> PlanDraft:
 # --- strategist mode (TASK-012) -------------------------------------------------------------
 
 
+def profile_goal(profile: Profile, rules: RuleSet) -> str:
+    """The profile's default goal (TASK-014), else the one of its old goal mode."""
+    goal = getattr(profile, "goal_id", None)
+    if goal and rules.goals.get(goal):
+        return goal
+    mode = GoalMode(profile.goal_mode) if profile.goal_mode in GoalMode else None
+    return (
+        rules.goals.from_goal_mode.get(mode, rules.goals.default_goal)
+        if mode
+        else (rules.goals.default_goal)
+    )
+
+
+def goal_options(options: GenerateOptions, profile: Profile, rules: RuleSet) -> GenerateOptions:
+    """The request with its goal resolved: the goal's mode is the plan's goal mode."""
+    goal = goal_of(rules, options.goal_id or profile_goal(profile, rules))
+    return replace(options, goal_id=goal.id, goal_mode=goal.mode.value)
+
+
 def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> FormValues:
     """What the form shows: the request options with the profile defaults applied."""
     spw = options.sessions_per_week or profile.sessions_per_week
@@ -217,6 +250,11 @@ def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> F
         days=tuple(days or default_days(rules, spw)),
         finisher=profile.finisher,
         given=frozenset(given),
+        goal_id=options.goal_id,
+        other_sport_days=tuple(options.other_sport_days),
+        extra_focus=options.extra_focus,
+        prefer=tuple(options.prefer),
+        avoid=tuple(options.avoid),
     )
 
 
@@ -278,16 +316,19 @@ async def generate_relaxed(
     form: FormValues,
     base_context: Callable[[PlanStrategy], Awaitable[PlanContext]],
     week_focus=None,
+    rules: RuleSet | None = None,
 ) -> tuple[PlanDraft, dict, PlanStrategy]:
     """TASK-013 (B2): the strategist never fails. When the week can't be planned with the
     strategy, it is relaxed step by step, with a note at each step: the required patterns the
     week can't meet, the second preset, the first preset, the preferred exercises, then
     `default_strategy(form)`. Only a failing options-only plan is an error. `base_context`
-    builds the planner context of a strategy's request (without the strategy attached)."""
+    builds the planner context of a strategy's request (without the strategy attached).
+    TASK-014: first the extra focus and the preferred exercises; the goal's own parts only as
+    a last resort (the goal sweep checks it never happens in the supported frames)."""
     contexts: dict[tuple, PlanContext] = {}
     failed: list[str] = []
     error: Exception | None = None
-    for s, step in [(strategy, "strategy"), *relaxations(strategy, form)]:
+    for s, step in [(strategy, "strategy"), *relaxations(strategy, form, rules)]:
         key = tuple((k, tuple(v) if isinstance(v, list) else v)
                     for k, v in strategy_options(s).items())  # fmt: skip
         try:
@@ -308,6 +349,77 @@ async def generate_relaxed(
         return draft, meta, s
     assert error is not None
     raise error
+
+
+def goal_week_focus(rules: RuleSet, strategy: PlanStrategy, n: int | None) -> WeekFocus | None:
+    """Week `n` (1-4) of the goal's block: volume level, week preset, ramp week, finisher.
+    None for a one-week plan."""
+    if not n:
+        return None
+    goal = goal_of(rules, strategy.goal_id)
+    w = goal.block[min(n, len(goal.block)) - 1]
+    return WeekFocus(
+        volume_level=w.volume_level,
+        deload=w.volume_level == "low",
+        preset=w.preset if w.preset in strategy.emphasis else None,
+        week_index=n,
+        finisher=w.finisher,
+    )
+
+
+async def resolve_strategy(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    profile: Profile,
+    options: GenerateOptions,
+    rules: RuleSet,
+    catalogue: Catalogue,
+    today: date,
+    strategy_update: Callable[[PlanStrategy, FormValues, Checks], PlanStrategy] | None = None,
+) -> PlanStrategy:
+    """The goal profile + the form → the strategy, fitted to this person (clamped)."""
+    from app.planner.facts import checks_for
+    from app.planner.strategy import strategy_for_goal
+
+    options = goal_options(options, profile, rules)
+    form = form_values(profile, options, rules)
+    base = await build_context(session, user_id, profile, options, rules, catalogue, today)
+    checks = checks_for(base)
+    strategy = strategy_for_goal(form, checks)
+    if strategy_update is not None:
+        strategy = strategy_update(strategy, form, checks)
+    return strategy
+
+
+async def plan_for_goal(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    profile: Profile,
+    options: GenerateOptions,
+    rules: RuleSet,
+    catalogue: Catalogue,
+    today: date,
+    week_index: int | None = None,
+    strategy_update: Callable[[PlanStrategy, FormValues, Checks], PlanStrategy] | None = None,
+) -> tuple[PlanDraft, dict, PlanStrategy]:
+    """TASK-014, the one Plan flow: the goal profile + the form → the strategy → the week
+    (relaxed when it can't be planned). `week_index` is the block week (None: one week).
+    Returns the draft, its meta (with the strategy used) and the resolved strategy."""
+    options = goal_options(options, profile, rules)
+    form = form_values(profile, options, rules)
+    strategy = await resolve_strategy(
+        session, user_id, profile, options, rules, catalogue, today, strategy_update
+    )
+
+    async def base_context(s: PlanStrategy) -> PlanContext:
+        return await build_context(
+            session, user_id, profile, strategy_request(options, s), rules, catalogue, today
+        )
+
+    focus = goal_week_focus(rules, strategy, week_index)
+    draft, meta, used = await generate_relaxed(strategy, form, base_context, focus, rules)
+    meta["strategy"] = used.model_dump(mode="json")
+    return draft, meta, strategy
 
 
 # --- swap ---------------------------------------------------------------------------------
@@ -382,7 +494,13 @@ def swap(
     if violations:
         raise SwapRefused("SWAP_INVALID", "the plan would break the rules", violations)
     ctx_sessions = [
-        s.model_copy(update={"estimated_min": round(_minutes(s.items, catalogue, rules), 1)})
+        s.model_copy(
+            update={
+                "estimated_min": round(
+                    _minutes(s.items, catalogue, rules, updated.inputs.max_session_min), 1
+                )
+            }
+        )  # fmt: skip
         for s in updated.sessions
     ]
     return updated.model_copy(
@@ -390,10 +508,10 @@ def swap(
     )
 
 
-def _minutes(items, catalogue, rules) -> float:
+def _minutes(items, catalogue, rules, max_session_min: int | None = None) -> float:
     from app.validator.rules_math import session_seconds
 
-    return session_seconds(items, catalogue, rules) / 60
+    return session_seconds(items, catalogue, rules, max_session_min) / 60
 
 
 def _redo(item: PlanItem, ex, dose, ctx, candidate: bool) -> PlanItem:

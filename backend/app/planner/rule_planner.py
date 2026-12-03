@@ -50,6 +50,7 @@ from app.validator.rules_math import (
 )
 
 ROLE_ORDER = {"main": 0, "secondary": 1, "accessory": 2, "finisher": 3}
+NO_ONE_SET = 2  # 0.4.0: trims never leave a non-main item at one set (no one-set extras)
 BLOCK_OF_ROLE = {"main": "main", "secondary": "main", "accessory": "accessory"}
 FINISHER_INTERVAL = "intervals"  # session.yaml finisher.formats: 30 s work / 30 s rest
 
@@ -96,18 +97,40 @@ class _Run:
             pain_flagged=ctx.pain_flagged,
             emphasis=tuple(ctx.strategy.emphasis) if ctx.strategy is not None else (),
         )
+        self.minutes = req.max_session_min
+        self.short = ctx.rules.session.is_short(req.max_session_min)  # 0.4.0 short variants
         self.warnings: list[PlanWarning] = []
         self.used: dict[str, str] = {}  # exercise id -> slot id (no duplicates in a week)
+        self.picks: list[_Pick] = []
         self.exercises = sorted(ctx.catalogue.exercises, key=lambda e: e.id)
         # strategist mode (TASK-012, §17); all empty without a strategy
         self.strategy = ctx.strategy
         st = self.strategy
         self.presets = active_presets(self.rules, st.emphasis) if st is not None else []
-        self.avoid: set[str] = set(st.avoid_exercises) if st is not None else set()
+        # avoided (the user) and excluded (the goal, 0.4.0): never planned
+        self.avoid: set[str] = (
+            set(st.avoid_exercises) | set(st.excluded_exercises) if st is not None else set()
+        )
         self.ladder_target: dict[str, str] = {}  # rung id -> preferred (target) id, 0.3.1
+        self.not_yet: set[str] = set()  # 0.4.0: gated ladders: the target and the rungs above
         self.prefer: set[str] = (
             self._ladder_prefer(st.prefer_exercises) if st is not None else set()
         )
+        # 0.4.0 goal profile: favoured ids (ladders on the user's rung) with their bonus,
+        # weekly limits, and the difficulty offset for exercises without logs
+        self.favour: dict[str, float] = {}
+        self.limits: list[tuple[set[str], int]] = []
+        self.difficulty_cap: int | None = None
+        if st is not None:
+            weights = self.rules.goals.favour_weights
+            for f in st.favoured:
+                ids = self._ladder_prefer([f.id], gate=f.gate) if f.ladder else {f.id}
+                for i in ids:
+                    self.favour[i] = max(self.favour.get(i, 0.0), weights.get(f.level, 0.0))
+            self.limits = [(set(lim.ids), lim.max_per_week) for lim in st.limits]
+            if st.difficulty_offset:
+                cap = self.rules.selection.difficulty.cap_by_level[self.level]
+                self.difficulty_cap = cap + st.difficulty_offset
         self.layout: Layout | None = None
         run_rule = self.rules.recovery.running_day
         self.plyo: set[str] = set(run_rule.plyo_exercises) if run_rule else set()
@@ -115,11 +138,13 @@ class _Run:
         self.before_run: set[str] = set()  # templates the day before a run
         self._best_fit = 0.0
 
-    def _ladder_prefer(self, ids) -> set[str]:
+    def _ladder_prefer(self, ids, gate: bool = False) -> set[str]:
         """0.3.1: a preferred exercise with easier rungs is planned on the fitting rung: the
         ladder's last logged rung (§8 moves it up from there), else the hardest rung up to the
         preferred one within `ladder_start_difficulty` for the level. The rung is preferred and
-        notes its target (`ladder_target`)."""
+        notes its target (`ladder_target`). `gate` (0.4.0, e.g. first pull-up): without logs
+        the rung is below the target, and the target and every rung above the chosen one are
+        not planned (`not_yet`) until §8 progression reaches them."""
         cat = self.ctx.catalogue
         cap = self.rules.emphasis.ladder_start_difficulty.get(self.level)
         # a rung links down with `easier`, or the rung below links up with `harder`
@@ -140,11 +165,21 @@ class _Run:
                 out.add(pid)
                 continue
             logged = next((e for e in usable if self.ctx.log.last(e.id)), None)
-            fitting = [e for e in usable if cap is None or e.difficulty <= cap]
-            rung = logged or (fitting[0] if fitting else usable[-1])
+            start = [e for e in usable if e.id != pid] if gate else usable
+            fitting = [e for e in start if cap is None or e.difficulty <= cap]
+            rung = logged or (fitting[0] if fitting else (start or usable)[-1])
             out.add(rung.id)
             if rung.id != pid:
                 self.ladder_target[rung.id] = pid
+            if gate:
+                k = next(i for i, e in enumerate(chain) if e.id == rung.id)
+                self.not_yet |= {e.id for e in chain[:k]}
+                up, seen_up = target, set()
+                while up is not None and up.harder and up.id not in seen_up:
+                    seen_up.add(up.id)
+                    up = cat.get(up.harder)
+                    if up is not None and rung.id != pid:
+                        self.not_yet.add(up.id)
         return out
 
     # --- 1. template and layout (§3, §7) ---------------------------------------------------
@@ -155,7 +190,7 @@ class _Run:
         layout = self.rules.templates.weekly_layouts[req.sessions_per_week]
         layout_week = self._layout_week(len(layout.weeks))
         order = list(layout.weeks[layout_week])
-        templates = self.rules.templates.resolved(self.mode)
+        templates = self.rules.templates.resolved(self.mode, short=self.short)
         order = self._climbing_days(order, days, templates)
         if self.strategy is not None:
             self.layout = strategy_layout(
@@ -166,6 +201,8 @@ class _Run:
                 order,
                 blocked_sessions(self.rules, self.ctx.request.week_start, days,
                                  self.ctx.log.climbing_days),
+                short=self.short,
+                every_session=self.strategy.required_every_session,
             )  # fmt: skip
             templates = self.layout.templates
             self.before_climb, self.before_run = self._days_before(order, days)
@@ -193,7 +230,8 @@ class _Run:
                 )
 
         # 10. weekly volume maximum (§6): trim sets within the §5 ranges
-        self._trim_volume(picks)
+        self.picks = picks
+        self._trim_volume(picks, removed)
 
         # 8–9. finisher and time budget, per template session (§4, §4.1)
         for name in self.multiplicity:
@@ -324,8 +362,42 @@ class _Run:
 
     # --- §9 week modifier ------------------------------------------------------------------
 
+    def _ramp_index(self) -> int:
+        """0.4.0: the ramp week of a ramp goal: the block week, else the number of consecutive
+        planned weeks of the same goal right before this one."""
+        wf = self.ctx.week_focus
+        if wf is not None and wf.week_index:
+            return wf.week_index - 1
+        goal = self.strategy.goal_id if self.strategy is not None else None
+        n, week = 0, self.ctx.request.week_start
+        for prev in self.ctx.previous:
+            if prev.week_start != week - timedelta(days=7) or prev.goal_id != goal:
+                break
+            n, week = n + 1, prev.week_start
+        return n
+
+    def ramp_week(self):
+        """The goal's ramp week for this plan (None: not a ramp goal, or the ramp is over)."""
+        st = self.strategy
+        if st is None or not st.ramp:
+            return None
+        i = self._ramp_index()
+        return st.ramp[i] if i < len(st.ramp) else None
+
     def _modifier(self) -> WeekModifier | None:
         deload = self.rules.deload
+        st = self.strategy
+        if st is not None and st.ramp:
+            # 0.4.0: a ramp goal replaces the §9 break rule (no stacking)
+            w = self.ramp_week()
+            if w is not None and w.sets_factor:
+                return WeekModifier(
+                    kind="goal_ramp",
+                    reason_code=self.rules.goals.ramp_reason_code,
+                    sets_factor=w.sets_factor,
+                    rir_delta=w.rir_delta,
+                )
+            return self._after_break()
         bands = deload.return_after_break.bands
         reason = deload.return_after_break.reason_code or "return_from_break"
         req = self.ctx.request
@@ -370,6 +442,11 @@ class _Run:
                 break_band=band_index,
                 break_week=week_index,
             )
+        return self._after_break()
+
+    def _after_break(self) -> WeekModifier | None:
+        """The modifiers after the §9 break rule: deloads and the block's light week."""
+        deload = self.rules.deload
         # Strategist blocks: the outline's deload week, then its light week (§17)
         wf = self.ctx.week_focus
         if wf is not None and wf.deload:
@@ -479,7 +556,10 @@ class _Run:
             for joint in sorted(joints):
                 pick.reasons.append(Reason(code="joint_friendly", params={"joint": joint}))
             if self.layout is not None and (pick.emphasis or slot.id in self.layout.changed):
-                pick.reasons.append(Reason(code=self.rules.emphasis.reason_code))
+                code = self.rules.emphasis.reason_code
+                if pick.emphasis and best_ex.id in self.favour:
+                    code = self.rules.goals.reason_code  # 0.4.0: the goal favours it
+                pick.reasons.append(Reason(code=code))
             pick.item = self._item(pick, best_ex, pattern, dose, ranked)
             self.used[best_ex.id] = slot.id
             return True
@@ -572,8 +652,10 @@ class _Run:
                 e.prefer_max_load_fit_gap
             )
             parts["prefer"] = 1.0 if ex.id in self.prefer and gap_ok else 0.0
-            score = round(score + e.bonus_weight * parts["emphasis"]
-                          + e.prefer_weight * parts["prefer"], 4)  # fmt: skip
+            # 0.4.0: the goal's favoured exercises (strong / normal bonus), same load-fit gap
+            parts["favoured"] = self.favour.get(ex.id, 0.0) if gap_ok else 0.0
+            bonus = max(e.prefer_weight * parts["prefer"], parts["favoured"])
+            score = round(score + e.bonus_weight * parts["emphasis"] + bonus, 4)
         return parts, score
 
     def _strategy_filter(self, pick: _Pick, passing: list[Exercise]) -> list[Exercise]:
@@ -581,7 +663,12 @@ class _Run:
         single-leg main, no plyometrics) and a climbing day (no grip-heavy item), the weekly
         plyometric limit, then the preset's `restrict` rules (soft: ignored when nothing
         matches; the minimum then becomes a warning)."""
-        out = [e for e in passing if e.id not in self.avoid]
+        # avoided / excluded, and gated ladder rungs not reached yet (0.4.0): hard
+        out = [e for e in passing if e.id not in self.avoid and e.id not in self.not_yet]
+        # 0.4.0 goal limits: at most N items of these ids a week (hard)
+        for ids, most in self.limits:
+            if sum(1 for eid in self.used if eid in ids) >= most:
+                out = [e for e in out if e.id not in ids]
         if not out:
             return out
         slot = pick.slot
@@ -608,6 +695,9 @@ class _Run:
             used = sum(1 for eid in self.used if eid in self.plyo)
             if used >= limit:
                 keep([e for e in out if e.id not in self.plyo])
+        if self.difficulty_cap is not None:  # 0.4.0: simpler starts (soft; logs keep their rung)
+            keep([e for e in out
+                  if e.difficulty <= self.difficulty_cap or self.ctx.log.last(e.id)])  # fmt: skip
         rules = self.layout.restrict.get(slot.id, []) if self.layout else []
         if rules:
             matching = [e for e in out if all(m.matches(e) for _, m in rules)]
@@ -785,7 +875,39 @@ class _Run:
                 )
         return out
 
-    def _trim_volume(self, picks: list[_Pick]) -> None:
+    def _protected(self, p: _Pick, soft: bool = True) -> bool:
+        """0.4.0: a trim (the time budget, the §6 cap) never drops a pattern a preset protects,
+        the last item of a pattern the strategy requires in the week, or of an every-session
+        pattern in its session."""
+        mine = {p.slot.pattern.value, p.item.pattern if p.item else ""}
+        if self.layout is not None and mine & self.layout.protect:
+            return True
+        st = self.strategy
+        if st is None:
+            return False
+
+        def others(same_session: bool) -> set[str]:
+            return {
+                x
+                for q in self.picks
+                if q is not p and q.item is not None
+                and (not same_session or q.template == p.template)
+                for x in (q.slot.pattern.value, q.item.pattern)
+            }  # fmt: skip
+
+        every = set(st.required_every_session)
+        if soft:  # a preset's every-session pattern too (pull_priority: a row each session)
+            every |= {
+                pat.value
+                for _n, preset in active_presets(self.rules, st.emphasis)
+                for req in preset.every_session
+                for pat in req.match.patterns
+            }
+        if mine & every - others(True):
+            return True
+        return bool(mine & set(st.required_patterns) - others(False))
+
+    def _trim_volume(self, picks: list[_Pick], removed: dict[str, list[RemovedSlot]]) -> None:
         while True:
             volume = weekly_volume(self._expanded(picks), self.rctx)
             over = sorted(
@@ -809,12 +931,42 @@ class _Run:
                     if muscle in ex.muscles.primary
                     else (0.5 if muscle in ex.muscles.secondary else 0.0)
                 )
-                # within the range first; one set below it at most (reason volume_limit)
+                # within the range first; one set below it at most (reason volume_limit);
+                # 0.4.0: never down to one set for a non-main item (no one-set extras)
                 low = sets_range(p.dose, p.item.role, self.modifier, trims=1).min
+                if p.item.role != "main":
+                    low = max(low, min(NO_ONE_SET, p.item.sets))
                 if weight and p.item.sets > low:
                     options.append((ROLE_ORDER[p.item.role], weight, p))
-            if not options:
-                raise PlanRejected("volume", "error.volume_over_maximum", {"muscle": muscle})
+            drop: list[_Pick] = []
+            if not options or all(p.item.role == "main" for _r, _w, p in options):
+                # 0.4.0: drop an accessory of the muscle before a main loses a set (not the
+                # last item of a required pattern, not a protected one)
+                drop = [
+                    p for p in picks
+                    if p.item is not None and p.item.role == "accessory" and p.dose is not None
+                    and not self._protected(p)
+                    and muscle in self.ctx.catalogue.get(p.item.exercise_id).muscles.primary
+                ]  # fmt: skip
+                if not drop and not options:  # last: a preset's every-session extra (a warning)
+                    drop = [
+                        p for p in picks
+                        if p.item is not None and p.item.role == "accessory"
+                        and p.dose is not None and not self._protected(p, soft=False)
+                        and muscle in self.ctx.catalogue.get(p.item.exercise_id).muscles.primary
+                    ]  # fmt: skip
+                if not drop and not options:
+                    raise PlanRejected("volume", "error.volume_over_maximum", {"muscle": muscle})
+            if not options or (drop and all(p.item.role == "main" for _r, _w, p in options)):
+                p = max(drop, key=lambda q: (q.slot_index, q.template))
+                removed[p.template].append(
+                    RemovedSlot(
+                        slot_id=p.slot.id, pattern=p.slot.pattern.value, reason="volume_limit"
+                    )
+                )
+                self.used.pop(p.item.exercise_id, None)
+                p.item = None
+                continue
             # accessories first, then secondary, mains last; the biggest contributor first
             options.sort(key=lambda t: (-t[0], -t[1], t[2].template, t[2].slot_index))
             p = options[0][2]
@@ -889,7 +1041,11 @@ class _Run:
         slots), the finisher goes first, then accessories from the last one, keeping protected
         patterns and required patterns while others are left (removed slot `item_cap`)."""
         cap = self.rules.session.max_items_per_session
-        required = set(self.strategy.required_patterns) if self.strategy is not None else set()
+        required = (
+            set(self.strategy.required_patterns) | set(self.strategy.required_every_session)
+            if self.strategy is not None
+            else set()
+        )
         protect = self.layout.protect if self.layout is not None else set()
 
         def rank(p: _Pick) -> tuple:
@@ -913,11 +1069,14 @@ class _Run:
             p.item = None
 
     def _seconds_items(self, items) -> int:
-        return session_seconds(items, self.ctx.catalogue, self.rules)
+        return session_seconds(items, self.ctx.catalogue, self.rules, self.minutes)
 
     def _seconds(self, picks: list[_Pick]) -> int:
         return session_seconds(
-            (p.item for p in picks if p.item is not None), self.ctx.catalogue, self.rules
+            (p.item for p in picks if p.item is not None),
+            self.ctx.catalogue,
+            self.rules,
+            self.minutes,
         )
 
     # --- 9. time budget (§4 reduction order) ----------------------------------------------
@@ -927,7 +1086,7 @@ class _Run:
         for step in self.rules.session.reduction_order:
             if self._seconds(picks) <= budget:
                 return
-            if self.mode in step.not_in_modes:
+            if self.mode in step.not_in_modes or (step.only_short and not self.short):
                 continue
             action = step.action
             if action == "reject":
@@ -939,6 +1098,26 @@ class _Run:
                         "max_session_min": str(self.ctx.request.max_session_min),
                     },
                 )
+            if action == "remove_one":
+                # 0.4.0: drop items one at a time, the last one first, until the session fits
+                # (instead of leaving one-set extras); required / protected patterns stay
+                for p in sorted(picks, key=lambda q: -q.slot_index):
+                    if self._seconds(picks) <= budget:
+                        break
+                    if p.item is None or step.role is None or p.item.role != step.role.value:
+                        continue
+                    if self._protected(p):
+                        continue
+                    removed.append(
+                        RemovedSlot(
+                            slot_id=p.slot.id,
+                            pattern=p.slot.pattern.value,
+                            reason=step.reason_code or "time_budget_trim",
+                        )
+                    )
+                    self.used.pop(p.item.exercise_id, None)
+                    p.item = None
+                continue
             for p in picks:
                 if p.item is None:
                     continue
@@ -965,6 +1144,8 @@ class _Run:
                 if action == "sets_delta" and step.delta is not None and p.dose:
                     trims = 1 + ("volume_limit" in {r.code for r in p.item.reasons})
                     floor = sets_range(p.dose, p.item.role, self.modifier, trims=trims).min
+                    if step.min_sets:  # 0.4.0: no one-set extras
+                        floor = max(floor, min(step.min_sets, p.item.sets))
                     new = max(floor, p.item.sets + step.delta)
                     if new != p.item.sets:
                         update["sets"] = new
@@ -992,7 +1173,7 @@ class _Run:
                     weekday=day,
                     template=name,
                     estimated_min=round(
-                        session_seconds(items, self.ctx.catalogue, self.rules) / 60, 1
+                        session_seconds(items, self.ctx.catalogue, self.rules, self.minutes) / 60, 1
                     ),
                     items=[it.model_copy() for it in items],
                     removed=list(removed[name]),

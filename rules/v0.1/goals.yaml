@@ -1,0 +1,181 @@
+# goals.yaml – goal profiles (TASK-014, rules 0.4.0)
+# Source: docs/training-rules-v0.1.md §18
+#
+# The user picks a goal (or the model suggests one); its profile decides how the plan strategy
+# is built. The RulePlanner still picks every exercise at planning time from the catalogue
+# (equipment, level, load fit, logs, ladders, variety), guided by the profile:
+#   model_hint             – English, for the goal suggestion prompt only (never shown)
+#   mode                   – general_fitness / climbing_complement (internal, not a form field)
+#   presets                – 0–2 emphasis.yaml presets, the goal's own (relaxation never drops them)
+#   required_patterns      – an item of each in the week (hard check)
+#   required_every_session – an item of each in every session (hard check)
+#   favoured               – exercise ids with a bonus (`strong` / `normal`, see favour_weights);
+#                            `ladder: true` plans the id on the user's rung of its ladder and the
+#                            id itself only when the ladder reaches it ("Working towards: …").
+#                            Ids that don't exist or don't fit the user are skipped (a warning in
+#                            the rules report, never an error).
+#   excluded               – ids and groups never planned (hard)
+#   limited                – at most `max_per_week` items of a group or of ids a week (hard)
+#   difficulty_offset      – -1: exercises without logs start one difficulty step below the
+#                            level's cap (soft; a slot is never emptied by it)
+#   finisher               – auto / never / always (a block week may override it)
+#   other_sport            – the sport done besides this training; `ask_days`: the form asks its
+#                            days (`required`: they must be given)
+#   block                  – the 4 weeks of a block: volume_level (low / normal / high), an
+#                            optional week preset (one of `presets`), and for ramp goals the
+#                            week's sets_factor / rir_delta / finisher
+#   ramp                   – true: the block weeks' modifiers replace the §9 break rule for this
+#                            goal (no stacking); a one-week plan uses the week after the goal's
+#                            consecutive planned weeks
+
+version: 0.4.0
+
+default_goal: general_fitness
+# profile migration (TASK-014): the old default goal mode → the default goal
+from_goal_mode:
+  general_fitness: general_fitness
+  climbing_complement: alongside_climbing
+
+favour_weights: { strong: 0.30, normal: 0.15 }
+reason_code: goal_favoured            # a favoured exercise that changed the choice
+ramp_reason_code: goal_ramp
+
+groups:
+  plyometric: [jump_squat, tuck_jump, split_jump, box_jump, star_jump, plyo_push_up, lateral_bound,
+               burpee, burpee_pull_up, squat_thrust]
+
+goals:
+  - id: general_fitness
+    label_key: goal.general_fitness.label
+    description_key: goal.general_fitness.description
+    model_hint: "Overall strength and fitness; the default when the text is vague or the goal is not in this list."
+    group: general
+    mode: general_fitness
+    presets: []
+    required_patterns: [squat, hinge, h_push, h_pull]
+    finisher: auto
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: back_after_break
+    label_key: goal.back_after_break.label
+    description_key: goal.back_after_break.description
+    model_hint: "Returning to training after weeks or months off (injury-free): an easier ramp over four weeks."
+    group: general
+    mode: general_fitness
+    presets: []
+    required_patterns: [squat, hinge, h_push, h_pull]
+    excluded: { groups: [plyometric] }
+    difficulty_offset: -1
+    finisher: auto
+    ramp: true
+    block:
+      - { volume_level: normal, sets_factor: 0.6, rir_delta: 3, finisher: never }
+      - { volume_level: normal, sets_factor: 0.75, rir_delta: 2, finisher: never }
+      - { volume_level: normal, sets_factor: 0.9, rir_delta: 1 }
+      - { volume_level: normal }
+
+  - id: preparing_for_climbing
+    label_key: goal.preparing_for_climbing.label
+    description_key: goal.preparing_for_climbing.description
+    model_hint: "Getting ready to go back to / start / return to climbing: pulling strength, pull-ups, shoulders."
+    group: sport
+    mode: general_fitness
+    presets: [pull_priority, shoulder_health]
+    required_patterns: [v_pull, h_pull, h_push]
+    favoured:
+      - { id: pull_up, level: strong, ladder: true }
+      - { id: chin_up, level: strong }
+      - { id: inverted_row, level: strong }
+      - { id: prone_y_t_w, level: normal }
+      - { id: reverse_fly_external_rotation, level: normal }
+      - { id: hollow_body_hold, level: normal }
+      - { id: dead_hang, level: normal }
+    finisher: auto
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal, preset: pull_priority }
+      - { volume_level: high, preset: shoulder_health }
+      - { volume_level: low }
+
+  - id: alongside_climbing
+    label_key: goal.alongside_climbing.label
+    description_key: goal.alongside_climbing.description
+    model_hint: "Strength training next to regular climbing sessions (already climbing every week): push and shoulder balance, legs."
+    group: sport
+    mode: climbing_complement
+    presets: [push_priority, shoulder_health]
+    required_patterns: [h_push, v_push]
+    favoured:
+      - { id: push_up, level: strong }
+      - { id: dumbbell_overhead_press, level: strong }
+      - { id: pike_push_up, level: strong }
+      - { id: cuban_press, level: strong }
+      - { id: prone_y_t_w, level: normal }
+      - { id: reverse_fly_external_rotation, level: normal }
+      - { id: single_leg_rdl, level: normal }
+      - { id: dumbbell_hip_thrust, level: normal }
+    finisher: auto
+    other_sport: { type: climbing, ask_days: true, required: false }
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: alongside_running
+    label_key: goal.alongside_running.label
+    description_key: goal.alongside_running.description
+    model_hint: "Strength training next to running (incl. a marathon or races): single-leg strength, calves, hips."
+    group: sport
+    mode: general_fitness
+    presets: [running_support, single_leg_priority]
+    required_patterns: [lunge, hinge, calves]
+    favoured:
+      - { id: single_leg_rdl, level: strong }
+      - { id: split_squat, level: strong }
+      - { id: bulgarian_split_squat, level: strong }
+      - { id: dumbbell_step_up, level: strong }
+      - { id: single_leg_calf_raise, level: strong }
+      - { id: seated_soleus_raise, level: strong }
+      - { id: copenhagen_plank, level: normal }
+      - { id: side_plank, level: normal }
+      - { id: dumbbell_hip_thrust, level: normal }
+      - { id: glute_bridge, level: normal }
+    limited:
+      - { group: plyometric, max_per_week: 1 }
+    finisher: never
+    other_sport: { type: running, ask_days: true, required: false }
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: first_pull_up
+    label_key: goal.first_pull_up.label
+    description_key: goal.first_pull_up.description
+    model_hint: "Getting a first pull-up (or more pull-ups) as the main goal."
+    group: skill
+    mode: general_fitness
+    # tuned (TASK-014 sweep): shoulder_health is not a preset here – with a pull-up rung every
+    # session it put a beginner's upper back over the §6 maximum (12); the scapular and Y-T-W
+    # work stays as favoured items, and the extra focus slot is free
+    presets: [pull_priority]
+    required_patterns: [v_pull, h_pull]
+    required_every_session: [v_pull]
+    favoured:
+      - { id: pull_up, level: strong, ladder: true, gate: true }
+      - { id: inverted_row, level: strong }
+      - { id: hollow_body_hold, level: normal }
+      - { id: scapular_pull_up, level: normal }
+      - { id: prone_y_t_w, level: normal }
+    finisher: auto
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }

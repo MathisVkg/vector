@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.3.1
+version: 0.4.0
 
 codes:
   - code: fits_equipment
@@ -117,3 +117,16 @@ codes:
     key: reason.week_focus
     meaning: one more set for the block week's focus (may be one over the §5 range)
     sentence: One more set for this week's focus.
+  # --- 0.4.0: goal profiles (TASK-014) ---
+  - code: goal_favoured
+    key: reason.goal_favoured
+    meaning: chosen because the goal profile favours it (goals.yaml favoured)
+    sentence: A good fit for your goal.
+  - code: goal_ramp
+    key: reason.goal_ramp
+    meaning: an easier week of the goal's ramp back into training (replaces the break rule)
+    sentence: Easier on purpose while you build back up.
+  - code: emphasis_trim
+    key: reason.emphasis_trim
+    meaning: a main item one set below its range so the focus balance holds (e.g. pull over push)
+    sentence: One set less to keep the balance of your focus.

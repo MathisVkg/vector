@@ -9,7 +9,7 @@ Code name: `vector`
 - **Hybrid design** – deterministic code builds and validates every plan; the LLM only translates (text → parameters, plan → explanation).
 - **Nothing invented** – every exercise comes from the curated exercise database.
 - **Always valid** – every plan passes the validator before it is shown; a template-based fallback exists for every LLM step.
-- **Rules plan every week** – `RulePlanner` builds the weeks; in strategist mode a model reads the goal once and sets the strategy.
+- **Rules plan every week** – `RulePlanner` builds the weeks from a goal profile (rules `goals.yaml`); a model may only suggest the goal and form values from the person's text, each with a quote.
 
 ## Development
 
@@ -30,7 +30,7 @@ Open <http://127.0.0.1:8080/> (`WEB_PORT`). The `web` service (Caddy) serves the
 
 Stop it with `docker compose down` (add `-v` to also delete the database volume).
 
-**Login.** Everything except `/api/health`, the auth routes and (in dev) `/api/docs` needs a login. Registration is invite-only. For the first admin, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` and start the stack: the admin is created only while the user table is empty. Then remove the password variable. The admin creates invite codes on the Admin page; others register at `/register` with a code. Sessions are an HTTP-only cookie (30 days, renewed on use); set `COOKIE_SECURE=true` once the app runs on HTTPS.
+**Login.** Everything except `/api/health`, the auth routes and (in dev) `/api/docs` needs a login. Registration is invite-only. For the first admin, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` and start the stack: the admin is created only while the user table is empty. Then remove the password variable. The admin creates invite codes on the System page (Profile → System, admins only); others register at `/register` with a code. Sessions are an HTTP-only cookie (30 days, renewed on use); set `COOKIE_SECURE=true` once the app runs on HTTPS.
 
 The backend and database ports are not published. For debugging, publish them in a local `docker-compose.override.yml` (not committed) and run `docker compose up -d` again:
 

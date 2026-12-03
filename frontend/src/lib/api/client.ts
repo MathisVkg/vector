@@ -24,10 +24,12 @@ import type {
 	ActivityCreate,
 	BlockRead,
 	BlockRequest,
-	CompareRequest,
+	GoalChange,
+	GoalsRead,
+	GoalTestRequest,
+	RatingRead,
+	SuggestResult,
 	JobRead,
-	PlanStrategy,
-	StrategyRequest,
 	RatingCreate,
 	ExerciseHistory,
 	FinishBody,
@@ -213,25 +215,28 @@ export const api = {
 	deletePlan: (id: number, confirm = false) =>
 		request<void>('DELETE', `/plans/${id}${confirm ? '?confirm=true' : ''}`),
 
-	// LLMPlanner (TASK-011): jobs run in the background; poll `job(id)`
+	// TASK-014: one Plan flow. A block runs as a job (poll `job(id)`); a week is planned at once.
+	goals: (f?: Fetch) => getJson<GoalsRead>('/goals', f),
+	suggestGoal: (text: string, form: Record<string, unknown>) =>
+		request<SuggestResult>('POST', '/plans/suggest', { text, form }),
 	startBlock: (body: BlockRequest) => request<JobRead>('POST', '/blocks', body),
 	nextBlockWeek: (blockId: number) => request<JobRead>('POST', `/blocks/${blockId}/next-week`),
+	changeBlockGoal: (id: number, body: GoalChange) =>
+		request<BlockRead>('PATCH', `/blocks/${id}/goal`, body),
 	blocks: (f?: Fetch) => getJson<BlockRead[]>('/blocks', f),
 	block: (id: number, f?: Fetch) => getJson<BlockRead>(`/blocks/${id}`, f),
 	deleteBlock: (id: number, confirm = false) =>
 		request<void>('DELETE', `/blocks/${id}${confirm ? '?confirm=true' : ''}`),
-	comparePlans: (body: CompareRequest) => request<JobRead>('POST', '/plans/compare', body),
-	planStrategy: (body: StrategyRequest) => request<JobRead>('POST', '/plans/strategy', body),
-	// TASK-013: the strategy review waiting for confirm / discard (24 h), or null
-	pendingStrategy: (f?: Fetch) => getJson<JobRead | null>('/plans/strategy/pending', f),
-	saveStrategyEdits: (jobId: number, strategy: PlanStrategy) =>
-		request<JobRead>('PUT', `/plans/strategy/${jobId}`, { strategy }),
-	discardStrategy: (jobId: number) => request<void>('POST', `/plans/strategy/${jobId}/discard`),
-	editBlockStrategy: (id: number, strategy: PlanStrategy) =>
-		request<BlockRead>('PATCH', `/blocks/${id}/strategy`, { strategy }),
 	job: (id: number, f?: Fetch) => getJson<JobRead>(`/jobs/${id}`, f),
 	jobs: (limit = 5, f?: Fetch) => getJson<JobRead[]>(`/jobs?limit=${limit}`, f),
-	rate: (body: RatingCreate) => request<unknown>('POST', '/ratings', body),
+	stopJob: (id: number) => request<JobRead>('POST', `/jobs/${id}/stop`),
+	retryJob: (id: number) => request<JobRead>('POST', `/jobs/${id}/retry`),
+	closeJob: (id: number) => request<void>('DELETE', `/jobs/${id}`),
+	// the goal tester (admin)
+	goalTest: (body: GoalTestRequest) => request<JobRead>('POST', '/plans/goal-test', body),
+	rate: (body: RatingCreate) => request<RatingRead>('POST', '/ratings', body),
+	ratings: (jobId?: number, f?: Fetch) =>
+		getJson<RatingRead[]>(`/ratings${jobId !== undefined ? `?job_id=${jobId}` : ''}`, f),
 
 	// training (TASK-010)
 	startSession: (planSessionId: number) =>

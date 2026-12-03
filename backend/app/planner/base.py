@@ -62,6 +62,7 @@ class PreviousPlan:
     slots: dict[str, str]  # slot id -> exercise id (first session using the slot)
     exercises: frozenset[str]
     last_session_date: date
+    goal_id: str | None = None  # 0.4.0: the goal the week was planned for (strategist plans)
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,8 @@ class WeekFocus:
     volume_level: str = "normal"  # low / normal / high
     deload: bool = False
     preset: str | None = None  # one of the block's own presets
+    week_index: int | None = None  # 0.4.0: the block week (1-4); the goal's ramp week
+    finisher: str | None = None  # 0.4.0: the goal's week finisher (never / always / auto)
 
 
 class Planner(Protocol):
@@ -183,4 +186,5 @@ def previous_from_draft(draft) -> PreviousPlan:
         slots=slots,
         exercises=frozenset(slots.values()),
         last_session_date=max((s.date for s in draft.sessions), default=draft.week_start),
+        goal_id=(draft.inputs.strategy or {}).get("goal_id"),
     )

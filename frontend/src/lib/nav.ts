@@ -1,56 +1,55 @@
 // Navigation model (pure): which links exist and which one is active for a path.
+// TASK-014: Setups moved into Profile, Admin into System; System is reached from Profile only
+// (admins), never from the top bar.
 
-export type NavId = 'today' | 'plan' | 'exercises' | 'setups' | 'profile' | 'admin' | 'system';
+export type NavId = 'today' | 'plan' | 'exercises' | 'history' | 'profile';
 
 /** App routes the navigation links to (typed so resolve() accepts them). */
-export type NavHref = '/' | '/plan' | '/exercises' | '/setups' | '/profile' | '/admin';
+export type NavHref = '/' | '/plan' | '/exercises' | '/history' | '/profile';
 
 export interface NavLink {
 	id: NavId;
 	href: NavHref;
 }
 
-/** Desktop top bar: Today · Plan · Exercises · Setups · Profile (+ Admin). System is separate. */
-export function topLinks(isAdmin: boolean): NavLink[] {
-	const links: NavLink[] = [
-		{ id: 'today', href: '/' },
-		{ id: 'plan', href: '/plan' },
-		{ id: 'exercises', href: '/exercises' },
-		{ id: 'setups', href: '/setups' },
-		{ id: 'profile', href: '/profile' }
-	];
-	if (isAdmin) links.push({ id: 'admin', href: '/admin' });
-	return links;
-}
-
-/** Phone bottom tabs. Setups, System and Admin are reached from Profile. */
-export const TAB_LINKS: readonly NavLink[] = [
+const LINKS: readonly NavLink[] = [
 	{ id: 'today', href: '/' },
 	{ id: 'plan', href: '/plan' },
 	{ id: 'exercises', href: '/exercises' },
+	{ id: 'history', href: '/history' },
 	{ id: 'profile', href: '/profile' }
 ];
 
-/** The section a path belongs to (top bar). */
+/** Desktop top bar: Today · Plan · Exercises · History · Profile. */
+export function topLinks(): NavLink[] {
+	return [...LINKS];
+}
+
+/** Phone bottom tabs: the same five. */
+export const TAB_LINKS: readonly NavLink[] = LINKS;
+
+/** The section a path belongs to: Setups, System (and its rules) light up Profile. */
 export function sectionOf(pathname: string): NavId {
 	const p = pathname.replace(/\/+$/, '') || '/';
+	const under = (id: string) => p === `/${id}` || p.startsWith(`/${id}/`);
 	if (p === '/') return 'today';
-	if (p === '/history' || p.startsWith('/history/')) return 'plan'; // reached from Plan
-	for (const id of ['plan', 'exercises', 'setups', 'profile', 'admin', 'system'] as const) {
-		if (p === `/${id}` || p.startsWith(`/${id}/`)) return id;
+	for (const id of ['plan', 'exercises', 'history', 'profile'] as const) {
+		if (under(id)) return id;
 	}
+	if (under('blocks')) return 'plan';
+	if (under('setups') || under('system') || under('admin')) return 'profile';
 	return 'today';
 }
 
-/** The bottom tab for a path: pages reached from Profile light up the Profile tab. */
+/** The bottom tab for a path (the same sections as the top bar). */
 export function tabOf(pathname: string): NavId {
-	const section = sectionOf(pathname);
-	return section === 'setups' || section === 'system' || section === 'admin' ? 'profile' : section;
+	return sectionOf(pathname);
 }
 
-/** Old routes that moved in TASK-008 (bookmarks keep working). */
+/** Old routes that moved (bookmarks keep working): TASK-008 rules, TASK-014 admin. */
 const MOVED: Record<string, string> = {
-	'/rules': '/system/rules'
+	'/rules': '/system/rules',
+	'/admin': '/system'
 };
 
 export function movedTo(pathname: string): string | null {

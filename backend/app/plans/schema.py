@@ -98,6 +98,7 @@ class RemovedSlot(Model):
         "no_candidate",
         "emphasis_balance",
         "climbing_recovery",
+        "volume_limit",  # 0.4.0: the §6 cap dropped an accessory (no one-set extras)
         "item_cap",  # 0.3.1: over max_items_per_session (preset slots)
     ]
 
@@ -115,7 +116,8 @@ class PlanSession(Model):
 class WeekModifier(Model):
     """§9: return after a break or deload. `sets_factor` scales the §5 set ranges."""
 
-    kind: Literal["return_from_break", "deload_week", "light_week"]  # light: block outline
+    kind: Literal["return_from_break", "deload_week", "light_week", "goal_ramp"]  # light: block
+    # outline; goal_ramp (0.4.0): a ramp goal's easier week (replaces the break rule)
     reason_code: str
     sets_factor: float = Field(gt=0, le=1)
     rir_delta: int = 0  # return from break: RIR + delta

@@ -14,8 +14,9 @@ from app.rules.models import Dose, GoalMode, Level, Range, RuleSet
 
 LOADED = ("dumbbell_pair", "dumbbell_single", "kettlebell", "barbell")
 MAIN_MIN_SETS_ROLE = "main"
-# Each allows one set below the range: §4 time budget, §6 volume limit, §8.4 stall (one week).
-TRIM_REASONS = ("time_budget_trim", "volume_limit", "stall_sets_reduced")
+# Each allows one set below the range: §4 time budget, §6 volume limit, §8.4 stall (one week),
+# 0.4.0 a preset balance (§17: a main of the other side, one set at most).
+TRIM_REASONS = ("time_budget_trim", "volume_limit", "stall_sets_reduced", "emphasis_trim")
 
 
 def trims_of(reasons) -> int:
@@ -187,17 +188,32 @@ def item_seconds(item: PlanItem, ex: Exercise | None, rules: RuleSet) -> int:
     return item.sets * (work * sides + item.rest_sec)
 
 
-def fixed_block_seconds(rules: RuleSet) -> int:
-    """Warm-up and cool-down (fixed durations in session.yaml)."""
-    total = 0
+def fixed_blocks(rules: RuleSet, max_session_min: int | None = None) -> dict[str, int]:
+    """Warm-up and cool-down seconds (session.yaml); a short session (0.4.0) has the short
+    warm-up."""
+    out: dict[str, int] = {}
     for block in rules.session.blocks:
         if block.name.value in ("warmup", "cooldown") and block.duration != "computed":
-            total += block.duration.max
-    return total
+            out[block.name.value] = block.duration.max
+    short = rules.session.short_sessions
+    if "warmup" in out and short is not None and rules.session.is_short(max_session_min):
+        out["warmup"] = short.warmup
+    return out
 
 
-def session_seconds(items: Iterable[PlanItem], catalogue: Catalogue, rules: RuleSet) -> int:
-    return fixed_block_seconds(rules) + sum(
+def fixed_block_seconds(rules: RuleSet, max_session_min: int | None = None) -> int:
+    """Warm-up and cool-down (fixed durations in session.yaml)."""
+    return sum(fixed_blocks(rules, max_session_min).values())
+
+
+def session_seconds(
+    items: Iterable[PlanItem],
+    catalogue: Catalogue,
+    rules: RuleSet,
+    max_session_min: int | None = None,
+) -> int:
+    """The §4 estimate; `max_session_min` says whether the session is short (its warm-up)."""
+    return fixed_block_seconds(rules, max_session_min) + sum(
         item_seconds(i, catalogue.get(i.exercise_id), rules) for i in items
     )
 

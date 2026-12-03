@@ -105,7 +105,7 @@ def template_outline() -> dict[str, Any]:
 def outline_brief(ctx: PlanContext, goal: str) -> dict[str, Any]:
     """Only what the outline needs: the goal, the strategy, the profile, the equipment and the
     exercise ids this person can do (by pattern)."""
-    from app.planner.strategy_call import eligible_by_pattern, setup_summary
+    from app.planner.facts import eligible_by_pattern, setup_summary
 
     req = ctx.request
     brief: dict[str, Any] = {

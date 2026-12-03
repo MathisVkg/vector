@@ -5,7 +5,7 @@
 #   role   – structural role used by the time budget (§4): main | secondary | accessory | finisher
 #   dosing – dosing profile in dosing.yaml (§5); finisher slots are dosed by session.yaml finisher
 
-version: 0.3.1
+version: 0.4.0
 
 # §3.1 – Session A / B (general_fitness)
 sessions:
@@ -43,6 +43,21 @@ sessions:
       - { id: C5, pattern: core_rot,     role: accessory, dosing: core }
       - { id: C6, pattern: shoulder,     role: accessory, dosing: shoulder }
       - { id: C7, pattern: conditioning, role: finisher,  optional: true }
+
+# 0.4.0 (§3.4) – short variants, used when max_session_min ≤ session.yaml short_sessions
+# (40 min): each session keeps only these slots, per goal mode (ids after the §3.3 changes).
+# General fitness: the three mains and the core item. Climbing complement: the three push and
+# leg mains and the mandatory shoulder slot (§3.3); the pull mains go (climbing is the pulling).
+short_sessions:
+  keep:
+    general_fitness:
+      A: [A1, A2, A3, A5]
+      B: [B1, B2, B3, B5]
+      C: [C1, C2, C3, C5]
+    climbing_complement:
+      A: [A1, A2, A3, A6]
+      B: [B1, B2, B2a, B6]
+      C: [C1, C2, C2a, C6]
 
 # §3.2 – weekly layouts, keyed by sessions per week.
 # Two sessions: week 1 / week 2 alternate. Three sessions (0.3.0): A / B / C every week, so no

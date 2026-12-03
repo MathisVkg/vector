@@ -1,24 +1,19 @@
-"""Plan strategy (strategist mode, TASK-012 / 013; rules §17).
+"""Plan strategy (strategist mode; TASK-014: built from a goal profile, rules §17–§18).
 
-The model reads the user's goal once and answers a `ModelAnswer` (planner_strategy/3: every
-field it fills is `{"quote": ..., "value": ...}`, the quote an exact phrase of the goal, at most
-60 characters), converted to a `StrategyAnswer` (values plus `evidence`). The quote sits next to
-its value so a model can't file it under another field (live eval, TASK-013). `resolve` turns
-the answer into a `PlanStrategy`:
+The user picks a goal (goals.yaml); the form is the single truth. `strategy_for_goal` turns the
+goal profile and the form into a `PlanStrategy`:
 
-- a field whose quote is missing or not in the goal (case and whitespace ignored) is dropped:
-  the form value is used, with a note;
-- every field records its source: `text` (a valid quote and a value other than the form's),
-  `options` (the form's value, also when the text says the same), `adjusted` (changed to fit the
-  rules; the original is kept in `adjustments`), `edited` (the user changed it on the review card)
-  or `default` (nothing set);
-- values are clamped to the rules, the compatibility rules drop presets / required patterns that
-  can't work (emphasis.yaml `compatibility`), unknown or ineligible exercise ids are dropped,
-  training days never fall on other-sport days.
+- the goal decides the mode, its presets, required patterns (in the week and in every session),
+  favoured / excluded / limited exercises, the finisher, the other sport and, for ramp goals,
+  the ramp weeks;
+- the form gives the sessions, minutes, training days, the other sport's days, at most one extra
+  focus (added after the goal's presets, within the cap) and the user's prefer / avoid lists;
+- `clamp` fits it to the rules: training days off the other-sport days, the compatibility table,
+  preset conflicts and the cap, required patterns the setup can't do, unknown or ineligible ids.
+  Every change is a note (a translation key with parameters, shown on the plan page).
 
-The RulePlanner then builds every week from the strategy; the model never plans a week.
-`default_strategy(form)` is the strategy of a plan without a goal text: planning with it gives
-exactly today's RulePlanner week (the "Rules" column of compare mode).
+The RulePlanner then builds every week from the strategy. `default_strategy(form)` is the plan
+of the form alone (no goal: old blocks of the removed assistant planner).
 """
 
 import re
@@ -28,17 +23,16 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
+from pydantic import BaseModel, BeforeValidator, ConfigDict
 
 from app.planner.base import InvalidRequest, check_days, default_days
 from app.plans.schema import WEEKDAYS, Weekday
-from app.rules.models import GoalMode, RuleSet
+from app.rules.models import Goal, GoalMode, RuleSet
 from app.validator.emphasis import active_presets, dropped_presets
 
 StrategyMode = Literal["general_fitness", "climbing_complement"]
 Activity = Literal["none", "climbing", "running", "cycling", "team_sport", "other"]
 FinisherChoice = Literal["auto", "always", "never"]
-Source = Literal["text", "options", "adjusted", "edited", "default"]
 # emphasis.yaml preset names (a test checks they match the rules)
 PresetName = Literal[
     "pull_priority",
@@ -55,74 +49,8 @@ PatternName = Literal[
     "shoulder", "calves",
 ]  # fmt: skip
 
-SUMMARY_MAX = 200
-EVIDENCE_MAX = 60  # planner_strategy/3: a short phrase; 40 cut real quotes in the live eval
-MAX_IDS = 3
-MAX_REQUIRED = 3
-FIELDS = (
-    "mode",
-    "sessions_per_week",
-    "max_session_min",
-    "days",
-    "external_activity",
-    "emphasis",
-    "required_patterns",
-    "prefer_exercises",
-    "avoid_exercises",
-    "finisher",
-    "summary",
-)
+MAX_IDS = 3  # the user's prefer / avoid lists
 FORM_FIELDS = ("mode", "sessions_per_week", "max_session_min", "days", "finisher")
-LIST_FIELDS = ("emphasis", "required_patterns", "prefer_exercises", "avoid_exercises")
-EVIDENCE_FIELDS = tuple(f for f in FIELDS if f != "summary")
-DEFAULT_SUMMARY = "Planned from your options."
-FALLBACK_NOTE = "Planned from your options only: the assistant's answer could not be used."
-
-# Plain names for the notes (the review card shows the notes as they are).
-FIELD_NAME = {
-    "mode": "Goal mode",
-    "sessions_per_week": "Sessions per week",
-    "max_session_min": "Session length",
-    "days": "Training days",
-    "external_activity": "Other sport",
-    "emphasis": "Focus",
-    "required_patterns": "Required movements",
-    "prefer_exercises": "Preferred exercises",
-    "avoid_exercises": "Avoided exercises",
-    "finisher": "Finisher",
-}
-PRESET_NAME = {
-    "pull_priority": "Pulling priority",
-    "push_priority": "Pushing priority",
-    "single_leg_priority": "Single-leg priority",
-    "posterior_chain": "Hips and hamstrings",
-    "running_support": "Running support",
-    "shoulder_health": "Shoulder health",
-    "core_priority": "Core priority",
-    "conditioning": "Conditioning",
-}
-PATTERN_NAME = {
-    "squat": "Squat", "hinge": "Hinge", "lunge": "Lunge", "h_push": "Horizontal push",
-    "v_push": "Vertical push", "h_pull": "Horizontal pull", "v_pull": "Vertical pull",
-    "core_ext": "Core (anti-extension)", "core_rot": "Core (anti-rotation)",
-    "shoulder": "Shoulder care", "calves": "Calves",
-}  # fmt: skip
-MODE_NAME = {"general_fitness": "general fitness", "climbing_complement": "climbing complement"}
-
-
-def _first(n: int):
-    """Clamp a list to its first `n` entries (lists are clamped, texts are never cut)."""
-
-    def cut(value: object) -> object:
-        return value[:n] if isinstance(value, list) else value
-
-    return BeforeValidator(cut)
-
-
-def _days(value: object) -> object:
-    if isinstance(value, list):
-        return [v.strip().lower()[:3] if isinstance(v, str) else v for v in value]
-    return value
 
 
 def _old_mode(value: object) -> object:
@@ -130,166 +58,27 @@ def _old_mode(value: object) -> object:
     return "general_fitness" if value == "strength" else value
 
 
-def _old_sources(value: object) -> object:
-    """TASK-013: the `form` source is now `options`."""
-    if isinstance(value, dict):
-        return {k: ("options" if v == "form" else v) for k, v in value.items()}
+# --- notes (translation keys, TASK-014 G) ----------------------------------------------------
+
+
+class Note(BaseModel):
+    """A note on the plan page: `strategy.note.<key>` with parameters (ids, names, days)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    key: str
+    params: dict[str, str] = {}
+
+
+def _old_notes(value: object) -> object:
+    """Strategies before TASK-014 stored English sentences."""
+    if isinstance(value, list):
+        return [{"key": "text", "params": {"text": v}} if isinstance(v, str) else v for v in value]
     return value
 
 
-# --- what the model answers -----------------------------------------------------------------
-
-Quote = Annotated[
-    str | None,
-    Field(description=f"An exact quote from the goal, at most {EVIDENCE_MAX} characters."),
-]
-
-
-class Evidence(BaseModel):
-    """planner_strategy/2: the quote from the goal that supports each filled field."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    mode: Quote = None
-    sessions_per_week: Quote = None
-    max_session_min: Quote = None
-    days: Quote = None
-    external_activity: Quote = None
-    emphasis: Quote = None
-    required_patterns: Quote = None
-    prefer_exercises: Quote = None
-    avoid_exercises: Quote = None
-    finisher: Quote = None
-
-
-class ActivityAnswer(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    type: Activity
-    days: Annotated[list[Weekday] | None, BeforeValidator(_days)] = None
-
-
-class StrategyAnswer(BaseModel):
-    """planner_strategy/2: null / empty = "the text says nothing about it" (the form value is
-    used). `evidence` comes first: the model quotes before it fills a field."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    evidence: Evidence = Evidence()
-    mode: StrategyMode | None = None
-    sessions_per_week: int | None = None
-    max_session_min: int | None = None
-    days: Annotated[list[Weekday] | None, BeforeValidator(_days)] = None
-    external_activity: ActivityAnswer | None = None
-    emphasis: Annotated[list[PresetName], _first(2), Field(json_schema_extra={"maxItems": 2})] = []
-    required_patterns: Annotated[
-        list[PatternName], _first(MAX_REQUIRED), Field(json_schema_extra={"maxItems": 3})
-    ] = []
-    prefer_exercises: Annotated[
-        list[str], _first(MAX_IDS), Field(json_schema_extra={"maxItems": 3})
-    ] = []
-    avoid_exercises: Annotated[
-        list[str], _first(MAX_IDS), Field(json_schema_extra={"maxItems": 3})
-    ] = []
-    finisher: FinisherChoice | None = None
-    summary: str = Field(
-        default="",
-        description=f"One plain sentence, at most {SUMMARY_MAX} characters.",
-    )
-
-
-# --- planner_strategy/3: the quote next to each value ---------------------------------------
-
-Said = Annotated[
-    str, Field(description=f"The exact words of the goal, at most {EVIDENCE_MAX} characters.")
-]
-
-
-class ModeSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: Annotated[StrategyMode, BeforeValidator(_old_mode)]
-
-
-class NumberSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: int
-
-
-class DaysSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: Annotated[list[Weekday], BeforeValidator(_days)]
-
-
-class ActivitySaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    type: Activity
-    days: Annotated[list[Weekday] | None, BeforeValidator(_days)] = None
-
-
-class PresetsSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: Annotated[list[PresetName], _first(2), Field(json_schema_extra={"maxItems": 2})]
-
-
-class PatternsSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: Annotated[
-        list[PatternName], _first(MAX_REQUIRED), Field(json_schema_extra={"maxItems": 3})
-    ]
-
-
-class IdsSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: Annotated[list[str], _first(MAX_IDS), Field(json_schema_extra={"maxItems": 3})]
-
-
-class FinisherSaid(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    quote: Said
-    value: FinisherChoice
-
-
-class ModelAnswer(BaseModel):
-    """What the model answers (planner_strategy/3): null = the goal says nothing about it."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    mode: ModeSaid | None = None
-    sessions_per_week: NumberSaid | None = None
-    max_session_min: NumberSaid | None = None
-    days: DaysSaid | None = None
-    external_activity: ActivitySaid | None = None
-    emphasis: PresetsSaid | None = None
-    required_patterns: PatternsSaid | None = None
-    prefer_exercises: IdsSaid | None = None
-    avoid_exercises: IdsSaid | None = None
-    finisher: FinisherSaid | None = None
-    summary: str = Field(
-        default="",
-        description=f"One plain sentence, at most {SUMMARY_MAX} characters.",
-    )
-
-    def to_answer(self) -> "StrategyAnswer":
-        """The values and their quotes (`evidence`), as `resolve` reads them."""
-        values: dict[str, Any] = {"summary": self.summary}
-        evidence: dict[str, str] = {}
-        for name in EVIDENCE_FIELDS:
-            said = getattr(self, name)
-            if said is None:
-                continue
-            evidence[name] = said.quote
-            if name == "external_activity":
-                values[name] = {"type": said.type, "days": said.days}
-            else:
-                values[name] = said.value
-        return StrategyAnswer.model_validate({**values, "evidence": evidence})
+def note(key: str, **params: str) -> Note:
+    return Note(key=key, params=params)
 
 
 # --- the strategy -----------------------------------------------------------------------------
@@ -302,60 +91,66 @@ class ExternalActivity(BaseModel):
     days: list[Weekday] = []
 
 
-class Conflict(BaseModel):
-    """The text and the form disagree on a field; `use` is the value planned with."""
+class Favour(BaseModel):
+    """A favoured exercise of the goal (goals.yaml): `ladder` plans it on the user's rung."""
 
     model_config = ConfigDict(extra="forbid")
 
-    field: str
-    text: Any
-    form: Any
-    use: Literal["text", "form"] = "text"
+    id: str
+    level: Literal["strong", "normal"] = "normal"
+    ladder: bool = False
+    gate: bool = False  # the target (and harder) only once §8 progression reaches it
 
 
-class Adjustment(BaseModel):
-    """A value changed to fit the rules: the card shows "4 → 3 (the rules allow 2–3)"."""
+class Limit(BaseModel):
+    """At most `max_per_week` items of these ids in the week (a goal's `limited`)."""
 
     model_config = ConfigDict(extra="forbid")
 
-    field: str
-    original: Any
-    value: Any
-    # range: params min / max; days_fit: the days did not fit the sessions or rest days;
-    # days_overlap: moved off the other-sport days; mode_needs_climbing; compatibility: params
-    # id; preset_conflict; equipment: nothing fits the setup
-    reason: Literal[
-        "range",
-        "days_fit",
-        "days_overlap",
-        "mode_needs_climbing",
-        "compatibility",
-        "preset_conflict",
-        "equipment",
-    ]
-    params: dict[str, str] = {}
+    ids: list[str]
+    max_per_week: int
+    group: str | None = None
+
+
+class RampWeek(BaseModel):
+    """A week of the goal's ramp (goals.yaml `ramp`): replaces the §9 break rule."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    sets_factor: float | None = None
+    rir_delta: int = 0
+    finisher: FinisherChoice | None = None
 
 
 class PlanStrategy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    goal_id: str | None = None  # TASK-014; None: a strategy of TASK-012 / 013 or the form only
     mode: Annotated[StrategyMode, BeforeValidator(_old_mode)]
     sessions_per_week: int
     max_session_min: int
     days: list[Weekday]
     external_activity: ExternalActivity = ExternalActivity()
-    emphasis: list[str] = []
+    emphasis: list[str] = []  # the goal's presets, then the extra focus
+    extra_focus: str | None = None
     required_patterns: list[str] = []
+    required_every_session: list[str] = []
     prefer_exercises: list[str] = []
     avoid_exercises: list[str] = []
+    favoured: list[Favour] = []
+    excluded_exercises: list[str] = []
+    limits: list[Limit] = []
+    difficulty_offset: int = 0
     finisher: FinisherChoice = "auto"
-    summary: str = DEFAULT_SUMMARY
-    sources: Annotated[dict[str, Source], BeforeValidator(_old_sources)] = {}
-    conflicts: list[Conflict] = []
-    adjustments: list[Adjustment] = []
-    evidence: dict[str, str] = {}  # the valid quotes, by field
-    notes: list[str] = []  # dropped ids and fields, compatibility, relaxation (shown on top)
-    fallback: bool = False  # the model's answer could not be used
+    ramp: list[RampWeek] = []
+    summary: str = ""
+    notes: Annotated[list[Note], BeforeValidator(_old_notes)] = []
+    fallback: bool = False
+    # TASK-012 / 013 strategies (review card): kept so old blocks and plans still load
+    sources: dict[str, str] = {}
+    conflicts: list[dict[str, Any]] = []
+    adjustments: list[dict[str, Any]] = []
+    evidence: dict[str, str] = {}
 
     def goal_mode(self) -> GoalMode:
         if self.mode == "climbing_complement":
@@ -364,12 +159,13 @@ class PlanStrategy(BaseModel):
 
     def line(self) -> dict[str, Any]:
         """The block page's strategy line (translated by the client)."""
-        return {"emphasis": list(self.emphasis), "required": list(self.required_patterns)}
+        return {"goal": self.goal_id, "emphasis": list(self.emphasis),
+                "required": list(self.required_patterns)}  # fmt: skip
 
 
 @dataclass(frozen=True)
 class FormValues:
-    """What the form shows: request options with the profile defaults applied. `given` lists
+    """What the Plan sheet shows (the request with the profile defaults applied). `given` lists
     the fields the user set for this request (the others come from the profile)."""
 
     goal_mode: str
@@ -378,6 +174,11 @@ class FormValues:
     days: tuple[str, ...]
     finisher: str  # profile: auto / always / off
     given: frozenset[str] = frozenset()
+    goal_id: str | None = None
+    other_sport_days: tuple[str, ...] = ()
+    extra_focus: str | None = None
+    prefer: tuple[str, ...] = ()
+    avoid: tuple[str, ...] = ()
 
     def value(self, name: str) -> Any:
         return {
@@ -397,8 +198,8 @@ def choice_to_profile(choice: str) -> str:
     return {"never": "off", "always": "always"}.get(choice, "auto")
 
 
-def default_strategy(form: FormValues, note: str | None = None) -> PlanStrategy:
-    """Today's behaviour: the form only, no emphasis, no preferences."""
+def default_strategy(form: FormValues, notes: list[Note] | None = None) -> PlanStrategy:
+    """The form only: no goal, no emphasis, no preferences."""
     climbing = form.goal_mode == GoalMode.climbing_complement.value
     return PlanStrategy(
         mode=form.goal_mode,  # type: ignore[arg-type]
@@ -407,249 +208,174 @@ def default_strategy(form: FormValues, note: str | None = None) -> PlanStrategy:
         days=list(form.days),  # type: ignore[arg-type]
         external_activity=ExternalActivity(type="climbing" if climbing else "none"),
         finisher=profile_to_choice(form.finisher),
-        summary=DEFAULT_SUMMARY,
-        sources={f: ("options" if f in FORM_FIELDS else "default") for f in FIELDS},
-        notes=[note] if note else [],
-        fallback=note is not None,
+        notes=list(notes or []),
     )
 
 
-# --- evidence -------------------------------------------------------------------------------
-
-_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "_": " "})
-_EDGE = " \t.,;:!?\"'()"
-
-
-def normalize(text: str) -> str:
-    """Case, whitespace, curly quotes, underscores ("climbing_complement" quotes "climbing
-    complement") and Unicode forms ignored."""
-    t = unicodedata.normalize("NFKC", text).translate(_QUOTES).lower()
-    return re.sub(r"\s+", " ", t).strip()
-
-
-def quote_ok(quote: str | None, goal: str) -> bool:
-    """An exact quote from the goal of at most `EVIDENCE_MAX` characters."""
-    if not quote:
-        return False
-    q = normalize(quote).strip(_EDGE)
-    return bool(q) and len(q) <= EVIDENCE_MAX and q in normalize(goal)
-
-
-# --- resolving ------------------------------------------------------------------------------
+# --- building from a goal ---------------------------------------------------------------------
 
 
 @dataclass
 class Checks:
-    """What `resolve` needs from the app: the rules, which exercise ids exist and are eligible
-    for this user, their names, which patterns have an eligible exercise, and the summary text
-    check (with the names it may use)."""
+    """What `clamp` needs from the app: the rules, which exercise ids exist and are eligible
+    for this user, their names, and which patterns have an eligible exercise."""
 
     rules: RuleSet
     known: Callable[[str], bool]
     eligible: Callable[[str], bool]
     pattern_ok: Callable[[str], bool]
-    text_problem: Callable[[str, set[str]], str | None] = lambda _t, _n: None
     name: Callable[[str], str] = lambda i: i
     notes: list[str] = field(default_factory=list)
 
 
-def resolve(answer: StrategyAnswer, form: FormValues, checks: Checks, goal: str) -> PlanStrategy:
-    """The model's answer → a clamped strategy with evidence, sources and conflicts."""
-    quotes = {f: q.strip() for f, q in answer.evidence.model_dump().items()
-              if quote_ok(q, goal)}  # fmt: skip
-    notes: list[str] = []
+def goal_of(rules: RuleSet, goal_id: str | None) -> Goal:
+    """The goal profile (unknown or missing: the default goal)."""
+    return rules.goals.get(goal_id) or rules.goals.get(rules.goals.default_goal)  # type: ignore[return-value]
 
-    def supported(name: str) -> bool:
-        if name in quotes:
-            return True
-        notes.append(f"{FIELD_NAME[name]} not taken from your goal: no matching quote "
-                     "supports it; your options are used.")  # fmt: skip
-        return False
 
-    raw: dict[str, Any] = {
-        "mode": answer.mode,
-        "sessions_per_week": answer.sessions_per_week,
-        "max_session_min": answer.max_session_min,
-        "days": answer.days or None,
-        "finisher": answer.finisher,
-    }
-    sources: dict[str, Source] = {}
-    values: dict[str, Any] = {}
-    conflicts: list[Conflict] = []
-    used: dict[str, str] = {}
-    for name in FORM_FIELDS:
-        text = raw[name]
-        if text is None or not supported(name):
-            values[name] = form.value(name)
-            sources[name] = "options"
-            continue
-        used[name] = quotes[name]
-        values[name] = text
-        if text == form.value(name):
-            sources[name] = "options"  # "matches your options"
+def goal_presets(rules: RuleSet, strategy: PlanStrategy | dict | None) -> list[str]:
+    """The presets the strategy's goal brings (relaxation never drops them)."""
+    goal_id = (
+        strategy.get("goal_id")
+        if isinstance(strategy, dict)
+        else getattr(strategy, "goal_id", None)
+    )
+    goal = rules.goals.get(goal_id) if goal_id else None
+    return list(goal.presets) if goal else []
+
+
+def strategy_for_goal(form: FormValues, checks: Checks) -> PlanStrategy:
+    """The goal profile + the form → the strategy (clamped)."""
+    rules = checks.rules
+    goal = goal_of(rules, form.goal_id)
+    notes: list[Note] = []
+    emphasis = list(goal.presets)
+    extra = form.extra_focus or None
+    if extra and extra not in emphasis:
+        if len(emphasis) >= rules.emphasis.max_presets:
+            notes.append(note("extra_focus_full", preset=extra))
         else:
-            sources[name] = "text"
-            conflicts.append(Conflict(field=name, text=text, form=form.value(name)))
-    act = answer.external_activity
-    if act is not None and act.type != "none" and supported("external_activity"):
-        used["external_activity"] = quotes["external_activity"]
-        values["external_activity"] = ExternalActivity(type=act.type, days=list(act.days or []))
-        sources["external_activity"] = "text"
-    else:
-        values["external_activity"] = ExternalActivity()
-        sources["external_activity"] = "default"
-    for name in LIST_FIELDS:
-        given = list(getattr(answer, name))
-        if given and supported(name):
-            used[name] = quotes[name]
-            values[name] = given
-            sources[name] = "text"
-        else:
-            values[name] = []
-            sources[name] = "default"
-    values["summary"] = answer.summary.strip()
-    sources["summary"] = "text"
-    strategy = PlanStrategy(**values, sources=sources, conflicts=conflicts, evidence=used,
-                            notes=notes)  # fmt: skip
+            emphasis.append(extra)
+    sport = goal.other_sport
+    activity = ExternalActivity(
+        type=sport.type,
+        days=list(form.other_sport_days) if sport.ask_days else [],  # type: ignore[arg-type]
+    )
+    groups = rules.goals.groups
+    excluded = sorted(set(goal.excluded.ids) | rules.goals.group_ids(goal.excluded.groups))
+    limits = [
+        Limit(ids=sorted(set(lim.ids) | set(groups.get(lim.group or "", ()))),
+              max_per_week=lim.max_per_week, group=lim.group)
+        for lim in goal.limited
+    ]  # fmt: skip
+    favoured = [Favour(id=f.id, level=f.level, ladder=f.ladder, gate=f.gate) for f in goal.favoured
+                if checks.known(f.id) and (f.ladder or checks.eligible(f.id))]  # fmt: skip
+    finisher = goal.finisher if goal.finisher != "auto" else profile_to_choice(form.finisher)
+    strategy = PlanStrategy(
+        goal_id=goal.id,
+        mode=goal.mode.value,  # type: ignore[arg-type]
+        sessions_per_week=form.sessions_per_week,
+        max_session_min=form.max_session_min,
+        days=list(form.days),  # type: ignore[arg-type]
+        external_activity=activity,
+        emphasis=emphasis,
+        extra_focus=extra,
+        required_patterns=[p.value for p in goal.required_patterns],
+        required_every_session=[p.value for p in goal.required_every_session],
+        prefer_exercises=list(form.prefer),
+        avoid_exercises=list(form.avoid),
+        favoured=favoured,
+        excluded_exercises=excluded,
+        limits=limits,
+        difficulty_offset=goal.difficulty_offset,
+        finisher=finisher,  # type: ignore[arg-type]
+        ramp=[
+            RampWeek(sets_factor=w.sets_factor, rir_delta=w.rir_delta or 0, finisher=w.finisher)
+            for w in goal.block
+        ]
+        if goal.ramp
+        else [],  # fmt: skip
+        notes=notes,
+    )
     return clamp(strategy, form, checks)
 
 
-def apply_choices(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrategy:
-    """The review card: a conflict switched to `form` takes the form value; fields the user
-    edited keep the user's value. Re-clamped, so a strategy sent back by the client is always
-    checked again (an edited value may be adjusted again)."""
-    data = strategy.model_dump()
-    adjusted = {a.field for a in strategy.adjustments}
-    drop: set[str] = set()
-    for c in strategy.conflicts:
-        if data["sources"].get(c.field) == "edited":
-            continue
-        if c.use == "form":
-            data[c.field] = c.form
-            data["sources"][c.field] = "options"
-            drop.add(c.field)
-        else:
-            data[c.field] = c.text
-            data["sources"][c.field] = "adjusted" if c.field in adjusted else "text"
-    drop |= {f for f, s in data["sources"].items() if s == "edited"}
-    data["adjustments"] = [a for a in data["adjustments"] if a["field"] not in drop]
-    return clamp(PlanStrategy(**data), form, checks)
-
-
 def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrategy:
+    """Fit the strategy to the rules; every change is a note."""
     rules = checks.rules
     s = strategy.model_copy(deep=True)
     notes = list(s.notes)
 
-    def note(text: str) -> None:
-        if text not in notes:
-            notes.append(text)
-
-    def adjust(name: str, original: Any, value: Any, reason: str, **params: str) -> None:
-        s.sources[name] = "adjusted"
-        s.adjustments = [a for a in s.adjustments if a.field != name] + [
-            Adjustment(field=name, original=original, value=value, reason=reason, params=params)
-        ]  # type: ignore[arg-type]
-        for c in s.conflicts:  # a conflict offers the adjusted value, not the original
-            if c.field == name:
-                c.text = value
+    def add(n: Note) -> None:
+        if n not in notes:
+            notes.append(n)
 
     inputs = rules.rule_set.inputs
     lo, hi = inputs.sessions_per_week.min, inputs.sessions_per_week.max
     spw = min(max(s.sessions_per_week, lo), hi)
     if spw != s.sessions_per_week:
-        adjust("sessions_per_week", s.sessions_per_week, spw, "range", min=str(lo), max=str(hi))
+        add(note("range", field="sessions_per_week", value=str(s.sessions_per_week),
+                 min=str(lo), max=str(hi)))  # fmt: skip
     s.sessions_per_week = spw
     lo, hi = inputs.max_session_min.min, inputs.max_session_min.max
     minutes = min(max(s.max_session_min, lo), hi)
     if minutes != s.max_session_min:
-        adjust("max_session_min", s.max_session_min, minutes, "range", min=str(lo), max=str(hi))
+        add(note("range", field="max_session_min", value=str(s.max_session_min),
+                 min=str(lo), max=str(hi)))  # fmt: skip
     s.max_session_min = minutes
     # other sport: days in week order; climbing complement needs climbing (§17)
     act = s.external_activity
     act.days = sorted(set(act.days), key=WEEKDAYS.index) if act.type != "none" else []
     if s.mode == "climbing_complement" and act.type == "none":
         act.type = "climbing"  # the mode says the user climbs; no days known
-        s.sources["external_activity"] = "text" if s.sources.get("mode") == "text" else "options"
     if s.mode == "climbing_complement" and act.type != "climbing":
-        adjust("mode", s.mode, "general_fitness", "mode_needs_climbing")
         s.mode = "general_fitness"
-    # days: not on other-sport days, fitting the sessions and the spacing rules; else the
-    # form's (off the sport days), else the defaults
+    # training days: not on other-sport days, fitting the sessions and the spacing rules
     asked = list(s.days)
-    sport = set(act.days)
-    days, why = _fit_days(rules, spw, asked, sport, form)
+    days, why = _fit_days(rules, spw, asked, set(act.days), form)
     if days != sorted(asked, key=lambda d: WEEKDAYS.index(d) if d in WEEKDAYS else 9):
-        adjust("days", asked, days, why)
+        add(note(why, days=",".join(days), asked=",".join(asked)))
     s.days = days  # type: ignore[assignment]
-    # compatibility (emphasis.yaml, 0.3.1): parts that can't work in this mode are dropped
+    # compatibility (emphasis.yaml): parts that can't work in this mode are dropped
     mode = s.goal_mode()
     for c in rules.emphasis.compatibility:
         if not c.applies(mode, s.emphasis):
             continue
-        where = MODE_NAME.get(c.mode.value, c.mode.value) if c.mode else "this plan"
-        gone = [p for p in s.emphasis if p in c.drop_presets]
-        if gone:
-            for p in gone:
-                note(f"{PRESET_NAME.get(p, p)} removed: it doesn't fit {where}.")
-            kept = [p for p in s.emphasis if p not in gone]
-            adjust("emphasis", list(s.emphasis), kept, "compatibility", id=c.id)
-            s.emphasis = kept
+        for p in [p for p in s.emphasis if p in c.drop_presets]:
+            add(note("preset_incompatible", preset=p, mode=mode.value))
+        s.emphasis = [p for p in s.emphasis if p not in c.drop_presets]
         drop = {p.value for p in c.drop_required}
-        gone = [p for p in s.required_patterns if p in drop]
-        if gone:
-            for p in gone:
-                note(f"{PATTERN_NAME.get(p, p)} as a required movement removed: "
-                     f"it doesn't fit {where}.")  # fmt: skip
-            kept = [p for p in s.required_patterns if p not in drop]
-            adjust("required_patterns", list(s.required_patterns), kept, "compatibility", id=c.id)
-            s.required_patterns = kept
-    # presets: known, conflicts dropped (first wins), at most max_presets
-    known_presets = [p for p in s.emphasis if p in rules.emphasis.presets]
+        for p in [p for p in s.required_patterns if p in drop]:
+            add(note("required_incompatible", pattern=p, mode=mode.value))
+        s.required_patterns = [p for p in s.required_patterns if p not in drop]
+    # presets: known, conflicts dropped (the goal's first), at most max_presets
     for p in s.emphasis:
         if p not in rules.emphasis.presets:
-            note(f"Unknown focus {p!r} dropped.")
-    for p in dropped_presets(rules, known_presets):
-        note(f"{PRESET_NAME.get(p, p)} dropped: it conflicts with an earlier focus "
-             "or there are too many.")  # fmt: skip
-    kept = [n for n, _ in active_presets(rules, known_presets)]
-    if kept != s.emphasis:
-        adjust("emphasis", list(s.emphasis), kept, "preset_conflict")
-    s.emphasis = kept
+            add(note("preset_unknown", preset=p))
+    known = [p for p in s.emphasis if p in rules.emphasis.presets]
+    for p in dropped_presets(rules, known):
+        add(note("preset_conflict", preset=p))
+    s.emphasis = [n for n, _ in active_presets(rules, known)]
+    if s.extra_focus and s.extra_focus not in s.emphasis:
+        s.extra_focus = None
     # required patterns: known and possible with the equipment
-    req: list[str] = []
-    for p in s.required_patterns:
-        if p == "conditioning" or p in req:
-            continue
-        if not checks.pattern_ok(p):
-            note(f"{PATTERN_NAME.get(p, p)} as a required movement dropped: "
-                 "no exercise fits your setup.")  # fmt: skip
-            continue
-        req.append(p)
-    req = req[:MAX_REQUIRED]
-    if req != s.required_patterns:
-        adjust("required_patterns", list(s.required_patterns), req, "equipment")
-    s.required_patterns = req
-    # exercise ids: unknown or ineligible are dropped; avoid wins over prefer
+    for name in ("required_patterns", "required_every_session"):
+        req: list[str] = []
+        for p in getattr(s, name):
+            if p == "conditioning" or p in req:
+                continue
+            if not checks.pattern_ok(p):
+                add(note("required_no_equipment", pattern=p))
+                continue
+            req.append(p)
+        setattr(s, name, req)
+    # the user's exercise ids: unknown or ineligible are dropped; avoid wins over prefer
     for name in ("avoid_exercises", "prefer_exercises"):
-        before = list(getattr(s, name))
-        ids = _ids(before, checks, name.split("_")[0], note)
+        ids = _ids(list(getattr(s, name)), checks, name.split("_")[0], add)
         if name == "prefer_exercises":
             ids = [i for i in ids if i not in s.avoid_exercises]
-        if ids != before:
-            adjust(name, before, ids, "equipment")
         setattr(s, name, ids)
-    # summary: one sentence that passes the text checks (it may name the preferred exercises)
-    if s.summary and not s.fallback:
-        problem = _summary_problem(s.summary, checks, {checks.name(i) for i in s.prefer_exercises})
-        if problem:
-            note(f"Summary replaced ({problem}).")
-            s.summary = ""
-    if not s.summary:
-        s.summary = DEFAULT_SUMMARY if not s.emphasis else "A plan built around your focus."
-        s.sources["summary"] = "default"
-    # conflicts that no longer differ after clamping are dropped
-    s.conflicts = [c for c in s.conflicts if c.text != c.form]
+    s.favoured = [f for f in s.favoured if f.id not in s.avoid_exercises]
     s.notes = notes
     return s
 
@@ -683,28 +409,18 @@ def _fit_days(
     return list(default_days(rules, spw)), why
 
 
-def _ids(ids: list[str], checks: Checks, what: str, note) -> list[str]:
+def _ids(ids: list[str], checks: Checks, what: str, add) -> list[str]:
     out: list[str] = []
     for i in ids:
         if i in out:
             continue
         if not checks.known(i):
-            note(f"Unknown exercise {i!r} dropped from {what}.")
+            add(note("exercise_unknown", exercise=i, list=what))
         elif not checks.eligible(i):
-            note(f"{checks.name(i)} dropped from {what}: it does not fit your setup or level.")
+            add(note("exercise_ineligible", exercise=checks.name(i), list=what))
         else:
             out.append(i)
     return out[:MAX_IDS]
-
-
-def _summary_problem(text: str, checks: Checks, names: set[str]) -> str | None:
-    t = text.strip()
-    if len(t) > SUMMARY_MAX:
-        return f"too long ({len(t)} characters)"
-    sentences = [x for x in t.replace("!", ".").replace("?", ".").split(".") if x.strip()]
-    if len(sentences) > 1:
-        return "more than one sentence"
-    return checks.text_problem(t, names)
 
 
 def strategy_options(strategy: PlanStrategy) -> dict[str, Any]:
@@ -717,33 +433,68 @@ def strategy_options(strategy: PlanStrategy) -> dict[str, Any]:
     }
 
 
-# --- relaxation (TASK-013, B2) ------------------------------------------------------------------
+# --- relaxation (TASK-013 B2; TASK-014: never the goal's own) -----------------------------------
 
 
-def relaxations(strategy: PlanStrategy, form: FormValues):
-    """The strategy, then ever simpler ones when a week can't be planned: (strategy, step)."""
+def relaxations(strategy: PlanStrategy, form: FormValues, rules: RuleSet | None = None):
+    """The strategy, then ever simpler ones when a week can't be planned: (strategy, step).
+    First what the user added (the extra focus, preferred exercises), then — only as a last
+    resort, noted and never expected (the goal sweep checks it) — the goal's own parts."""
     s = strategy
-    for p in reversed(strategy.required_patterns):
-        s = s.model_copy(deep=True, update={
-            "required_patterns": [x for x in s.required_patterns if x != p],
-            "notes": [*s.notes, f"{PATTERN_NAME.get(p, p)} as a required movement dropped: "
-                                "this week could not fit it."],
-        })  # fmt: skip
-        yield s, "required_patterns"
-    for p in reversed(strategy.emphasis):
+    own = set(goal_presets(rules, strategy)) if rules is not None else set()
+    if strategy.extra_focus and strategy.extra_focus in strategy.emphasis:
+        p = strategy.extra_focus
         s = s.model_copy(deep=True, update={
             "emphasis": [x for x in s.emphasis if x != p],
-            "notes": [*s.notes, f"{PRESET_NAME.get(p, p)} dropped: this week could not "
-                                "be planned with it."],
+            "extra_focus": None,
+            "notes": [*s.notes, note("relax_preset", preset=p)],
         })  # fmt: skip
-        yield s, f"preset:{p}"
+        yield s, f"extra:{p}"
     if strategy.prefer_exercises:
         s = s.model_copy(deep=True, update={
             "prefer_exercises": [],
-            "notes": [*s.notes, "Preferred exercises are no longer favoured: this week could "
-                                "not be planned with them."],
+            "notes": [*s.notes, note("relax_prefer")],
         })  # fmt: skip
         yield s, "prefer"
-    note = "Planned from your options only: this week could not be planned with the strategy."
+    # last resort: the goal's own parts (TASK-013 order), then the form only
+    for p in reversed(list(s.required_patterns)):
+        s = s.model_copy(deep=True, update={
+            "required_patterns": [x for x in s.required_patterns if x != p],
+            "notes": [*s.notes, note("relax_required", pattern=p)],
+        })  # fmt: skip
+        yield s, f"goal_required:{p}"
+    for p in reversed(list(s.emphasis)):
+        s = s.model_copy(deep=True, update={
+            "emphasis": [x for x in s.emphasis if x != p],
+            "notes": [*s.notes, note("relax_goal_preset" if p in own else "relax_preset",
+                                     preset=p)],
+        })  # fmt: skip
+        yield s, f"goal_preset:{p}"
     base = default_strategy(form)
-    yield base.model_copy(update={"notes": [*strategy.notes, note]}), "default"
+    yield (
+        base.model_copy(
+            update={"goal_id": strategy.goal_id, "notes": [*strategy.notes, note("relax_default")]}
+        ),
+        "default",
+    )
+
+
+# --- quotes (the goal suggestion, goal_suggest/1) -------------------------------------------
+
+_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "_": " "})
+_EDGE = " \t.,;:!?\"'()"
+EVIDENCE_MAX = 60
+
+
+def normalize(text: str) -> str:
+    """Case, whitespace, curly quotes, underscores and Unicode forms ignored."""
+    t = unicodedata.normalize("NFKC", text).translate(_QUOTES).lower()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def quote_ok(quote: str | None, goal: str) -> bool:
+    """An exact quote from the goal text of at most `EVIDENCE_MAX` characters."""
+    if not quote:
+        return False
+    q = normalize(quote).strip(_EDGE)
+    return bool(q) and len(q) <= EVIDENCE_MAX and q in normalize(goal)

@@ -115,7 +115,7 @@ class PlanItemRow(Base):
 
 BLOCK_STATUSES = ("active", "completed", "archived")
 JOB_KINDS = ("block_start", "block_next_week", "compare")
-JOB_STATUSES = ("queued", "running", "done", "failed")
+JOB_STATUSES = ("queued", "running", "done", "failed", "stopped")
 
 
 class PlanBlock(Base):
@@ -139,6 +139,8 @@ class PlanBlock(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
     # strategist blocks (TASK-012): the confirmed PlanStrategy; edits apply to later weeks
     strategy: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
+    # TASK-014: the block's goal (None: an old block, continued as General fitness)
+    goal_id: Mapped[str | None] = mapped_column(String(40), default=None)
 
 
 class PlannerJob(Base):
@@ -171,7 +173,7 @@ class PlannerJob(Base):
 
 
 class PlannerRating(Base):
-    """The owner's rating of a compare run (rule vs. llm draft)."""
+    """The owner's rating of a compare run (TASK-011 / 012) or of a goal tester week (TASK-014)."""
 
     __tablename__ = "planner_ratings"
 
@@ -190,5 +192,9 @@ class PlannerRating(Base):
     strategist_plan_id: Mapped[int | None] = mapped_column(Integer)  # TASK-012
     strategist_rating: Mapped[int | None] = mapped_column(Integer)
     strategy: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
+    # TASK-014: the goal tester's rating, one per goal (preferred = "goal_test")
+    goal_id: Mapped[str | None] = mapped_column(String(40), default=None)
+    plan_id: Mapped[int | None] = mapped_column(Integer, default=None)
+    rating: Mapped[int | None] = mapped_column(Integer, default=None)
     note: Mapped[str | None] = mapped_column(String(1000))
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)

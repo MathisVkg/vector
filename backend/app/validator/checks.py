@@ -134,7 +134,8 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     """Every template slot has an item, or its removal is logged with an allowed reason."""
     out = []
     layout = plan_layout(plan, ctx.rules, ctx.goal_mode)  # strategist plans (TASK-012)
-    templates = layout.templates if layout else ctx.rules.templates.resolved(ctx.goal_mode)
+    short = ctx.rules.session.is_short(ctx.max_session_min)
+    templates = layout.templates if layout else ctx.rules.templates.resolved(ctx.goal_mode, short)
     fill_code = ctx.rules.session.time_fill.reason_code
     removable = _time_budget_removable(ctx)
     for s in plan.sessions:
@@ -199,6 +200,10 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                     Violation("slot", s.order, slot.id,
                               "only strategist plans leave a slot out for a climbing day")
                 )  # fmt: skip
+            elif r.reason == "volume_limit" and slot.role.value != "accessory":
+                out.append(  # 0.4.0: the §6 cap drops an accessory instead of a one-set item
+                    Violation("slot", s.order, slot.id, "the volume cap only drops accessories")
+                )
             elif r.reason == "item_cap" and slot.role.value != "accessory":
                 out.append(
                     Violation("slot", s.order, slot.id, "the item cap only drops accessories")
@@ -209,6 +214,7 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 "emphasis_balance",
                 "climbing_recovery",
                 "item_cap",
+                "volume_limit",
             ):
                 out.append(Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}"))
     return out
@@ -246,13 +252,25 @@ def check_strategy(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     for p in st.get("required_patterns", []):
         if p not in patterns:
             out.append(Violation("strategy", None, None, f"required pattern {p} is missing"))
-    avoid = set(st.get("avoid_exercises", []))
+    avoid = set(st.get("avoid_exercises", [])) | set(st.get("excluded_exercises", []))
     for s in plan.sessions:
         for it in s.items:
             if it.exercise_id in avoid:
                 out.append(
                     Violation("strategy", s.order, it.slot_id, f"{it.exercise_id} is avoided")
                 )
+    # 0.4.0 goal profiles: patterns in every session, weekly limits
+    for p in st.get("required_every_session", []):
+        for s in plan.sessions:
+            if not any(p in (it.pattern, it.slot_pattern) for it in s.items):
+                out.append(Violation("strategy", s.order, None, f"{p} is required every session"))
+    for lim in st.get("limits", []):
+        ids = set(lim.get("ids", []))
+        count = sum(1 for s in plan.sessions for it in s.items if it.exercise_id in ids)
+        if count > lim.get("max_per_week", 0):
+            out.append(Violation("strategy", None, None,
+                                 f"{count} items of {lim.get('group') or sorted(ids)} "
+                                 f"> {lim.get('max_per_week')} a week"))  # fmt: skip
     warned = {
         (w.params.get("preset"), w.params.get("rule"))
         for w in plan.warnings
@@ -275,7 +293,7 @@ def _time_budget_removable(ctx: RuleContext):
     steps = [
         s
         for s in ctx.rules.session.reduction_order
-        if s.action == "remove" and ctx.goal_mode not in s.not_in_modes
+        if s.action in ("remove", "remove_one") and ctx.goal_mode not in s.not_in_modes
     ]
 
     def removable(slot) -> bool:
@@ -296,7 +314,7 @@ def check_session_time(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     out = []
     budget = ctx.max_session_min * 60
     for s in plan.sessions:
-        seconds = session_seconds(s.items, ctx.catalogue, ctx.rules)
+        seconds = session_seconds(s.items, ctx.catalogue, ctx.rules, ctx.max_session_min)
         if seconds > budget:
             out.append(
                 Violation(

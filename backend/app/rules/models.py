@@ -233,14 +233,22 @@ class ClimbingModifications(Frozen):
     optional_accessories: tuple[OptionalAccessory, ...] = ()
 
 
+class ShortTemplates(Frozen):
+    """0.4.0 (§3.4): the slots each session keeps when it is short, per goal mode."""
+
+    keep: dict[GoalMode, dict[str, tuple[str, ...]]]
+
+
 class TemplatesFile(Frozen):
     version: str
     sessions: dict[str, SessionTemplate]
     weekly_layouts: dict[StrictInt, WeeklyLayout]
     climbing_complement: ClimbingModifications
+    short_sessions: ShortTemplates | None = None
 
-    def resolved(self, mode: GoalMode) -> dict[str, tuple[Slot, ...]]:
-        """Sessions for a goal mode, with the §3.3 modifications applied.
+    def resolved(self, mode: GoalMode, short: bool = False) -> dict[str, tuple[Slot, ...]]:
+        """Sessions for a goal mode, with the §3.3 modifications applied; `short`: the short
+        variants (0.4.0).
 
         Assumes the references were checked (see `checks.py`).
         """
@@ -262,6 +270,12 @@ class TemplatesFile(Frozen):
                     ids = [s.id for s in slots]
                     if added.after in ids:
                         slots.insert(ids.index(added.after) + 1, added.slot)
+        if short and self.short_sessions is not None:
+            keep = self.short_sessions.keep.get(mode, {})
+            sessions = {
+                name: [s for s in slots if s.id in keep[name]] if name in keep else slots
+                for name, slots in sessions.items()
+            }
         return {name: tuple(slots) for name, slots in sessions.items()}
 
 
@@ -289,11 +303,13 @@ class Budget(Frozen):
 
 class ReductionStep(Frozen):
     step: StrictInt = Field(ge=1)
-    action: Literal["remove", "rest_to_min", "sets_delta", "reject"]
+    action: Literal["remove", "remove_one", "rest_to_min", "sets_delta", "reject"]
     role: Role | None = None
     pattern: Pattern | None = None
     delta: StrictInt | None = None
     not_in_modes: tuple[GoalMode, ...] = ()
+    only_short: bool = False  # 0.4.0: a step of short sessions only (session.yaml short_sessions)
+    min_sets: StrictInt | None = Field(default=None, ge=1)  # 0.4.0: sets_delta never below this
     message_key: str | None = None
     reason_code: str | None = None
 
@@ -367,6 +383,14 @@ class TimeFill(Frozen):
         return self
 
 
+class ShortSessions(Frozen):
+    """§4 (0.4.0): sessions of at most `max_session_min` minutes use the short template
+    variants (templates.yaml) and this warm-up (seconds)."""
+
+    max_session_min: StrictInt = Field(gt=0)
+    warmup: StrictInt = Field(gt=0)
+
+
 class SessionFile(Frozen):
     version: str
     units: SecondsUnits
@@ -378,6 +402,13 @@ class SessionFile(Frozen):
     max_items_per_session: StrictInt = Field(ge=1)  # 0.3.1: finisher included
     finisher: Finisher
     time_fill: TimeFill
+    short_sessions: ShortSessions | None = None
+
+    def is_short(self, max_session_min: int | None) -> bool:
+        s = self.short_sessions
+        return (
+            s is not None and max_session_min is not None and max_session_min <= s.max_session_min
+        )
 
 
 # --- dosing.yaml (§5) -------------------------------------------------------
@@ -927,6 +958,7 @@ class Balance(Frozen):
     numerator: tuple[str, ...] = Field(min_length=1)
     denominator: tuple[str, ...] = Field(min_length=1)
     min: float = Field(gt=0)
+    roles: tuple[Literal["main", "secondary", "accessory"], ...] = ()  # 0.4.0: empty = all
 
 
 class PresetSlotChange(Frozen):
@@ -990,10 +1022,89 @@ class EmphasisFile(Frozen):
     # rung up to the preferred one with at most this difficulty (the target is noted)
     ladder_start_difficulty: dict[Level, StrictInt] = {}
     ladder_reason_code: Name | None = None
+    trim_reason_code: Name = "emphasis_trim"  # 0.4.0: a main one set below its range
     week_levels: dict[Literal["low", "normal", "high"], WeekLevel]
     week_focus: WeekFocusRule | None = None
     presets: dict[Name, Preset] = Field(min_length=1)
     compatibility: tuple[Compatibility, ...] = ()
+
+
+# --- goals.yaml (§18, 0.4.0) -------------------------------------------------
+
+
+class Favoured(Frozen):
+    id: Name
+    level: Literal["strong", "normal"] = "normal"
+    ladder: bool = False  # planned on the user's rung of its ladder
+    gate: bool = False  # the id (and harder) only once §8 progression reaches it
+
+
+class Excluded(Frozen):
+    ids: tuple[Name, ...] = ()
+    groups: tuple[Name, ...] = ()
+
+
+class Limit(Frozen):
+    group: Name | None = None
+    ids: tuple[Name, ...] = ()
+    max_per_week: StrictInt = Field(ge=0)
+
+    @model_validator(mode="after")
+    def _names_something(self) -> "Limit":
+        if (self.group is None) == (not self.ids):
+            raise ValueError("a limit names a group or ids (one of them)")
+        return self
+
+
+class OtherSport(Frozen):
+    type: Literal["none", "climbing", "running"] = "none"
+    ask_days: bool = False
+    required: bool = False
+
+
+class GoalWeek(Frozen):
+    volume_level: Literal["low", "normal", "high"] = "normal"
+    preset: str | None = None
+    sets_factor: float | None = Field(default=None, gt=0, le=1)
+    rir_delta: StrictInt | None = Field(default=None, ge=0)
+    finisher: Literal["auto", "never", "always"] | None = None
+
+
+class Goal(Frozen):
+    id: Name
+    label_key: str
+    description_key: str
+    model_hint: str = ""  # English, for the goal suggestion prompt only (never shown)
+    group: Literal["general", "sport", "skill"]
+    mode: GoalMode
+    presets: tuple[str, ...] = ()
+    required_patterns: tuple[Pattern, ...] = ()
+    required_every_session: tuple[Pattern, ...] = ()
+    favoured: tuple[Favoured, ...] = ()
+    excluded: Excluded = Excluded()
+    limited: tuple[Limit, ...] = ()
+    difficulty_offset: StrictInt = Field(default=0, ge=-2, le=0)
+    finisher: Literal["auto", "never", "always"] = "auto"
+    other_sport: OtherSport = OtherSport()
+    block: tuple[GoalWeek, ...] = Field(min_length=4, max_length=4)
+    ramp: bool = False
+
+
+class GoalsFile(Frozen):
+    version: str
+    default_goal: Name
+    from_goal_mode: dict[GoalMode, Name]
+    favour_weights: dict[Literal["strong", "normal"], float]
+    reason_code: Name
+    ramp_reason_code: Name
+    groups: dict[Name, tuple[Name, ...]] = {}
+    goals: tuple[Goal, ...] = Field(min_length=1)
+
+    def get(self, goal_id: str | None) -> Goal | None:
+        return next((g for g in self.goals if g.id == goal_id), None)
+
+    def group_ids(self, names) -> set[str]:
+        return {i for n in names for i in self.groups.get(n, ())}
 
 
 # --- RuleSet ----------------------------------------------------------------
@@ -1017,3 +1128,4 @@ class RuleSet(Frozen):
     selection: SelectionFile
     reason_codes: ReasonCodesFile
     emphasis: EmphasisFile
+    goals: GoalsFile

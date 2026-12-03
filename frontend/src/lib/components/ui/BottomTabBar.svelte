@@ -1,19 +1,25 @@
 <script lang="ts">
-	// Phone tab bar (< 800 px): Today · Plan · Exercises · Profile, icons + labels.
+	// Phone tab bar (< 800 px): Today · Plan · Exercises · History · Profile, icons + labels.
 	import { resolve } from '$app/paths';
-	import { CalendarDays, Dumbbell, User, Zap } from '@lucide/svelte';
+	import { CalendarDays, Dumbbell, History, User, Zap } from '@lucide/svelte';
 	import { label } from '../../i18n.js';
 	import { TAB_LINKS, type NavId } from '../../nav.js';
 	import { m } from '../../paraglide/messages.js';
 
 	let { active }: { active: NavId } = $props();
 
-	const ICONS = { today: Zap, plan: CalendarDays, exercises: Dumbbell, profile: User } as const;
+	const ICONS = {
+		today: Zap,
+		plan: CalendarDays,
+		exercises: Dumbbell,
+		history: History,
+		profile: User
+	} as const;
 </script>
 
 <nav class="tabbar" aria-label={m.nav_main()}>
 	{#each TAB_LINKS as link (link.id)}
-		{@const Icon = ICONS[link.id as keyof typeof ICONS]}
+		{@const Icon = ICONS[link.id]}
 		<a href={resolve(link.href)} aria-current={active === link.id ? 'page' : undefined}>
 			<Icon aria-hidden="true" />
 			<span>{label('nav', link.id)}</span>

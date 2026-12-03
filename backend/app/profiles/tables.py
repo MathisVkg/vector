@@ -77,6 +77,9 @@ class Profile(Base):
     )
     display_name: Mapped[str] = mapped_column(String(80))
     goal_mode: Mapped[str] = mapped_column(String(32))
+    # TASK-014: the default goal of the Plan sheet (the last goal planned); the goal's mode is
+    # kept in `goal_mode`
+    goal_id: Mapped[str | None] = mapped_column(String(40), default=None)
     level: Mapped[str] = mapped_column(String(16))
     sessions_per_week: Mapped[int] = mapped_column(Integer)
     max_session_min: Mapped[int] = mapped_column(Integer)

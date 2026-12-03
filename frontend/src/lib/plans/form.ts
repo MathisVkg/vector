@@ -1,6 +1,6 @@
-// Generate form helpers (pure): default week start, default days per layout, body building.
+// Plan form helpers (pure): default week start, default days per layout, days since.
 
-import type { GenerateRequest, GoalMode, Weekday } from '../api/types.js';
+import type { Weekday } from '../api/types.js';
 import { WEEKDAYS } from './view.js';
 
 /** Next Monday, or today when today is a Monday (same rule as the backend). */
@@ -45,29 +45,4 @@ export function daysSince(lastSession: string, weekStart: string, days: Weekday[
 	const start = Date.UTC(y, m - 1, d + first);
 	const last = Date.UTC(ly, lm - 1, ld);
 	return Math.max(0, Math.round((start - last) / 86_400_000));
-}
-
-export interface GenerateForm {
-	weekStart: string;
-	sessions: number;
-	minutes: number;
-	goalMode: GoalMode;
-	days: Weekday[];
-	daysSince: string; // typed number
-	unknownBreak: boolean;
-}
-
-export function generateBody(form: GenerateForm): GenerateRequest {
-	const since = Number(form.daysSince);
-	return {
-		week_start: form.weekStart,
-		sessions_per_week: form.sessions,
-		max_session_min: form.minutes,
-		goal_mode: form.goalMode,
-		days: sortDays(form.days),
-		days_since_last_session:
-			form.unknownBreak || form.daysSince.trim() === '' || !Number.isInteger(since) || since < 0
-				? 'unknown'
-				: since
-	};
 }

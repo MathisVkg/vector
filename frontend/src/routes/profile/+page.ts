@@ -3,11 +3,12 @@ import type { PageLoad } from './$types';
 
 export const load: PageLoad = async ({ fetch, depends }) => {
 	depends('app:profile');
-	const [me, rules, limitations, catalogue] = await Promise.all([
+	const [me, rules, limitations, catalogue, goals] = await Promise.all([
 		attempt(api.me(fetch)),
 		attempt(api.rulesContent(fetch)),
 		attempt(api.limitations(fetch)),
-		attempt(api.catalogue(fetch))
+		attempt(api.catalogue(fetch)),
+		attempt(api.goals(fetch))
 	]);
-	return { me, rules, limitations, catalogue };
+	return { me, rules, limitations, catalogue, goals: goals.ok ? goals.data : null };
 };

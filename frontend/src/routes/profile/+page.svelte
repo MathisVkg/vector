@@ -2,14 +2,12 @@
 	import { goto, invalidate } from '$app/navigation';
 	import {
 		Activity,
-		History,
 		ChevronRight,
 		Download,
 		Dumbbell,
 		HeartPulse,
 		LogOut,
 		Plus,
-		Shield,
 		X
 	} from '@lucide/svelte';
 	import { resolve } from '$app/paths';
@@ -19,7 +17,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
-	import { jointLabel, label, levelLabel, modeLabel, severityLabel } from '#lib/i18n.js';
+	import { goalLabel, jointLabel, label, levelLabel, message, severityLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { logout as endSession } from '#lib/session.js';
 	import { parseNumber } from '#lib/setups/items.js';
@@ -33,7 +31,7 @@
 		const p = data.me.ok ? data.me.data.profile : null;
 		return {
 			display_name: p?.display_name ?? '',
-			goal_mode: p?.goal_mode ?? 'general_fitness',
+			goal_id: p?.goal_id ?? data.goals?.profile_goal ?? 'general_fitness',
 			level: p?.level ?? 'beginner',
 			sessions_per_week: p?.sessions_per_week ?? 3,
 			max_session_min: p?.max_session_min ?? 60,
@@ -78,7 +76,7 @@
 		}
 		const update: Partial<Profile> = {
 			display_name: form.display_name.trim(),
-			goal_mode: form.goal_mode,
+			goal_id: form.goal_id,
 			level: form.level,
 			sessions_per_week: Number(form.sessions_per_week),
 			max_session_min: Number(form.max_session_min),
@@ -190,26 +188,10 @@
 					/>
 				</a>
 			</li>
-			<li>
-				<a href={resolve('/history')}>
-					<History aria-hidden="true" /><span>{m.history_title()}</span><ChevronRight
-						aria-hidden="true"
-						class="chev"
-					/>
-				</a>
-			</li>
-			<li>
-				<a href={resolve('/system')}>
-					<Activity aria-hidden="true" /><span>{m.nav_system()}</span><ChevronRight
-						aria-hidden="true"
-						class="chev"
-					/>
-				</a>
-			</li>
 			{#if data.me.data.is_superuser}
 				<li>
-					<a href={resolve('/admin')}>
-						<Shield aria-hidden="true" /><span>{m.nav_admin()}</span><ChevronRight
+					<a href={resolve('/system')}>
+						<Activity aria-hidden="true" /><span>{m.nav_system()}</span><ChevronRight
 							aria-hidden="true"
 							class="chev"
 						/>
@@ -235,15 +217,17 @@
 						<input type="text" maxlength="80" required bind:value={form.display_name} />
 					</label>
 
-					<label>
-						<span>{m.profile_goal_mode()}</span>
-						<select bind:value={form.goal_mode}>
-							{#each rules.rule_set.goal_modes as mode (mode)}
-								<option value={mode}>{modeLabel(mode)}</option>
-							{/each}
-						</select>
-						<small class="muted">{label('help_mode', form.goal_mode)}</small>
-					</label>
+					{#if data.goals}
+						<label>
+							<span>{m.profile_goal()}</span>
+							<select bind:value={form.goal_id}>
+								{#each data.goals.goals as g (g.id)}
+									<option value={g.id}>{goalLabel(g.id)}</option>
+								{/each}
+							</select>
+							<small class="muted">{message(`goal_${form.goal_id}_description`)}</small>
+						</label>
+					{/if}
 
 					<label>
 						<span>{m.profile_level()}</span>

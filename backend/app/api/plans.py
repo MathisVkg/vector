@@ -4,32 +4,28 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.blocks import PlanOptions, check_goal_fields
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.explain import llm as explain_llm
 from app.explain.templates import sentence
 from app.llm_gateway import client as llm_client
 from app.llm_gateway.prompts import load_prompt
+from app.planner import goal_suggest
 from app.planner.base import InvalidRequest, PlanRejected
+from app.planner.goal_suggest import SuggestResult
 from app.planner.outline_call import meta_json
-from app.planner.strategy import PlanStrategy, apply_choices
-from app.planner.strategy_call import checks_for
 from app.plans import jobs, store
 from app.plans.parse import ParseResult, parse_request
 from app.plans.schema import PlanDraft, PlanItem, PlanSession, RemovedSlot
 from app.plans.service import (
-    GenerateOptions,
     PlanInvalid,
     SwapRefused,
-    build_context,
-    form_values,
-    generate,
-    generate_relaxed,
-    strategy_request,
+    plan_for_goal,
     swap,
 )
 from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
@@ -37,30 +33,29 @@ from app.profiles.tables import Profile, User
 from app.profiles.users import CurrentUser, current_user, default_profile
 from app.rules import get_rules
 from app.tracking.tables import SessionLog, SetLog
+from app.validator.rules_math import fixed_blocks
 
 router = APIRouter(tags=["plans"], dependencies=[Depends(current_user)])
 Session = Annotated[AsyncSession, Depends(get_async_session)]
 
 
-class GenerateBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    week_start: date | None = None
-    sessions_per_week: int | None = None
-    max_session_min: int | None = None
-    goal_mode: str | None = None
-    days: list[str] | None = None
-    days_since_last_session: int | Literal["unknown"] | None = None
-    # TASK-012: a confirmed strategy (review card) plans with the strategist; admin test toggle
-    strategy: dict[str, Any] | None = None
-    strategy_job_id: int | None = None  # TASK-013: the pending review this confirms
-    test_skip_break: bool = False
+class GenerateBody(PlanOptions):
+    """The Plan sheet, length "one week" (TASK-014): the goal + the form."""
 
 
 def require_test_admin(user: User, test_skip_break: bool) -> None:
     """The "plan as if trained recently" test toggle is for admins only."""
     if test_skip_break and not user.is_superuser:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
+
+
+class SuggestBody(BaseModel):
+    """The Plan sheet's "Describe your goal" + Suggest (TASK-014 D)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    text: str = Field(min_length=3, max_length=1000)
+    form: dict[str, Any] = {}  # the sheet's current values (goal_id, sessions, minutes, days)
 
 
 class ParseBody(BaseModel):
@@ -167,19 +162,16 @@ class PlanListItem(BaseModel):
     logged_sets: int = 0
 
 
-def _fixed_blocks() -> list[BlockRead]:
-    rules = get_rules()
-    out = []
-    for block in rules.session.blocks:
-        if block.name.value in ("warmup", "cooldown") and block.duration != "computed":
-            out.append(BlockRead(name=block.name.value, duration_sec=block.duration.max))
-    return out
+def _fixed_blocks(max_session_min: int | None = None) -> list[BlockRead]:
+    """Warm-up and cool-down; a short session (0.4.0) has the short warm-up."""
+    blocks = fixed_blocks(get_rules(), max_session_min)
+    return [BlockRead(name=name, duration_sec=sec) for name, sec in blocks.items()]
 
 
 async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
     rules, cat = get_rules(), get_catalogue()
     rows = await store.plan_rows(session, plan)
-    blocks = _fixed_blocks()
+    blocks = _fixed_blocks((plan.inputs or {}).get("max_session_min"))
     logs: dict[int, tuple[int, str]] = {}
     for log_id, ps_id, log_status in await session.execute(
         select(SessionLog.id, SessionLog.plan_session_id, SessionLog.status)
@@ -279,52 +271,21 @@ def _monday(day: date) -> date:
 
 @router.post("/plans/generate", status_code=status.HTTP_201_CREATED, response_model=PlanRead)
 async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session) -> PlanRead:
-    """Generate a weekly plan with the RulePlanner (with a confirmed strategy: the strategist),
-    validate it and store it as a draft."""
+    """Plan one week for the goal: the goal profile + the form → the strategy → the week
+    (RulePlanner + validator, relaxed when it can't be planned), stored as a draft."""
     require_test_admin(user, body.test_skip_break)
+    check_goal_fields(body)
     profile = await session.get(Profile, user.id)
     if profile is None:
         profile = default_profile(user)
         session.add(profile)
         await session.flush()
-    days_since = body.days_since_last_session
-    options = GenerateOptions(
-        week_start=body.week_start,
-        sessions_per_week=body.sessions_per_week,
-        max_session_min=body.max_session_min,
-        goal_mode=body.goal_mode,
-        days=tuple(body.days) if body.days else None,
-        days_since_last_session=None if days_since in (None, "unknown") else int(days_since),
-        skip_break_rule=body.test_skip_break,
-    )
-    meta = None
+    options = jobs.options_from(body.model_dump(mode="json") | {"goal_mode": None})
     try:
-        if body.strategy is not None:
-            rules = get_rules()
-            form = form_values(profile, options, rules)
-            base = await build_context(
-                session, user.id, profile, options, rules, get_catalogue(), date.today()
-            )
-            try:
-                strategy = PlanStrategy.model_validate(body.strategy)
-            except ValidationError as exc:
-                raise InvalidRequest("strategy", str(exc)[:300]) from None
-            strategy = apply_choices(strategy, form, checks_for(base))
-
-            async def base_context(s: PlanStrategy):
-                return await build_context(
-                    session, user.id, profile, strategy_request(options, s), rules,
-                    get_catalogue(), date.today(),
-                )  # fmt: skip
-
-            draft, meta, used = await generate_relaxed(strategy, form, base_context)
-            meta["strategy"] = used.model_dump(mode="json")
-            meta = meta_json(meta)
-        else:
-            ctx = await build_context(
-                session, user.id, profile, options, get_rules(), get_catalogue(), date.today()
-            )
-            draft = generate(ctx)
+        draft, meta, strategy = await plan_for_goal(
+            session, user.id, profile, options, get_rules(), get_catalogue(), date.today()
+        )
+        meta = meta_json(meta)
     except InvalidRequest as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -343,8 +304,7 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
             detail={"code": "PLAN_INVALID", "violations": [str(v) for v in exc.violations]},
         ) from None
     plan = await store.save_draft(session, user.id, draft, meta=meta)
-    if body.strategy_job_id is not None:
-        await jobs.close_strategy(session, user.id, body.strategy_job_id, "confirmed")
+    profile.goal_id = strategy.goal_id  # the Plan sheet's default goal is the last one
     await session.commit()
     return await _read(session, plan)
 
@@ -362,6 +322,7 @@ async def list_plans(
     if week:
         query = query.where(Plan.week_start == _monday(week))
     plans = (await session.scalars(query.order_by(Plan.week_start.desc(), Plan.id.desc()))).all()
+    plans = [p for p in plans if not jobs.is_goal_test(p)]  # the goal tester's weeks (TASK-014)
     counts = {}
     logs = await _log_counts(session, [p.id for p in plans])
     if plans:
@@ -442,6 +403,7 @@ async def delete_plan(
     counts = (await _log_counts(session, [plan.id])).get(plan.id)
     if counts and counts["logged_sessions"] and not confirm:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "PLAN_HAS_LOGS", **counts})
+    await jobs.forget_jobs(session, user.id, plan_ids=[plan.id])
     await session.execute(delete(Plan).where(Plan.id == plan.id))
     await session.commit()
 
@@ -509,6 +471,13 @@ def _clear_explanation(irow: PlanItemRow) -> None:
     irow.explanation_model = None
     irow.explanation_prompt_version = None
     irow.explanation_at = None
+
+
+@router.post("/plans/suggest", response_model=SuggestResult)
+async def suggest_goal(body: SuggestBody, user: CurrentUser) -> SuggestResult:
+    """The goal and the form fields the text supports, each with its quote; checked values
+    only. `source: unavailable` when the assistant is off or failed (planning works without)."""
+    return await goal_suggest.suggest(body.text, get_rules(), body.form, user.id)
 
 
 @router.post("/plans/parse-request", response_model=ParseResult)

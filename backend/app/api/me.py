@@ -36,6 +36,7 @@ from app.profiles.users import (
     transport,
 )
 from app.rules import get_rules
+from app.rules.models import GoalMode
 from app.tracking.history import export_logs
 from app.tracking.tables import PainFlag
 
@@ -72,6 +73,9 @@ def validate_profile(update: dict[str, Any]) -> None:
         "max_session_min": inputs.max_session_min,
     }
     errors = []
+    if "goal_id" in update and rules.goals.get(update["goal_id"] or "") is None:
+        goals = [g.id for g in rules.goals.goals]
+        errors.append({"loc": ["body", "goal_id"], "msg": f"must be one of {goals}"})
     for field, values in allowed.items():
         if field in update and update[field] not in values:
             errors.append({"loc": ["body", field], "msg": f"must be one of {values}"})
@@ -101,10 +105,21 @@ async def me(user: CurrentUser, session: Session) -> MeRead:
 @router.patch("/profile", response_model=ProfileRead)
 async def update_profile(body: ProfileUpdate, user: CurrentUser, session: Session) -> Profile:
     update = body.model_dump(exclude_unset=True)
-    for field in ("display_name", "goal_mode", "level", "sessions_per_week", "max_session_min"):
+    for field in (
+        "display_name",
+        "goal_mode",
+        "goal_id",
+        "level",
+        "sessions_per_week",
+        "max_session_min",
+    ):
         if field in update and update[field] is None:
             raise _invalid([{"loc": ["body", field], "msg": "may not be null"}])
     validate_profile(update)
+    if "goal_id" in update:  # the goal's mode is the profile's goal mode (TASK-014)
+        update["goal_mode"] = get_rules().goals.get(update["goal_id"]).mode.value
+    elif "goal_mode" in update:  # an old client: the mode's default goal
+        update["goal_id"] = get_rules().goals.from_goal_mode.get(GoalMode(update["goal_mode"]))
     profile = await get_profile(session, user)
     for field, value in update.items():
         setattr(profile, field, value)

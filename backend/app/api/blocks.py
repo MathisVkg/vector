@@ -1,26 +1,26 @@
-"""Strategist blocks, compare mode, planner jobs and ratings (TASK-011, TASK-012; TASK-013:
-the assistant planner `llm` was removed: asking for it is a 422, its old blocks stay readable).
+"""Blocks, planner jobs, the goal list, the goal tester and its ratings (TASK-011 / 012;
+TASK-014: one Plan flow).
 
-Generation is slow (minutes), so POST endpoints start a job and return it at once (202); the
-client polls `GET /jobs/{id}` for the steps and the result. The assistant must be on.
+A block is started from the Plan sheet (goal + form) as a job (202); the client polls
+`GET /jobs/{id}` for the steps and the result, and may stop or retry it. The model is not
+required: without it the block's outline is the template. The review card, its pending-strategy
+endpoints and compare mode were removed in TASK-014.
 """
 
 from datetime import date, datetime
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
 from app.exercises import get_catalogue
-from app.llm_gateway import client as llm_client
 from app.planner.base import InvalidRequest
-from app.planner.strategy import PlanStrategy, apply_choices
-from app.planner.strategy_call import checks_for
 from app.plans import jobs
-from app.plans.service import build_context, form_values
+from app.plans.schema import WEEKDAYS
+from app.plans.service import resolve_strategy
 from app.plans.tables import Plan, PlanBlock, PlannerJob, PlannerRating
 from app.profiles.tables import Profile
 from app.profiles.users import CurrentUser, current_user, default_profile
@@ -29,64 +29,53 @@ from app.rules import get_rules
 router = APIRouter(tags=["blocks"], dependencies=[Depends(current_user)])
 Session = Annotated[AsyncSession, Depends(get_async_session)]
 
+Id = Annotated[str, Field(min_length=1, max_length=64)]
 
-class PlanOptions(BaseModel):
+
+class GoalFields(BaseModel):
+    """The Plan sheet's goal fields (TASK-014)."""
+
     model_config = ConfigDict(extra="forbid")
 
+    goal_id: str | None = Field(default=None, max_length=40)
+    other_sport_days: list[str] = Field(default=[], max_length=7)
+    extra_focus: str | None = Field(default=None, max_length=40)
+    prefer: list[Id] = Field(default=[], max_length=10)
+    avoid: list[Id] = Field(default=[], max_length=20)
+
+
+class PlanOptions(GoalFields):
     week_start: date | None = None
     sessions_per_week: int | None = None
     max_session_min: int | None = None
-    goal_mode: str | None = None
+    goal_mode: str | None = None  # old clients; the goal decides the mode
     days: list[str] | None = None
     days_since_last_session: int | Literal["unknown"] | None = None
     test_skip_break: bool = False  # TASK-012: admin test toggle (break rule skipped)
 
 
-REMOVED_PLANNER = (
-    "The assistant planner ('llm') was removed; blocks and compare use 'strategist' "
-    "(the strategy from your goal, weeks built by the rules)."
-)
-
-
 class BlockBody(PlanOptions):
-    goal: str = Field(min_length=3, max_length=1000)
-    # the confirmed strategy from the review card; `planner` stays for old clients
-    planner: str = "strategist"
-    strategy: dict[str, Any] | None = None
-    strategy_job_id: int | None = None  # the pending review this confirms (TASK-013)
-
-    @field_validator("planner")
-    @classmethod
-    def _strategist_only(cls, value: str) -> str:
-        if value != "strategist":
-            raise ValueError(REMOVED_PLANNER)
-        return value
+    goal_text: str | None = Field(default=None, max_length=1000)  # "Describe your goal"
 
 
-class StrategyBody(PlanOptions):
-    goal: str = Field(min_length=3, max_length=1000)
+class GoalChange(GoalFields):
+    """ "Change goal or focus" on the block page: applies from the next unplanned week."""
+
+    sessions_per_week: int | None = None
+    max_session_min: int | None = None
+    days: list[str] | None = None
 
 
-class StrategyEdit(BaseModel):
+class GoalTestBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    strategy: dict[str, Any]
-
-
-class CompareBody(PlanOptions):
-    goal: str | None = Field(default=None, max_length=1000)
-    columns: list[str] | None = None  # rules, strategist
-    strategy: dict[str, Any] | None = None
-    strategy_job_id: int | None = None
-
-    @field_validator("columns")
-    @classmethod
-    def _known_columns(cls, value: list[str] | None) -> list[str] | None:
-        if value is not None and "llm" in value:
-            raise ValueError(REMOVED_PLANNER)
-        if value is not None and set(value) - set(jobs.COLUMNS):
-            raise ValueError(f"columns: pick from {', '.join(jobs.COLUMNS)}")
-        return value
+    goals: list[str] = Field(min_length=1, max_length=12)
+    week_start: date | None = None
+    sessions_per_week: int | None = None
+    max_session_min: int | None = None
+    days: list[str] | None = None
+    other_sport_days: list[str] = Field(default=[], max_length=7)
+    level: Literal["beginner", "intermediate", "advanced"] | None = None
 
 
 class JobRead(BaseModel):
@@ -108,19 +97,20 @@ class BlockWeek(BaseModel):
     status: str
     week_start: date
     planner_meta: dict[str, Any] | None
-    modifier: dict[str, Any] | None = None  # §9 week modifier (break / deload)
+    modifier: dict[str, Any] | None = None  # §9 week modifier (break / deload / goal ramp)
 
 
 class BlockRead(BaseModel):
     id: int
     goal: str
+    goal_id: str | None = None  # TASK-014; None: an old block (continues as General fitness)
     start_week: date
     weeks: int
     outline: dict[str, Any]
     options: dict[str, Any]
     model: str
     planner: str = "llm"
-    strategy: dict[str, Any] | None = None  # strategist blocks (TASK-012)
+    strategy: dict[str, Any] | None = None
     status: str
     created_at: datetime
     plans: list[BlockWeek]
@@ -128,29 +118,50 @@ class BlockRead(BaseModel):
     logged_sets: int = 0
 
 
+class GoalRead(BaseModel):
+    id: str
+    label_key: str
+    description_key: str
+    group: str
+    mode: str
+    presets: list[str]
+    required_patterns: list[str]
+    other_sport: dict[str, Any]
+    extra_focus_allowed: bool  # an extra focus fits next to the goal's own presets
+
+
+class GoalsRead(BaseModel):
+    default_goal: str
+    profile_goal: str
+    goals: list[GoalRead]
+    presets: list[str]  # the extra focus choices
+
+
 class RatingBody(BaseModel):
+    """The goal tester's rating of one goal's test week (TASK-014)."""
+
     model_config = ConfigDict(extra="forbid")
 
     job_id: int | None = None
-    rule_plan_id: int | None = None
-    strategist_plan_id: int | None = None
-    preferred: Literal["rule", "strategist", "none"]
-    rule_rating: int | None = Field(default=None, ge=1, le=5)
-    strategist_rating: int | None = Field(default=None, ge=1, le=5)
-    strategy: dict[str, Any] | None = None  # the strategy the strategist column used
+    goal_id: str = Field(max_length=40)
+    plan_id: int | None = None
+    rating: int = Field(ge=1, le=5)
     note: str | None = Field(default=None, max_length=1000)
 
 
 class RatingRead(BaseModel):
-    """Old ratings (TASK-011 / 012) keep their assistant columns."""
+    """Old ratings (TASK-011 / 012 compare runs) keep their columns."""
 
     id: int
     created_at: datetime
     job_id: int | None = None
+    preferred: str
+    goal_id: str | None = None
+    plan_id: int | None = None
+    rating: int | None = None
     rule_plan_id: int | None = None
     llm_plan_id: int | None = None
     strategist_plan_id: int | None = None
-    preferred: str
     rule_rating: int | None = None
     llm_rating: int | None = None
     strategist_rating: int | None = None
@@ -162,18 +173,37 @@ def _job(j: PlannerJob) -> JobRead:
     return JobRead.model_validate(j, from_attributes=True)
 
 
-def _require_assistant() -> None:
-    if not llm_client.configured():
-        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "ASSISTANT_OFF"})
+def require_admin(user: CurrentUser) -> None:
+    if not user.is_superuser:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
+
+
+def check_goal_fields(body: GoalFields) -> None:
+    rules = get_rules()
+    if body.goal_id is not None and rules.goals.get(body.goal_id) is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", "goal_id"], "msg": f"unknown goal {body.goal_id!r}"}],
+        )
+    goal = rules.goals.get(body.goal_id) if body.goal_id is not None else None
+    bad_days = [d for d in body.other_sport_days if d not in WEEKDAYS]
+    if bad_days or (goal is not None and body.other_sport_days and not goal.other_sport.ask_days):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", "other_sport_days"],
+                     "msg": "unknown day" if bad_days else "this goal asks no other-sport days"}],
+        )  # fmt: skip
+    if body.extra_focus is not None and body.extra_focus not in rules.emphasis.presets:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", "extra_focus"], "msg": "unknown preset"}],
+        )
 
 
 async def _start(session: AsyncSession, user: CurrentUser, kind: str, request: dict) -> JobRead:
     if request.get("test_skip_break") and not user.is_superuser:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
     try:
-        if request.get("strategy_job_id") is not None:  # the review is confirmed (TASK-013)
-            await jobs.close_strategy(session, user.id, int(request["strategy_job_id"]),
-                                      "confirmed")  # fmt: skip
         job = await jobs.create_job(session, user.id, kind, request)
     except jobs.JobBusy as exc:
         raise HTTPException(
@@ -190,6 +220,13 @@ async def _owned_block(session: AsyncSession, user: CurrentUser, block_id: int) 
     return block
 
 
+async def _owned_job(session: AsyncSession, user: CurrentUser, job_id: int) -> PlannerJob:
+    job = await session.get(PlannerJob, job_id)
+    if job is None or job.user_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
+    return job
+
+
 async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
     plans = (
         await session.scalars(
@@ -200,6 +237,7 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
     return BlockRead(
         id=block.id,
         goal=block.goal,
+        goal_id=block.goal_id,
         start_week=block.start_week,
         weeks=block.weeks,
         outline=block.outline,
@@ -224,79 +262,84 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
     )
 
 
+# --- goals --------------------------------------------------------------------------------
+
+
+@router.get("/goals", response_model=GoalsRead)
+async def list_goals(user: CurrentUser, session: Session) -> GoalsRead:
+    """The goal list of the Plan sheet (labels are translation keys)."""
+    from app.plans.service import profile_goal
+
+    rules = get_rules()
+    profile = await session.get(Profile, user.id) or default_profile(user)
+    cap = rules.emphasis.max_presets
+    return GoalsRead(
+        default_goal=rules.goals.default_goal,
+        profile_goal=profile_goal(profile, rules),
+        goals=[
+            GoalRead(
+                id=g.id,
+                label_key=g.label_key,
+                description_key=g.description_key,
+                group=g.group,
+                mode=g.mode.value,
+                presets=list(g.presets),
+                required_patterns=[p.value for p in g.required_patterns],
+                other_sport=g.other_sport.model_dump(mode="json"),
+                extra_focus_allowed=len(g.presets) < cap,
+            )  # fmt: skip
+            for g in rules.goals.goals
+        ],
+        presets=sorted(rules.emphasis.presets),
+    )
+
+
 # --- blocks -------------------------------------------------------------------------------
 
 
 @router.post("/blocks", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
 async def start_block(body: BlockBody, user: CurrentUser, session: Session) -> JobRead:
-    """A 4-week block from a goal: the outline and week 1 (a job; poll `/jobs/{id}`)."""
-    _require_assistant()
+    """A 4-week block for the goal: the outline and week 1 (a job; poll `/jobs/{id}`)."""
+    check_goal_fields(body)
     return await _start(session, user, "block_start", body.model_dump(mode="json"))
 
 
-@router.post("/plans/strategy", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
-async def plan_strategy(body: StrategyBody, user: CurrentUser, session: Session) -> JobRead:
-    """The strategy for a goal, for the review card (a job; nothing is planned yet)."""
-    _require_assistant()
-    return await _start(session, user, "strategy", body.model_dump(mode="json"))
-
-
-@router.get("/plans/strategy/pending", response_model=JobRead | None)
-async def pending_strategy(user: CurrentUser, session: Session) -> JobRead | None:
-    """The strategy review waiting for "Confirm" or "Discard" (24 h), or null (TASK-013)."""
-    job = await jobs.pending_strategy(session, user.id)
-    return _job(job) if job is not None else None
-
-
-@router.put("/plans/strategy/{job_id}", response_model=JobRead)
-async def save_strategy_edits(
-    job_id: int, body: StrategyEdit, user: CurrentUser, session: Session
-) -> JobRead:
-    """Keep the card's edits with the pending review (a reload shows them). Checked again
-    on confirm."""
-    try:
-        strategy = PlanStrategy.model_validate(body.strategy).model_dump(mode="json")
-    except ValidationError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)[:500]) from None
-    job = await jobs.close_strategy(session, user.id, job_id, "edited", strategy)
-    if job is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
-    await session.commit()
-    return _job(job)
-
-
-@router.post("/plans/strategy/{job_id}/discard", status_code=status.HTTP_204_NO_CONTENT)
-async def discard_strategy(job_id: int, user: CurrentUser, session: Session) -> None:
-    if await jobs.close_strategy(session, user.id, job_id, "discarded") is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
-    await session.commit()
-
-
-@router.patch("/blocks/{block_id}/strategy", response_model=BlockRead)
-async def edit_strategy(
-    block_id: int, body: StrategyEdit, user: CurrentUser, session: Session
+@router.patch("/blocks/{block_id}/goal", response_model=BlockRead)
+async def change_goal(
+    block_id: int, body: GoalChange, user: CurrentUser, session: Session
 ) -> BlockRead:
-    """Change a strategist block's strategy: it applies from the next unplanned week (planned
-    weeks keep the strategy they were built with). Checked again like a new one."""
+    """ "Change goal or focus": the block's goal and form fields change from the next unplanned
+    week (planned weeks keep what they were built with)."""
+    check_goal_fields(body)
     block = await _owned_block(session, user, block_id)
-    if block.planner != "strategist":
-        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "NOT_STRATEGIST"})
     profile = await session.get(Profile, user.id) or default_profile(user)
     rules = get_rules()
-    options = jobs.options_from({**block.options, "week_start": None})
+    changes = body.model_dump(mode="json", exclude_unset=True)
+    options = {**block.options, **changes}
+    options["goal_id"] = options.get("goal_id") or block.goal_id or rules.goals.default_goal
+    options.pop("goal_mode", None)
     try:
-        strategy = PlanStrategy.model_validate(body.strategy)
-        base = await build_context(session, user.id, profile, options, rules, get_catalogue(),
-                                   date.today())  # fmt: skip
-    except ValidationError as exc:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)[:500]) from None
+        strategy = await resolve_strategy(
+            session, user.id, profile, jobs.options_from({**options, "week_start": None}),
+            rules, get_catalogue(), date.today(),
+        )  # fmt: skip
     except InvalidRequest as exc:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=[{"loc": ["body", exc.field], "msg": exc.message}],
         ) from None
-    form = form_values(profile, options, rules)
-    block.strategy = apply_choices(strategy, form, checks_for(base)).model_dump(mode="json")
+    options |= {
+        "goal_id": strategy.goal_id,
+        "goal_mode": strategy.goal_mode().value,
+        "sessions_per_week": strategy.sessions_per_week,
+        "max_session_min": strategy.max_session_min,
+        "days": list(strategy.days),
+    }
+    block.options = options
+    block.goal_id = strategy.goal_id
+    block.strategy = strategy.model_dump(mode="json")
+    if profile in session:
+        profile.goal_id = strategy.goal_id
     await session.commit()
     return await _block_read(session, block)
 
@@ -304,8 +347,7 @@ async def edit_strategy(
 @router.post("/blocks/{block_id}/next-week", status_code=status.HTTP_202_ACCEPTED,
              response_model=JobRead)  # fmt: skip
 async def next_week(block_id: int, user: CurrentUser, session: Session) -> JobRead:
-    """The next week from the outline and last week's logs (incomplete logs are fine)."""
-    _require_assistant()
+    """The next week of the block (incomplete logs of last week are fine)."""
     block = await _owned_block(session, user, block_id)
     weeks = (await session.scalars(select(Plan.week_index).where(Plan.block_id == block.id))).all()
     if not weeks:
@@ -313,7 +355,10 @@ async def next_week(block_id: int, user: CurrentUser, session: Session) -> JobRe
     if max(w or 0 for w in weeks) >= block.weeks:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "BLOCK_COMPLETE"})
     n = max(w or 0 for w in weeks) + 1
-    return await _start(session, user, "block_next_week", {"block_id": block.id, "week_index": n})
+    request = {"block_id": block.id, "week_index": n}
+    if block.options.get("test_skip_break"):
+        request["test_skip_break"] = True
+    return await _start(session, user, "block_next_week", request)
 
 
 @router.get("/blocks", response_model=list[BlockRead])
@@ -335,25 +380,36 @@ async def get_block(block_id: int, user: CurrentUser, session: Session) -> Block
 async def delete_block(
     block_id: int, user: CurrentUser, session: Session, confirm: bool = False
 ) -> None:
-    """Delete a block and its week plans; with logged sessions, `?confirm=true` (409 + counts)."""
+    """Delete a block and its week plans; with logged sessions, `?confirm=true` (409 + counts).
+    The jobs that made them are deleted too (their card goes away)."""
     block = await _owned_block(session, user, block_id)
     ids = list((await session.scalars(select(Plan.id).where(Plan.block_id == block.id))).all())
     counts = await jobs.delete_counts(session, ids)
     if counts["logged_sessions"] and not confirm:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "BLOCK_HAS_LOGS", **counts})
+    await jobs.forget_jobs(session, user.id, block_id=block.id, plan_ids=ids)
     await session.execute(delete(Plan).where(Plan.block_id == block.id))
     await session.execute(delete(PlanBlock).where(PlanBlock.id == block.id))
     await session.commit()
 
 
-# --- compare ------------------------------------------------------------------------------
+# --- the goal tester (admin) --------------------------------------------------------------
 
 
-@router.post("/plans/compare", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
-async def compare(body: CompareBody, user: CurrentUser, session: Session) -> JobRead:
-    """Up to two drafts for the same week: rules, strategist (a job)."""
-    _require_assistant()
-    return await _start(session, user, "compare", body.model_dump(mode="json"))
+@router.post("/plans/goal-test", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
+async def goal_test(body: GoalTestBody, user: CurrentUser, session: Session) -> JobRead:
+    """One test week per goal for the same frame (admin; test toggle forced on, never
+    activated, hidden in the plan list)."""
+    require_admin(user)
+    rules = get_rules()
+    unknown = [g for g in body.goals if rules.goals.get(g) is None]
+    if unknown:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", "goals"], "msg": f"unknown goals {unknown}"}],
+        )
+    request = body.model_dump(mode="json") | {"test_skip_break": True}
+    return await _start(session, user, "goal_test", request)
 
 
 # --- jobs ---------------------------------------------------------------------------------
@@ -365,7 +421,7 @@ async def list_jobs(
 ) -> list[JobRead]:
     rows = await session.scalars(
         select(PlannerJob)
-        .where(PlannerJob.user_id == user.id)
+        .where(PlannerJob.user_id == user.id, PlannerJob.kind.in_(jobs.KINDS))
         .order_by(PlannerJob.id.desc())
         .limit(limit)
     )
@@ -374,11 +430,39 @@ async def list_jobs(
 
 @router.get("/jobs/{job_id}", response_model=JobRead)
 async def get_job(job_id: int, user: CurrentUser, session: Session) -> JobRead:
-    job = await session.get(PlannerJob, job_id)
-    if job is None or job.user_id != user.id:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
+    job = await _owned_job(session, user, job_id)
     await session.refresh(job)
     return _job(job)
+
+
+@router.post("/jobs/{job_id}/stop", response_model=JobRead)
+async def stop_job(job_id: int, user: CurrentUser, session: Session) -> JobRead:
+    """Stop a running job: the model request in flight is aborted; nothing is kept."""
+    job = await _owned_job(session, user, job_id)
+    await jobs.stop_job(session, job)
+    await session.refresh(job)
+    return _job(job)
+
+
+@router.post("/jobs/{job_id}/retry", status_code=status.HTTP_202_ACCEPTED, response_model=JobRead)
+async def retry_job(job_id: int, user: CurrentUser, session: Session) -> JobRead:
+    """Run a failed or stopped job again with the same request (a new job)."""
+    job = await _owned_job(session, user, job_id)
+    if job.status not in ("failed", "stopped") or job.kind not in jobs.KINDS:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "NOT_RETRYABLE"})
+    if job.kind == "goal_test":
+        require_admin(user)
+    return await _start(session, user, job.kind, dict(job.request))
+
+
+@router.delete("/jobs/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def close_job(job_id: int, user: CurrentUser, session: Session) -> None:
+    """ "Close" on a finished job's card: the job is forgotten (never a running one)."""
+    job = await _owned_job(session, user, job_id)
+    if job.status in ("queued", "running"):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "JOB_RUNNING"})
+    await session.delete(job)
+    await session.commit()
 
 
 # --- ratings ------------------------------------------------------------------------------
@@ -386,12 +470,31 @@ async def get_job(job_id: int, user: CurrentUser, session: Session) -> JobRead:
 
 @router.post("/ratings", status_code=status.HTTP_201_CREATED, response_model=RatingRead)
 async def rate(body: RatingBody, user: CurrentUser, session: Session) -> RatingRead:
-    """The owner's rating of a compare run."""
+    """The goal tester's rating of a goal's test week (admin). A new rating of the same
+    goal in the same job replaces the old one."""
+    require_admin(user)
     if body.job_id is not None:
-        job = await session.get(PlannerJob, body.job_id)
-        if job is None or job.user_id != user.id:
-            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="job not found")
-    row = PlannerRating(user_id=user.id, **body.model_dump())
+        await _owned_job(session, user, body.job_id)
+        await session.execute(
+            delete(PlannerRating).where(
+                PlannerRating.user_id == user.id,
+                PlannerRating.job_id == body.job_id,
+                PlannerRating.goal_id == body.goal_id,
+            )
+        )
+    row = PlannerRating(user_id=user.id, preferred="goal_test", **body.model_dump())
     session.add(row)
     await session.commit()
     return RatingRead.model_validate(row, from_attributes=True)
+
+
+@router.get("/ratings", response_model=list[RatingRead])
+async def list_ratings(
+    user: CurrentUser, session: Session, job_id: int | None = None
+) -> list[RatingRead]:
+    require_admin(user)
+    query = select(PlannerRating).where(PlannerRating.user_id == user.id)
+    if job_id is not None:
+        query = query.where(PlannerRating.job_id == job_id)
+    rows = await session.scalars(query.order_by(PlannerRating.id.desc()).limit(200))
+    return [RatingRead.model_validate(r, from_attributes=True) for r in rows]

@@ -3,6 +3,8 @@
 	import { CircleAlert, CircleCheck } from '@lucide/svelte';
 	import type { DbSync } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import AdminPanel from '#lib/components/system/AdminPanel.svelte';
+	import GoalTester from '#lib/components/system/GoalTester.svelte';
 	import { shortHash } from '#lib/exercises/format.js';
 	import { label, patternLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -25,240 +27,269 @@
 	</div>
 </div>
 
-<div class="grid-2">
-	<section class="card">
-		<h2>{m.status_health()}</h2>
-		{#if data.health.ok}
-			{@const h = data.health.data}
-			<dl class="fields">
-				<dt>{m.status_status()}</dt>
-				<dd><span class="badge ok">{h.status}</span></dd>
-				<dt>{m.status_db()}</dt>
-				<dd><span class="badge {h.db === 'ok' ? 'ok' : 'danger'}">{h.db}</span></dd>
-				<dt>{m.status_rules_version()}</dt>
-				<dd>
-					<span class="badge {h.rules === 'error' ? 'danger' : 'accent'}">{h.rules}</span>
-				</dd>
-			</dl>
-		{:else}
-			<ErrorBox error={data.health.error} />
-		{/if}
-	</section>
-
-	<section class="card">
-		<h2>{m.status_rules()}</h2>
-		{#if data.rules.ok}
-			{@const r = data.rules.data}
-			<dl class="fields">
-				<dt>{m.common_version()}</dt>
-				<dd><a href={resolve('/system/rules')}>{r.version}</a></dd>
-				<dt>{m.common_hash()}</dt>
-				<dd class="mono" title={r.content_hash}>{shortHash(r.content_hash)}…</dd>
-				<dt>{m.status_files()}</dt>
-				<dd>{r.files.length}</dd>
-			</dl>
-		{:else}
-			<ErrorBox error={data.rules.error} />
-		{/if}
-	</section>
-
-	<section class="card">
-		<h2>{m.status_catalogue()}</h2>
-		{#if data.catalogue.ok}
-			{@const c = data.catalogue.data}
-			<dl class="fields">
-				<dt>{m.common_version()}</dt>
-				<dd>{c.version}</dd>
-				<dt>{m.common_hash()}</dt>
-				<dd class="mono" title={c.content_hash}>{shortHash(c.content_hash)}…</dd>
-				<dt>{m.status_db_sync()}</dt>
-				<dd><span class="badge {syncClass[c.db_sync]}">{label('sync', c.db_sync)}</span></dd>
-				<dt>{m.status_exercise_count()}</dt>
-				<dd><a href={resolve('/exercises')}>{c.exercise_count}</a></dd>
-			</dl>
-		{:else}
-			<ErrorBox error={data.catalogue.error} />
-		{/if}
-	</section>
-
-	<section class="card" aria-labelledby="llm-title">
-		<h2 id="llm-title">{m.llm_title()}</h2>
-		{#await data.llm}
-			<p class="muted small">{m.llm_checking()}</p>
-		{:then llm}
-			{#if !llm.ok}
-				<ErrorBox error={llm.error} />
-			{:else}
-				{@const s = llm.data}
+<div class="columns">
+	<div class="col">
+		<section class="card">
+			<h2>{m.status_health()}</h2>
+			{#if data.health.ok}
+				{@const h = data.health.data}
 				<dl class="fields">
-					<dt>{m.llm_enabled()}</dt>
+					<dt>{m.status_status()}</dt>
+					<dd><span class="badge ok">{h.status}</span></dd>
+					<dt>{m.status_db()}</dt>
+					<dd><span class="badge {h.db === 'ok' ? 'ok' : 'danger'}">{h.db}</span></dd>
+					<dt>{m.status_rules_version()}</dt>
 					<dd>
-						<span class="badge {s.enabled ? 'ok' : ''}">
-							{s.enabled ? m.llm_on() : m.llm_off()}
-						</span>
+						<span class="badge {h.rules === 'error' ? 'danger' : 'accent'}">{h.rules}</span>
 					</dd>
-					{#if s.enabled}
-						<dt>{m.llm_reachable()}</dt>
-						<dd>
-							<span class="badge {s.reachable ? 'ok' : 'danger'}">
-								{s.reachable ? m.llm_reachable_yes() : m.llm_reachable_no()}
-							</span>
-							<span class="muted small">{s.base_url_host}</span>
-						</dd>
-						<dt>{m.llm_model()}</dt>
-						<dd>
-							<span class="mono">{s.model}</span>
-							{#if s.model_available === false}
-								<span class="badge warn">{m.llm_model_missing()}</span>
-							{/if}
-						</dd>
-						<dt>{m.llm_latency()}</dt>
-						<dd>{s.last_latency_ms === null ? '–' : `${s.last_latency_ms} ms`}</dd>
-						{#if s.models.length}
-							<dt>{m.llm_models()}</dt>
-							<dd class="mono small">{s.models.join(', ')}</dd>
-						{/if}
-					{/if}
 				</dl>
-				{#if !s.enabled}<p class="muted small">{m.llm_off_help()}</p>{/if}
+			{:else}
+				<ErrorBox error={data.health.error} />
 			{/if}
-		{/await}
-	</section>
-</div>
+		</section>
 
-{#if data.llmCalls}
-	{#await data.llmCalls then calls}
-		{#if calls.ok}
-			<section class="card coverage" aria-labelledby="llm-calls-title">
-				<h2 id="llm-calls-title">{m.llm_calls_title()}</h2>
-				{#if calls.data.length === 0}
-					<p class="muted small">{m.llm_calls_none()}</p>
+		<section class="card">
+			<h2>{m.status_rules()}</h2>
+			{#if data.rules.ok}
+				{@const r = data.rules.data}
+				<dl class="fields">
+					<dt>{m.common_version()}</dt>
+					<dd><a href={resolve('/system/rules')}>{r.version}</a></dd>
+					<dt>{m.common_hash()}</dt>
+					<dd class="mono" title={r.content_hash}>{shortHash(r.content_hash)}…</dd>
+					<dt>{m.status_files()}</dt>
+					<dd>{r.files.length}</dd>
+				</dl>
+			{:else}
+				<ErrorBox error={data.rules.error} />
+			{/if}
+		</section>
+
+		<section class="card">
+			<h2>{m.status_catalogue()}</h2>
+			{#if data.catalogue.ok}
+				{@const c = data.catalogue.data}
+				<dl class="fields">
+					<dt>{m.common_version()}</dt>
+					<dd>{c.version}</dd>
+					<dt>{m.common_hash()}</dt>
+					<dd class="mono" title={c.content_hash}>{shortHash(c.content_hash)}…</dd>
+					<dt>{m.status_db_sync()}</dt>
+					<dd><span class="badge {syncClass[c.db_sync]}">{label('sync', c.db_sync)}</span></dd>
+					<dt>{m.status_exercise_count()}</dt>
+					<dd><a href={resolve('/exercises')}>{c.exercise_count}</a></dd>
+				</dl>
+			{:else}
+				<ErrorBox error={data.catalogue.error} />
+			{/if}
+		</section>
+
+		<section class="card" aria-labelledby="llm-title">
+			<h2 id="llm-title">{m.llm_title()}</h2>
+			{#await data.llm}
+				<p class="muted small">{m.llm_checking()}</p>
+			{:then llm}
+				{#if !llm.ok}
+					<ErrorBox error={llm.error} />
 				{:else}
-					<div class="table-wrap">
-						<table>
-							<thead>
+					{@const s = llm.data}
+					<dl class="fields">
+						<dt>{m.llm_enabled()}</dt>
+						<dd>
+							<span class="badge {s.enabled ? 'ok' : ''}">
+								{s.enabled ? m.llm_on() : m.llm_off()}
+							</span>
+						</dd>
+						{#if s.enabled}
+							<dt>{m.llm_reachable()}</dt>
+							<dd>
+								<span class="badge {s.reachable ? 'ok' : 'danger'}">
+									{s.reachable ? m.llm_reachable_yes() : m.llm_reachable_no()}
+								</span>
+								<span class="muted small">{s.base_url_host}</span>
+							</dd>
+							<dt>{m.llm_model()}</dt>
+							<dd>
+								<span class="mono">{s.model}</span>
+								{#if s.model_available === false}
+									<span class="badge warn">{m.llm_model_missing()}</span>
+								{/if}
+							</dd>
+							<dt>{m.llm_latency()}</dt>
+							<dd>{s.last_latency_ms === null ? '–' : `${s.last_latency_ms} ms`}</dd>
+							{#if s.models.length}
+								<dt>{m.llm_models()}</dt>
+								<dd class="mono small">{s.models.join(', ')}</dd>
+							{/if}
+						{/if}
+					</dl>
+					{#if !s.enabled}<p class="muted small">{m.llm_off_help()}</p>{/if}
+				{/if}
+			{/await}
+		</section>
+
+		{#if data.llmCalls}
+			{#await data.llmCalls then calls}
+				{#if calls.ok}
+					<section class="card coverage" aria-labelledby="llm-calls-title">
+						<h2 id="llm-calls-title">{m.llm_calls_title()}</h2>
+						{#if calls.data.length === 0}
+							<p class="muted small">{m.llm_calls_none()}</p>
+						{:else}
+							<div class="table-wrap">
+								<table>
+									<thead>
+										<tr>
+											<th>{m.llm_call_time()}</th>
+											<th>{m.llm_call_feature()}</th>
+											<th>{m.llm_call_result()}</th>
+											<th class="num">{m.llm_call_latency()}</th>
+										</tr>
+									</thead>
+									<tbody>
+										{#each calls.data as c (c.id)}
+											<tr>
+												<td>{new Date(c.created_at).toLocaleString()}</td>
+												<td>{label('llm_feature', c.feature)}</td>
+												<td>
+													<span class="badge {c.valid ? 'ok' : 'warn'}" title={c.error ?? ''}>
+														{c.valid ? m.llm_call_valid() : m.llm_call_fallback()}
+													</span>
+													{#if c.error}<span class="muted small">{c.error}</span>{/if}
+												</td>
+												<td class="num">{c.latency_ms} ms</td>
+											</tr>
+										{/each}
+									</tbody>
+								</table>
+							</div>
+						{/if}
+					</section>
+				{/if}
+			{/await}
+		{/if}
+	</div>
+
+	<div class="col">
+		<AdminPanel invites={data.invites} users={data.users} />
+
+		{#if data.catalogue.ok}
+			{@const cov = data.catalogue.data.coverage}
+			<section class="card coverage">
+				<h2>{m.status_coverage()}</h2>
+				<p class="muted small">{m.status_coverage_help()}</p>
+				<div class="table-wrap">
+					<table>
+						<thead>
+							<tr>
+								<th>{m.status_pattern()}</th>
+								<th class="num">{m.status_total()}</th>
+								<th class="num">{m.status_curated()}</th>
+								<th class="num">{m.status_draft()}</th>
+								<th>{m.status_bodyweight_check()}</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each Object.entries(cov.patterns) as [pattern, p] (pattern)}
 								<tr>
-									<th>{m.llm_call_time()}</th>
-									<th>{m.llm_call_feature()}</th>
-									<th>{m.llm_call_result()}</th>
-									<th class="num">{m.llm_call_latency()}</th>
-								</tr>
-							</thead>
-							<tbody>
-								{#each calls.data as c (c.id)}
-									<tr>
-										<td>{new Date(c.created_at).toLocaleString()}</td>
-										<td>{label('llm_feature', c.feature)}</td>
-										<td>
-											<span class="badge {c.valid ? 'ok' : 'warn'}" title={c.error ?? ''}>
-												{c.valid ? m.llm_call_valid() : m.llm_call_fallback()}
+									<td>
+										<a href={resolve(`/exercises?p=${pattern}`)}>{patternLabel(pattern)}</a>
+									</td>
+									<td class="num">{p.total}</td>
+									<td class="num">{p.curated}</td>
+									<td class="num">{p.draft}</td>
+									<td>
+										{#if p.met}
+											<span class="ok-text icon">
+												<CircleCheck aria-hidden="true" /><span class="visually-hidden">
+													{m.status_guarantee_met()}
+												</span>
 											</span>
-											{#if c.error}<span class="muted small">{c.error}</span>{/if}
-										</td>
-										<td class="num">{c.latency_ms} ms</td>
-									</tr>
-								{/each}
-							</tbody>
-						</table>
-					</div>
+										{:else}
+											<span class="danger-text icon">
+												<CircleAlert aria-hidden="true" /><span class="visually-hidden">
+													{m.status_guarantee_not_met()}
+												</span>
+											</span>
+										{/if}
+										{#if p.guarantee === 'fallback'}
+											<span class="badge accent">{m.status_guarantee_fallback()}</span>
+											<span class="small">
+												{[pattern, ...p.fallback_chain].map(patternLabel).join(' → ')}
+											</span>
+										{:else}
+											<span class="badge">{m.status_guarantee_bodyweight()}</span>
+											<span class="muted small">
+												{#if p.bodyweight_low_stress_curated.length}
+													{p.bodyweight_low_stress_curated.join(', ')}
+												{:else if p.bodyweight_low_stress.length}
+													{m.status_bodyweight_draft({ ids: p.bodyweight_low_stress.join(', ') })}
+												{:else}
+													{m.status_bodyweight_missing()}
+												{/if}
+											</span>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+
+				{#if cov.warnings.length}
+					<details>
+						<summary>{m.status_warnings()} ({cov.warnings.length})</summary>
+						<ul class="small">
+							{#each cov.warnings as warning (warning)}
+								<li>{warning}</li>
+							{/each}
+						</ul>
+					</details>
+				{/if}
+
+				{#if data.catalogue.data.deactivated === null}
+					<p class="muted small">{m.status_deactivated_unknown()}</p>
+				{:else if data.catalogue.data.deactivated.length}
+					{@const gone = data.catalogue.data.deactivated}
+					<details>
+						<summary>{m.status_deactivated({ n: String(gone.length) })}</summary>
+						<p class="muted small">{m.status_deactivated_help()}</p>
+						<ul class="small">
+							{#each gone as ex (ex.id)}
+								<li>{ex.name} <code>{ex.id}</code></li>
+							{/each}
+						</ul>
+					</details>
 				{/if}
 			</section>
 		{/if}
-	{/await}
-{/if}
 
-{#if data.catalogue.ok}
-	{@const cov = data.catalogue.data.coverage}
-	<section class="card coverage">
-		<h2>{m.status_coverage()}</h2>
-		<p class="muted small">{m.status_coverage_help()}</p>
-		<div class="table-wrap">
-			<table>
-				<thead>
-					<tr>
-						<th>{m.status_pattern()}</th>
-						<th class="num">{m.status_total()}</th>
-						<th class="num">{m.status_curated()}</th>
-						<th class="num">{m.status_draft()}</th>
-						<th>{m.status_bodyweight_check()}</th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each Object.entries(cov.patterns) as [pattern, p] (pattern)}
-						<tr>
-							<td>
-								<a href={resolve(`/exercises?p=${pattern}`)}>{patternLabel(pattern)}</a>
-							</td>
-							<td class="num">{p.total}</td>
-							<td class="num">{p.curated}</td>
-							<td class="num">{p.draft}</td>
-							<td>
-								{#if p.met}
-									<span class="ok-text icon">
-										<CircleCheck aria-hidden="true" /><span class="visually-hidden">
-											{m.status_guarantee_met()}
-										</span>
-									</span>
-								{:else}
-									<span class="danger-text icon">
-										<CircleAlert aria-hidden="true" /><span class="visually-hidden">
-											{m.status_guarantee_not_met()}
-										</span>
-									</span>
-								{/if}
-								{#if p.guarantee === 'fallback'}
-									<span class="badge accent">{m.status_guarantee_fallback()}</span>
-									<span class="small">
-										{[pattern, ...p.fallback_chain].map(patternLabel).join(' → ')}
-									</span>
-								{:else}
-									<span class="badge">{m.status_guarantee_bodyweight()}</span>
-									<span class="muted small">
-										{#if p.bodyweight_low_stress_curated.length}
-											{p.bodyweight_low_stress_curated.join(', ')}
-										{:else if p.bodyweight_low_stress.length}
-											{m.status_bodyweight_draft({ ids: p.bodyweight_low_stress.join(', ') })}
-										{:else}
-											{m.status_bodyweight_missing()}
-										{/if}
-									</span>
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-
-		{#if cov.warnings.length}
-			<details>
-				<summary>{m.status_warnings()} ({cov.warnings.length})</summary>
-				<ul class="small">
-					{#each cov.warnings as warning (warning)}
-						<li>{warning}</li>
-					{/each}
-				</ul>
-			</details>
+		{#if data.goals && data.rulesContent}
+			<GoalTester goals={data.goals} rules={data.rulesContent} latestJob={data.goalTestJob} />
 		{/if}
-
-		{#if data.catalogue.data.deactivated === null}
-			<p class="muted small">{m.status_deactivated_unknown()}</p>
-		{:else if data.catalogue.data.deactivated.length}
-			{@const gone = data.catalogue.data.deactivated}
-			<details>
-				<summary>{m.status_deactivated({ n: String(gone.length) })}</summary>
-				<p class="muted small">{m.status_deactivated_help()}</p>
-				<ul class="small">
-					{#each gone as ex (ex.id)}
-						<li>{ex.name} <code>{ex.id}</code></li>
-					{/each}
-				</ul>
-			</details>
-		{/if}
-	</section>
-{/if}
+	</div>
+</div>
 
 <style>
+	.columns {
+		display: grid;
+		gap: var(--space-4);
+		align-items: start;
+	}
+
+	@media (min-width: 1100px) {
+		.columns {
+			grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+		}
+	}
+
+	.col {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		min-width: 0;
+	}
+
 	.ok-text {
 		color: var(--ok);
 	}
@@ -276,10 +307,6 @@
 	.icon :global(svg) {
 		width: 16px;
 		height: 16px;
-	}
-
-	.coverage {
-		margin-top: var(--space-4);
 	}
 
 	summary {

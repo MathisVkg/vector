@@ -71,3 +71,16 @@ export function apiErrorText(error: ApiError): string {
 			return m.error_parse({ path: error.path });
 	}
 }
+/** A goal's name (TASK-014): `goal_<id>_label`. */
+export const goalLabel = (id: string) => message(`goal_${id}_label`);
+
+/** A plan warning with its parameters (day, preset, muscles) in the text. */
+export function warningText(w: { code: string; params: Record<string, string> }): string {
+	const params = {
+		...w.params,
+		day: w.params.day ? label('weekday', w.params.day) : '',
+		preset: w.params.preset ? label('emphasis', w.params.preset) : '',
+		muscles: muscleList(w.params.muscles)
+	};
+	return labelWith('plan_warning', w.code, params) ?? w.code;
+}

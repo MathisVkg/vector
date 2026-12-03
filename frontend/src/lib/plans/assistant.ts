@@ -1,10 +1,9 @@
-// LLMPlanner views (pure, TASK-011): job progress lines, the block view, the compare view and
-// the "Assistant report" of a week. Message keys are returned with their params; the
+// Planner job and block views (pure, TASK-011 / 014): job progress lines, the block view and
+// the "Assistant report" of an old assistant week. Message keys are returned with their params; the
 // components translate them.
 
-import type { BlockRead, JobRead, PlanRead, PlannerMeta, PlanSessionRead } from '../api/types.js';
+import type { BlockRead, JobRead, PlannerMeta } from '../api/types.js';
 import { modifierMessage, type ModifierMessage } from './modifier.js';
-import { doseText } from './view.js';
 
 // --- job progress -------------------------------------------------------------------------------
 
@@ -16,37 +15,27 @@ export interface JobLine {
 	state: LineState;
 }
 
-function issues(detail: string | null): string {
-	const m = detail?.match(/(\d+)\s+issue/);
-	return m ? m[1] : '0';
-}
-
 function weekOf(job: JobRead): string {
 	const n = job.result?.week_index ?? job.request?.week_index;
 	return typeof n === 'number' ? String(n) : '';
 }
 
-/** One line per step, in order: "Writing the block outline", "Planning week 1", … */
+/** One line per step, in order: "Planning with the rules", "Writing the block outline", … */
 export function jobLines(job: JobRead): JobLine[] {
 	const week = job.kind === 'block_start' ? '1' : job.kind === 'block_next_week' ? weekOf(job) : '';
 	const lines: JobLine[] = [];
 	for (const s of job.steps) {
 		const state: LineState = s.status;
-		if (s.key === 'strategy') lines.push({ key: 'job_step_strategy', params: {}, state });
-		else if (s.key === 'outline') lines.push({ key: 'job_step_outline', params: {}, state });
-		else if (s.key === 'rules') lines.push({ key: 'job_step_rules', params: {}, state });
-		else if (s.key === 'week') {
+		if (s.key === 'outline') lines.push({ key: 'job_step_outline', params: {}, state });
+		else if (s.key === 'rules') {
 			lines.push(
 				week
 					? { key: 'job_step_week', params: { n: week }, state }
-					: { key: 'job_step_week_compare', params: {}, state }
+					: { key: 'job_step_rules', params: {}, state }
 			);
-		} else if (s.key === 'check') {
-			lines.push({ key: 'job_step_check', params: { n: issues(s.detail) }, state });
-		} else if (s.key.startsWith('repair_')) {
-			lines.push({ key: 'job_step_repair', params: { round: s.key.slice(7) }, state });
-		} else if (s.key === 'fix') lines.push({ key: 'job_step_fix', params: {}, state });
-		else if (s.key === 'save') lines.push({ key: 'job_step_save', params: {}, state });
+		} else if (s.key.startsWith('goal:')) {
+			lines.push({ key: 'job_step_goal', params: { goal: s.key.slice(5) }, state });
+		} else if (s.key === 'save') lines.push({ key: 'job_step_save', params: {}, state });
 		else if (s.key === 'done') lines.push({ key: 'job_step_done', params: {}, state });
 	}
 	if (job.status === 'queued' && !lines.length) {
@@ -59,17 +48,37 @@ export function jobActive(job: JobRead | null): boolean {
 	return job !== null && (job.status === 'queued' || job.status === 'running');
 }
 
-/** Where a finished job's result lives. */
+/** A failed or stopped job can run again with the same request. */
+export function jobRetryable(job: JobRead): boolean {
+	return (
+		(job.status === 'failed' || job.status === 'stopped') &&
+		['block_start', 'block_next_week', 'goal_test'].includes(job.kind)
+	);
+}
+
+/** The card's title key per job kind. */
+export function jobTitleKey(job: JobRead): string {
+	if (job.kind === 'block_next_week') return 'job_title_week';
+	if (job.kind === 'goal_test') return 'job_title_goal_test';
+	return 'job_title_block';
+}
+
+/**
+ * The job the Plan page shows: a running one, or one that finished in the last 10 minutes
+ * (a failed or stopped one until it is closed). Old kinds (compare, strategy) never show.
+ */
+export function shownJob(job: JobRead | null, now = Date.now()): JobRead | null {
+	if (!job || !['block_start', 'block_next_week', 'goal_test'].includes(job.kind)) return null;
+	if (jobActive(job)) return job;
+	const at = job.finished_at ? Date.parse(job.finished_at) : 0;
+	return now - at < 10 * 60_000 ? job : null;
+}
+
+/** Where a finished job's result lives (the goal tester shows its own columns). */
 export function jobTarget(
 	job: JobRead
-):
-	| { kind: 'block'; id: number }
-	| { kind: 'compare'; id: number }
-	| { kind: 'plan'; id: number }
-	| null {
-	if (job.status !== 'done' || !job.result) return null;
-	if (job.kind === 'compare') return { kind: 'compare', id: job.id };
-	if (job.kind === 'strategy') return null; // the review card takes over
+): { kind: 'block'; id: number } | { kind: 'plan'; id: number } | null {
+	if (job.status !== 'done' || !job.result || job.kind === 'goal_test') return null;
 	if (job.result.block_id !== undefined) return { kind: 'block', id: job.result.block_id };
 	if (job.result.plan_id !== undefined) return { kind: 'plan', id: job.result.plan_id };
 	return null;
@@ -141,46 +150,4 @@ export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: num
 		} satisfies BlockWeekView;
 	});
 	return { weeks, next };
-}
-
-// --- compare view -------------------------------------------------------------------------------
-
-export interface CompareSession {
-	day: string;
-	title: string | null;
-	minutes: number;
-	items: { name: string; dose: string; role: string }[];
-}
-
-export interface CompareSide {
-	planId: number;
-	sessions: CompareSession[];
-	totalSets: number;
-	avgMinutes: number;
-	exercises: number; // distinct exercises in the week
-	report: Report | null;
-}
-
-function sessionView(s: PlanSessionRead): CompareSession {
-	return {
-		day: s.weekday,
-		title: s.title ?? null,
-		minutes: Math.round(s.estimated_min),
-		items: s.items.map((it) => ({ name: it.name, dose: doseText(it).main, role: it.role }))
-	};
-}
-
-export function compareSide(plan: PlanRead): CompareSide {
-	const items = plan.sessions.flatMap((s) => s.items.filter((it) => it.role !== 'finisher'));
-	const minutes = plan.sessions.map((s) => s.estimated_min);
-	return {
-		planId: plan.id,
-		sessions: plan.sessions.map(sessionView),
-		totalSets: items.reduce((n, it) => n + it.sets, 0),
-		avgMinutes: minutes.length
-			? Math.round(minutes.reduce((a, b) => a + b, 0) / minutes.length)
-			: 0,
-		exercises: new Set(items.map((it) => it.exercise_id)).size,
-		report: report(plan.planner_meta)
-	};
 }

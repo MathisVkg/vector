@@ -12,7 +12,7 @@
 #                   matching pattern), `add` (add a slot; the first `add.patterns` entry not
 #                   already in the session)
 #   balance       – weekly hard sets (by pattern) or volume (by muscle): numerator ≥ min ×
-#                   denominator. Pattern balances are met by taking work off the other side:
+#                   denominator (`roles`: only items of these roles count, 0.4.0). Pattern balances are met by taking work off the other side:
 #                   a set down to the §5 minimum, then dropping a secondary / accessory item
 #                   (removed slot `emphasis_balance`); never a main or a required pattern
 #   finisher      – `always` / `off` (overrides `auto`; an explicit strategy setting wins)
@@ -26,7 +26,7 @@
 # dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
 # to meet one. Changed slots and restricted picks get the reason code below.
 
-version: 0.3.1
+version: 0.4.0
 
 max_presets: 2
 reason_code: emphasis_swap
@@ -40,6 +40,7 @@ prefer_max_load_fit_gap: 0.30
 # up), else the hardest rung up to the preferred one whose difficulty is at most this.
 ladder_start_difficulty: { beginner: 2, intermediate: 3 }
 ladder_reason_code: ladder_target
+trim_reason_code: emphasis_trim     # 0.4.0: a main one set below its range for a balance
 
 # Outline `volume_level` of a block week -> week change (deload weeks use deload.yaml).
 week_levels:
@@ -76,8 +77,10 @@ presets:
         fix: [add]
         add: { patterns: [h_push], role: accessory, dosing: accessory }
     balance:
-      - { id: pull_over_push, by: patterns, numerator: [h_pull, v_pull], denominator: [h_push, v_push], min: 1.3 }
-      - { id: push_floor, by: patterns, numerator: [h_push, v_push], denominator: [h_pull, v_pull], min: 0.6 }
+      # 0.4.0: 1.15, counted on mains and secondaries only (1.3 on every item could not be met
+      # next to the push minimum: a permanent warning, TASK-013)
+      - { id: pull_over_push, by: patterns, numerator: [h_pull, v_pull], denominator: [h_push, v_push], min: 1.15, roles: [main, secondary] }
+      - { id: push_floor, by: patterns, numerator: [h_push, v_push], denominator: [h_pull, v_pull], min: 0.6, roles: [main, secondary] }
 
   push_priority:
     conflicts: [pull_priority]

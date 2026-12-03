@@ -1,7 +1,7 @@
 # session.yaml – session structure, time budget and finisher
 # Source: docs/training-rules-v0.1.md §4, §4.1
 
-version: 0.3.1
+version: 0.4.0
 units: { duration: seconds, rest: seconds }
 
 # §4 – blocks in session order
@@ -37,13 +37,27 @@ budget:
 reduction_order:
   - { step: 1, action: remove,      role: finisher,  reason_code: time_budget_trim }
   - { step: 2, action: rest_to_min, role: accessory, reason_code: time_budget_trim }
-  - { step: 3, action: sets_delta,  role: accessory, delta: -1, reason_code: time_budget_trim }
+  # 0.4.0: trims never leave an accessory or secondary at one set (`min_sets`, no one-set
+  # extras); accessories are dropped one at a time instead (step 6, the last one first; the
+  # patterns the goal requires and the presets protect stay)
+  - { step: 3, action: sets_delta,  role: accessory, delta: -1, min_sets: 2, reason_code: time_budget_trim }
   - { step: 4, action: remove,      pattern: shoulder, not_in_modes: [climbing_complement], reason_code: time_budget_trim }
-  - { step: 5, action: sets_delta,  role: secondary, delta: -1, reason_code: time_budget_trim }
-  - { step: 6, action: reject,      message_key: error.time_budget_too_short }
+  - { step: 5, action: sets_delta,  role: secondary, delta: -1, min_sets: 2, reason_code: time_budget_trim }
+  - { step: 6, action: remove_one,  role: accessory, reason_code: time_budget_trim }
+  # 0.4.0 (short sessions only): mains one set down, never below main_min_sets
+  - { step: 7, action: sets_delta,  role: main,      delta: -1, only_short: true, reason_code: time_budget_trim }
+  - { step: 8, action: reject,      message_key: error.time_budget_too_short }
 
 # §4 – main slots are never reduced below 2 sets
 main_min_sets: 2
+
+# §4 (0.4.0) – short sessions: at most `max_session_min` minutes. The sessions use their short
+# variants (templates.yaml short_sessions: 3 mains + 1 accessory or core item) and a shorter
+# warm-up (2 min general + 3 min pattern ramp-up); the reduction order may take one set off
+# the mains (step 7). The §4 time estimate stays the same formula.
+short_sessions:
+  max_session_min: 40
+  warmup: 300
 
 # §4 (0.3.1) – at most this many items in a session, the finisher included
 max_items_per_session: 8

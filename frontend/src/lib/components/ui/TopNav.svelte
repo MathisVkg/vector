@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Desktop top bar (≥ 800 px): logo, main links, System link, user and logout.
+	// Desktop top bar (≥ 800 px): logo, main links, user and logout (System: from Profile).
 	import { resolve } from '$app/paths';
 	import { LogOut } from '@lucide/svelte';
 	import { label } from '../../i18n.js';
@@ -32,13 +32,6 @@
 			{/each}
 		</nav>
 		<div class="user">
-			<a
-				class="system"
-				href={resolve('/system')}
-				aria-current={active === 'system' ? 'page' : undefined}
-			>
-				{m.nav_system()}
-			</a>
 			<span class="name" title={name}>{name}</span>
 			<button
 				type="button"
@@ -85,21 +78,11 @@
 	}
 
 	nav a,
-	.system {
-		padding: 8px 14px;
-		border-radius: 10px;
-		color: var(--muted);
-		text-decoration: none;
-		font-size: 15px;
-	}
-
-	nav a:hover,
-	.system:hover {
+	nav a:hover {
 		color: var(--text);
 	}
 
-	nav a[aria-current='page'],
-	.system[aria-current='page'] {
+	nav a[aria-current='page'] {
 		background: var(--surface-2);
 		color: var(--text);
 		font-weight: 600;
@@ -109,10 +92,6 @@
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
-	}
-
-	.system {
-		font-size: 13px;
 	}
 
 	.name {
@@ -146,7 +125,6 @@
 		}
 
 		nav,
-		.system,
 		.name {
 			display: none;
 		}

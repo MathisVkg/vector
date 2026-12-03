@@ -1,16 +1,18 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { ApiError, api } from '#lib/api/client.js';
-	import type { InviteRead } from '#lib/api/types.js';
+	import type { InviteRead, UserListItem } from '#lib/api/types.js';
+	import type { Result } from '#lib/api/client.js';
 	import { Copy, Trash2 } from '@lucide/svelte';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import type { PageProps } from './$types';
 
-	let { data }: PageProps = $props();
+	// Invites and users (TASK-014: moved from the Admin page into System, admins only).
+	let { invites, users }: { invites: Result<InviteRead[]>; users: Result<UserListItem[]> } =
+		$props();
 
 	let email = $state('');
 	let error = $state<string | null>(null);
@@ -57,10 +59,6 @@
 	}
 </script>
 
-<div class="page-head">
-	<h1>{m.admin_title()}</h1>
-</div>
-
 <section class="card">
 	<h2>{m.admin_invites()}</h2>
 	<p class="muted small">{m.admin_invites_help()}</p>
@@ -81,9 +79,9 @@
 		</div>
 	{/if}
 
-	{#if !data.invites.ok}
-		<ErrorBox error={data.invites.error} />
-	{:else if data.invites.data.length === 0}
+	{#if !invites.ok}
+		<ErrorBox error={invites.error} />
+	{:else if invites.data.length === 0}
 		<p class="muted">{m.admin_no_invites()}</p>
 	{:else}
 		<div class="table-wrap">
@@ -99,7 +97,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each data.invites.data as invite (invite.id)}
+					{#each invites.data as invite (invite.id)}
 						<tr>
 							<td><code>{invite.code}</code></td>
 							<td>
@@ -134,8 +132,8 @@
 
 <section class="card">
 	<h2>{m.admin_users()}</h2>
-	{#if !data.users.ok}
-		<ErrorBox error={data.users.error} />
+	{#if !users.ok}
+		<ErrorBox error={users.error} />
 	{:else}
 		<div class="table-wrap">
 			<table>
@@ -148,7 +146,7 @@
 					</tr>
 				</thead>
 				<tbody>
-					{#each data.users.data as user (user.id)}
+					{#each users.data as user (user.id)}
 						<tr>
 							<td>{user.display_name ?? '–'}</td>
 							<td>{user.email}</td>
@@ -170,6 +168,10 @@
 <style>
 	section + section {
 		margin-top: var(--space-4);
+	}
+
+	h2 {
+		margin-top: 0;
 	}
 
 	.row {

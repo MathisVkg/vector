@@ -207,8 +207,11 @@ def check_session(r: RuleSet, out: list[Issue]) -> None:
             )
         if step.action == "reject" and i != len(steps) - 1:
             out.append(Issue(f, f"{key}.action", "reject must be the last step"))
-        if step.action == "sets_delta" and step.role is Role.main:
-            out.append(Issue(f, f"{key}.role", "main slots are never reduced (main_min_sets, §4)"))
+        if step.action == "sets_delta" and step.role is Role.main and not step.only_short:
+            out.append(Issue(f, f"{key}.role", "main slots are reduced in short sessions only "
+                                               "(only_short; main_min_sets, §4)"))  # fmt: skip
+        if step.only_short and s.short_sessions is None:
+            out.append(Issue(f, f"{key}.only_short", "no short_sessions defined"))
     if steps[-1].action != "reject":
         out.append(Issue(f, "reduction_order", "the last step must be reject"))
 
@@ -561,6 +564,7 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
         ),
         ("emphasis.yaml", "reason_code", r.emphasis.reason_code),
         ("emphasis.yaml", "ladder_reason_code", r.emphasis.ladder_reason_code),
+        ("emphasis.yaml", "trim_reason_code", r.emphasis.trim_reason_code),
         (
             "emphasis.yaml",
             "week_focus.reason_code",
@@ -703,6 +707,140 @@ def check_emphasis(r: RuleSet, out: list[Issue]) -> None:
                 )
 
 
+def check_short_sessions(r: RuleSet, out: list[Issue]) -> None:
+    """0.4.0: the short variants keep slots that exist (after the §3.3 changes) and at least
+    one main; in climbing complement the §3.3 push minimum and the mandatory shoulder slot."""
+    t = r.templates.short_sessions
+    if t is None:
+        if r.session.short_sessions is not None:
+            out.append(Issue("templates.yaml", "short_sessions", "missing (session.yaml has it)"))
+        return
+    if r.session.short_sessions is None:
+        out.append(Issue("session.yaml", "short_sessions", "missing (templates.yaml has it)"))
+    for mode in GoalMode:
+        keep = t.keep.get(mode)
+        if keep is None:
+            out.append(Issue("templates.yaml", f"short_sessions.keep.{mode.value}", "missing"))
+            continue
+        full = r.templates.resolved(mode)
+        for name, ids in keep.items():
+            key = f"short_sessions.keep.{mode.value}.{name}"
+            if name not in full:
+                out.append(Issue("templates.yaml", key, f"unknown session {name!r}"))
+                continue
+            known = {s.id for s in full[name]}
+            for sid in ids:
+                if sid not in known:
+                    out.append(Issue("templates.yaml", key, f"slot {sid!r} not in session {name}"))
+            short = [s for s in full[name] if s.id in ids]
+            if not any(s.role is Role.main for s in short):
+                out.append(Issue("templates.yaml", key, "keeps no main slot"))
+            if mode is GoalMode.climbing_complement:
+                mods = r.templates.climbing_complement
+                push = [s for s in short if s.pattern in mods.push_patterns]
+                if len(push) < mods.min_push_slots_per_session:
+                    out.append(Issue("templates.yaml", key, "fewer push slots than §3.3 needs"))
+                if mods.shoulder_slot.mandatory and not any(
+                    s.pattern is Pattern.shoulder for s in short
+                ):
+                    out.append(Issue("templates.yaml", key, "drops the mandatory shoulder slot"))
+        for name in full:
+            if name not in keep:
+                out.append(Issue("templates.yaml", f"short_sessions.keep.{mode.value}",
+                                 f"session {name} has no short variant"))  # fmt: skip
+
+
+def check_goals(r: RuleSet, out: list[Issue]) -> None:
+    """goals.yaml (§18, 0.4.0): presets, patterns, block presets, groups, compatibility and the
+    ramp. Exercise ids can't be checked here (no catalogue): unknown or ineligible favoured ids
+    are skipped at planning time and listed in the rules report."""
+    f = "goals.yaml"
+    g = r.goals
+    presets = r.emphasis.presets
+    ids = [x.id for x in g.goals]
+    if len(set(ids)) != len(ids):
+        out.append(Issue(f, "goals", "duplicate goal id"))
+    if g.default_goal not in ids:
+        out.append(Issue(f, "default_goal", f"unknown goal {g.default_goal!r}"))
+    for mode in GoalMode:
+        target = g.from_goal_mode.get(mode)
+        if target is None:
+            out.append(Issue(f, "from_goal_mode", f"missing mode {mode.value}"))
+        elif target not in ids:
+            out.append(Issue(f, f"from_goal_mode.{mode.value}", f"unknown goal {target!r}"))
+        elif (goal := g.get(target)) is not None and goal.mode is not mode:
+            out.append(Issue(f, f"from_goal_mode.{mode.value}", f"{target} is not {mode.value}"))
+    codes = {c.code for c in r.reason_codes.codes}
+    for key in ("reason_code", "ramp_reason_code"):
+        if getattr(g, key) not in codes:
+            out.append(Issue(f, key, f"unknown reason code {getattr(g, key)!r}"))
+    for level in ("strong", "normal"):
+        if level not in g.favour_weights:
+            out.append(Issue(f, "favour_weights", f"missing {level!r}"))
+    for i, goal in enumerate(g.goals):
+        key = f"goals[{i}]({goal.id})"
+        if len(goal.presets) > r.emphasis.max_presets:
+            out.append(Issue(f, f"{key}.presets", f"more than {r.emphasis.max_presets} presets"))
+        for p in goal.presets:
+            if p not in presets:
+                out.append(Issue(f, f"{key}.presets", f"unknown preset {p!r}"))
+        for a in goal.presets:
+            for b in goal.presets:
+                if a != b and a in presets and b in presets[a].conflicts:
+                    out.append(Issue(f, f"{key}.presets", f"{a} conflicts with {b}"))
+        for c in r.emphasis.compatibility:
+            if not c.applies(goal.mode, goal.presets):
+                continue
+            if set(c.drop_presets) & set(goal.presets):
+                out.append(Issue(f, f"{key}.presets",
+                                 f"compatibility {c.id} drops a preset of this goal"))  # fmt: skip
+            if {p.value for p in c.drop_required} & {p.value for p in goal.required_patterns}:
+                out.append(Issue(f, f"{key}.required_patterns",
+                                 f"compatibility {c.id} drops a required pattern"))  # fmt: skip
+        for p in (*goal.required_patterns, *goal.required_every_session):
+            if p is Pattern.conditioning:
+                out.append(Issue(f, key, "conditioning can't be required (finisher only)"))
+        if goal.mode is GoalMode.climbing_complement:
+            avoid = r.recovery.climbing_day.avoid
+            if avoid.pattern in goal.required_every_session:
+                out.append(
+                    Issue(
+                        f,
+                        f"{key}.required_every_session",
+                        f"{avoid.pattern.value} every session can't fit climbing days",
+                    )
+                )
+        for name in goal.excluded.groups:
+            if name not in g.groups:
+                out.append(Issue(f, f"{key}.excluded.groups", f"unknown group {name!r}"))
+        for lim in goal.limited:
+            if lim.group is not None and lim.group not in g.groups:
+                out.append(Issue(f, f"{key}.limited", f"unknown group {lim.group!r}"))
+        favoured = [x.id for x in goal.favoured]
+        if len(set(favoured)) != len(favoured):
+            out.append(Issue(f, f"{key}.favoured", "duplicate id"))
+        banned = set(goal.excluded.ids) | g.group_ids(goal.excluded.groups)
+        for x in favoured:
+            if x in banned:
+                out.append(Issue(f, f"{key}.favoured", f"{x!r} is also excluded"))
+        if goal.other_sport.required and not goal.other_sport.ask_days:
+            out.append(Issue(f, f"{key}.other_sport", "required days need ask_days"))
+        for w, week in enumerate(goal.block):
+            wkey = f"{key}.block[{w}]"
+            if week.preset is not None and week.preset not in goal.presets:
+                out.append(Issue(f, f"{wkey}.preset", f"{week.preset!r} is not a goal preset"))
+            ramp_parts = week.sets_factor is not None or week.rir_delta is not None
+            if ramp_parts and not goal.ramp:
+                out.append(Issue(f, wkey, "sets_factor / rir_delta need ramp: true"))
+            if goal.ramp and week.volume_level != "normal":
+                out.append(Issue(f, wkey, "a ramp goal's weeks are normal (the ramp sets volume)"))
+        if goal.ramp and not any(w.sets_factor is not None for w in goal.block):
+            out.append(Issue(f, f"{key}.ramp", "a ramp needs at least one week with sets_factor"))
+    for name, members in g.groups.items():
+        if len(set(members)) != len(members):
+            out.append(Issue(f, f"groups.{name}", "duplicate id"))
+
+
 # Order matters: structural reference checks run before checks that resolve templates.
 STRUCTURAL_CHECKS: tuple[Check, ...] = (
     check_vocabularies,
@@ -720,6 +858,8 @@ DEPENDENT_CHECKS: tuple[Check, ...] = (
     check_reason_codes,
     check_time_fill,
     check_emphasis,
+    check_short_sessions,
+    check_goals,
 )
 
 

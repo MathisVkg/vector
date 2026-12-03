@@ -1,15 +1,33 @@
 import { api, attempt } from '#lib/api/client.js';
 import type { PageLoad } from './$types';
 
-export const load: PageLoad = async ({ fetch, parent }) => {
-	const { me } = await parent();
-	const [health, rules, catalogue] = await Promise.all([
+// The system page (admins only, see +layout.ts): system info on the left; invites, users,
+// pattern coverage and the goal tester on the right (TASK-014).
+export const load: PageLoad = async ({ fetch, depends }) => {
+	depends('app:admin');
+	const [health, rules, catalogue, invites, users, goals, rulesContent, jobs] = await Promise.all([
 		attempt(api.health(fetch)),
 		attempt(api.rules(fetch)),
-		attempt(api.catalogue(fetch))
+		attempt(api.catalogue(fetch)),
+		attempt(api.invites(fetch)),
+		attempt(api.users(fetch)),
+		attempt(api.goals(fetch)),
+		attempt(api.rulesContent(fetch)),
+		attempt(api.jobs(10, fetch))
 	]);
 	// Not awaited: probing the model server can take up to 3 s; the card fills in when ready.
 	const llm = attempt(api.llmStatus(fetch));
-	const llmCalls = me?.is_superuser ? attempt(api.llmCalls(20, fetch)) : null;
-	return { health, rules, catalogue, llm, llmCalls };
+	const llmCalls = attempt(api.llmCalls(20, fetch));
+	return {
+		health,
+		rules,
+		catalogue,
+		llm,
+		llmCalls,
+		invites,
+		users,
+		goals: goals.ok ? goals.data : null,
+		rulesContent: rulesContent.ok ? rulesContent.data : null,
+		goalTestJob: jobs.ok ? (jobs.data.find((j) => j.kind === 'goal_test') ?? null) : null
+	};
 };
