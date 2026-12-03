@@ -28,7 +28,11 @@ COPY catalogue ./catalogue
 ENV RULES_DIR=/app/rules \
     CATALOGUE_DIR=/app/catalogue
 
-RUN useradd --create-home --uid 1000 vector && chown -R vector:vector /app
+# Normalise permissions: files copied from the build context keep the host's mode bits,
+# which can be 000 on ACL-based NAS shares (e.g. UGOS), making them unreadable at runtime.
+RUN useradd --create-home --uid 1000 vector \
+    && chmod -R u=rwX,go=rX /app \
+    && chown -R vector:vector /app
 USER vector
 
 EXPOSE 8000
