@@ -11,7 +11,7 @@ stall). Changed and added items carry the `time_fill` reason code.
 """
 
 from app.planner.base import PlanContext
-from app.planner.rule_planner import _dedupe, _Pick, _Run
+from app.planner.rule_planner import _dedupe, _Pick, _Run, held_sets
 from app.plans.schema import PlanDraft, PlanItem, Reason
 from app.rules.models import Role, Slot
 from app.validator.rules_math import (
@@ -107,6 +107,8 @@ class TimeFill:
                 it = draft.sessions[idx].items[k]
                 if it.role != role or not it.dosing_profile or trims_of(it.reasons):
                     continue
+                if held_sets(it):
+                    continue  # 0.4.1: kept at maintenance on purpose
                 dose = dose_for(self.run.rctx, it.dosing_profile)
                 if dose is None or it.sets + 1 > sets_range(dose, it.role, self.run.modifier).max:
                     continue

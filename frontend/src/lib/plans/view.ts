@@ -74,6 +74,22 @@ export function dateParts(iso: string): { day: number; month: number; year: numb
 	return { day, month, year };
 }
 
+/** "2026-12-07" → "7 December" (the plan page and the plan list, TASK-015). */
+export function dayMonth(iso: string): string {
+	const { day, month, year } = dateParts(iso);
+	const name = new Date(year, month - 1, day).toLocaleDateString('en-GB', { month: 'long' });
+	return `${day} ${name}`;
+}
+
+/** TASK-015: the active block's first draft week, shown on the Plan page when no plan is
+ * active this week ("Week 1 of your block is ready"). */
+export function readyBlockWeek<W extends { week_index: number; status: string }>(
+	block: { plans: W[] } | null | undefined
+): W | null {
+	const drafts = (block?.plans ?? []).filter((p) => p.status === 'draft');
+	return drafts.sort((a, b) => a.week_index - b.week_index)[0] ?? null;
+}
+
 // --- volume bars ------------------------------------------------------------------------
 
 export type VolumeStatus = 'below' | 'low' | 'target' | 'high' | 'over';

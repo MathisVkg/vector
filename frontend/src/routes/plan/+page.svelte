@@ -18,9 +18,10 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
-	import { goalLabel, label, modeLabel } from '#lib/i18n.js';
+	import { goalLabel, goalOrModeLabel, label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { localIsoDate } from '#lib/today.js';
+	import { dayMonth, readyBlockWeek } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -57,6 +58,22 @@
 	}
 
 	const block = $derived(data.activeBlock);
+	const ready = $derived(current ? null : readyBlockWeek(block));
+	let activating = $state(false);
+	let activateError = $state<string | null>(null);
+	async function activateReady() {
+		if (!ready) return;
+		activating = true;
+		activateError = null;
+		try {
+			await api.activatePlan(ready.plan_id);
+			await invalidate('app:plans');
+		} catch (err) {
+			activateError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+		} finally {
+			activating = false;
+		}
+	}
 	const blockNext = $derived(block ? blockView(block).next : null);
 	const blockGoal = $derived(
 		block ? goalLabel(block.goal_id ?? goals?.default_goal ?? 'general_fitness') : ''
@@ -161,9 +178,31 @@
 	{#if !data.current.ok && data.current.error.status !== 404}
 		<ErrorBox error={data.current.error} />
 	{:else}
-		<EmptyState title={m.plan_none_title()} text={m.plan_none_active()}>
-			{#snippet icon()}<CalendarDays />{/snippet}
-		</EmptyState>
+		{#if ready}
+			<!-- TASK-015: the block's draft week instead of "no plan" -->
+			<section class="ready-card" aria-labelledby="ready-title">
+				<CalendarDays aria-hidden="true" />
+				<div>
+					<strong id="ready-title">
+						{m.plan_block_week_ready({ n: String(ready.week_index) })}
+					</strong>
+					<p class="muted small">{m.plan_week_of({ date: dayMonth(ready.week_start) })}</p>
+					{#if activateError}<p class="form-error" role="alert">{activateError}</p>{/if}
+				</div>
+				<div class="row">
+					<Button href={resolve('/plan/[id]', { id: String(ready.plan_id) })}>
+						{m.block_open_week()}
+					</Button>
+					<Button variant="primary" onclick={activateReady} disabled={activating}>
+						{m.plan_activate()}
+					</Button>
+				</div>
+			</section>
+		{:else}
+			<EmptyState title={m.plan_none_title()} text={m.plan_none_active()}>
+				{#snippet icon()}<CalendarDays />{/snippet}
+			</EmptyState>
+		{/if}
 	{/if}
 {/if}
 
@@ -183,20 +222,22 @@
 			{#each data.plans.data as p (p.id)}
 				<li class="plan-row">
 					<a href={resolve('/plan/[id]', { id: String(p.id) })}>
-						<span class="when">{m.plan_week_of({ date: p.week_start })}</span>
+						<span class="when">{m.plan_week_of({ date: dayMonth(p.week_start) })}</span>
 						<Badge
 							tone={p.status === 'active' ? 'accent' : p.status === 'draft' ? 'warn' : 'neutral'}
 						>
 							{label('plan_status', p.status)}
 						</Badge>
-						<span class="muted small meta">{modeLabel(p.goal_mode)} · {p.sessions}×</span>
+						<span class="muted small meta">
+							{goalOrModeLabel(p.goal_id, p.goal_mode)} · {p.sessions}×
+						</span>
 						{#if p.logged_sessions}
 							<span class="muted small">{m.plan_logged({ n: String(p.logged_sessions) })}</span>
 						{/if}
 						<ChevronRight aria-hidden="true" class="chev" />
 					</a>
 					<IconButton
-						label={m.plan_delete_named({ date: p.week_start })}
+						label={m.plan_delete_named({ date: dayMonth(p.week_start) })}
 						onclick={() => askDelete(p)}
 					>
 						<Trash2 aria-hidden="true" />
@@ -210,7 +251,7 @@
 {#if !data.rules.ok}<ErrorBox error={data.rules.error} />{/if}
 {#if !data.goals.ok}<ErrorBox error={data.goals.error} />{/if}
 {#if rules && goals}
-	<Sheet bind:open={sheetOpen} title={m.sheet_title()}>
+	<Sheet bind:open={sheetOpen} title={m.sheet_title()} wide>
 		{#if sheetOpen}
 			<PlanSheet
 				{rules}
@@ -236,7 +277,8 @@
 		margin-bottom: var(--space-4);
 	}
 
-	.block-card {
+	.block-card,
+	.ready-card {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
@@ -248,16 +290,19 @@
 		background: var(--surface);
 	}
 
-	.block-card > div:first-of-type {
+	.block-card > div:first-of-type,
+	.ready-card > div:first-of-type {
 		flex: 1;
 		min-width: 12rem;
 	}
 
-	.block-card p {
+	.block-card p,
+	.ready-card p {
 		margin: 2px 0 0;
 	}
 
-	.block-card :global(svg) {
+	.block-card :global(svg),
+	.ready-card > :global(svg) {
 		width: 20px;
 		height: 20px;
 		color: var(--accent);

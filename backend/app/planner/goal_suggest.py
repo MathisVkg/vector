@@ -1,4 +1,5 @@
-"""The goal suggestion (prompt `goal_suggest/1`, TASK-014 D; replaces `planner_strategy`).
+"""The goal suggestion (prompt `goal_suggest/2`, TASK-014 D / TASK-015 D; replaces
+`planner_strategy`).
 
 The person describes their goal; the model picks a goal id from the list and copies the numbers
 and days the text gives, each value with a quote beside it. Deterministic checks decide what
@@ -9,7 +10,11 @@ reaches the form (TASK-013 suggestion 1b):
 - every day must appear in its quote ("tue", "Tuesday"; "weekend" = Saturday and Sunday);
 - one quote may support at most 2 fields (the goal id not counted);
 - a value outside the rules' ranges is dropped;
-- the goal id needs a quote but no strict match (it is a suggestion the user sees).
+- the goal id needs a quote of the text (TASK-015: else it is dropped, with the sport days
+  that came with it), and a climbing or running goal needs its sport named in the text;
+- an extra focus the chosen goal already has is dropped (TASK-015);
+- a session count whose quote is about another sport ("football twice a week") is dropped
+  (TASK-015).
 
 A value that fails is dropped and its form field stays unchanged. Without a model the
 suggestion is `unavailable`; planning never needs it.
@@ -52,6 +57,36 @@ DAY_WORDS = {
     "sun": ("sun", "sunday", "sundays"),
 }
 WEEKEND = ("weekend", "weekends")
+# TASK-015: the goal quote may be a whole sentence (the person's own words)
+GOAL_QUOTE_MAX = 200
+# TASK-015: a sport goal needs its sport in the text ("Marathon preparation" is not climbing)
+SPORT_GOAL_WORDS = {
+    "preparing_for_climbing": ("climb", "boulder"),
+    "alongside_climbing": ("climb", "boulder"),
+    "alongside_running": ("run", "jog", "marathon", "race", "km", "trail", "5k", "10k"),
+}
+
+
+def sport_named(goal_id: str, text: str) -> bool:
+    """True for a goal without a sport, or when a word of the text starts with its sport."""
+    stems = SPORT_GOAL_WORDS.get(goal_id)
+    if not stems:
+        return True
+    parts = [x for w in _words(text) for x in w.split("-")]  # "half-marathon"
+    return any(w.startswith(stems) for w in parts)
+
+
+# TASK-015: a count quoted about another sport is not the strength sessions
+SPORT_WORDS = {
+    "climb", "climbs", "climbing", "boulder", "bouldering", "run", "runs", "running", "jog",
+    "jogging", "race", "races", "marathon", "football", "soccer", "basketball", "tennis",
+    "padel", "squash", "swim", "swimming", "cycle", "cycling", "bike", "biking", "ride", "ski",
+    "skiing", "hockey", "rugby", "volleyball", "handball", "match", "matches", "games",
+}  # fmt: skip
+STRENGTH_WORDS = {
+    "session", "sessions", "gym", "strength", "train", "training", "workout", "workouts",
+    "lift", "lifting", "weights", "here", "app", "exercise", "exercises",
+}  # fmt: skip
 
 
 @lru_cache
@@ -76,8 +111,8 @@ def answer_model(goal_ids: tuple[str, ...], presets: tuple[str, ...]) -> type[Ba
 
 
 def model_for(rules: RuleSet) -> type[BaseModel]:
-    return answer_model(tuple(g.id for g in rules.goals.goals),
-                        tuple(sorted(rules.emphasis.presets)))  # fmt: skip
+    focus = sorted(n for n, p in rules.emphasis.presets.items() if not p.internal)  # 0.4.1
+    return answer_model(tuple(g.id for g in rules.goals.goals), tuple(focus))
 
 
 # --- the value checks -------------------------------------------------------------------------
@@ -89,7 +124,7 @@ def _words(text: str) -> list[str]:
 
 def numbers_in(quote: str) -> set[int]:
     """The numbers a quote states: digits, number words, "twice", "an hour"."""
-    q = normalize(quote)
+    q = normalize(quote).replace("-", " ")  # "half-hour" = "half hour"
     out: set[int] = set()
     for phrase, n in sorted(NUMBER_PHRASES.items(), key=lambda t: -len(t[0])):
         if phrase in q:  # longest first: "half an hour" is not also "an hour"
@@ -117,7 +152,8 @@ class SuggestedField(BaseModel):
 class Dropped(BaseModel):
     field: str
     reason: str  # no_quote / quote_not_in_text / value_not_in_quote / quote_reused / range /
-    #              not_asked / days
+    #              not_asked / days / in_goal / other_sport / goal_dropped /
+    #              sport_not_in_text (TASK-015)
 
 
 class SuggestResult(BaseModel):
@@ -137,10 +173,23 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
     a = answer.model_dump()
     out = SuggestResult(source="model")
     goal = rules.goals.get(a.get("goal_id"))
-    if goal is not None and (a.get("goal_quote") or "").strip():
-        out.goal_id = SuggestedField(value=goal.id, quote=a["goal_quote"].strip())
-    elif goal is not None:
+    goal_quote = (a.get("goal_quote") or "").strip()
+    if goal is not None and not goal_quote:
         out.dropped.append(Dropped(field="goal_id", reason="no_quote"))
+        goal = None
+    elif goal is not None and not quote_ok(goal_quote, text, GOAL_QUOTE_MAX):
+        # TASK-015: an invented quote; the goal (and its sport days) are not suggested
+        out.dropped.append(Dropped(field="goal_id", reason="quote_not_in_text"))
+        goal = None
+    if goal is not None and not sport_named(goal.id, text):
+        # TASK-015: a climbing / running goal for a text that never names the sport
+        out.dropped.append(Dropped(field="goal_id", reason="sport_not_in_text"))
+        goal = None
+    if goal is not None:
+        out.goal_id = SuggestedField(value=goal.id, quote=goal_quote)
+    elif a.get("other_sport_days"):
+        out.dropped.append(Dropped(field="other_sport_days", reason="goal_dropped"))
+        a["other_sport_days"] = []
     chosen = (
         goal or rules.goals.get(form.get("goal_id")) or rules.goals.get(rules.goals.default_goal)
     )
@@ -164,6 +213,10 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
             if value not in numbers_in(quote):
                 drop("value_not_in_quote")
                 continue
+            words = set(_words(quote))
+            if name == "sessions_per_week" and words & SPORT_WORDS and not words & STRENGTH_WORDS:
+                drop("other_sport")  # "football twice a week" is not 2 strength sessions
+                continue
             rng = (
                 inputs.sessions_per_week if name == "sessions_per_week" else inputs.max_session_min
             )
@@ -174,9 +227,14 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
             if not set(value) <= days_in(quote):
                 drop("value_not_in_quote")
                 continue
+            if set(_words(quote)) & set(WEEKEND):  # "weekend" = Saturday and Sunday
+                value = [*value, "sat", "sun"]
             value = sorted(set(value), key=WEEKDAYS.index)
         if name == "other_sport_days" and not chosen.other_sport.ask_days:
             drop("not_asked")
+            continue
+        if name == "extra_focus" and value in chosen.presets:
+            drop("in_goal")  # TASK-015: the goal already has this focus
             continue
         if name == "training_days":
             spw = out.fields["sessions_per_week"].value if "sessions_per_week" in out.fields \
@@ -213,7 +271,7 @@ def brief(text: str, rules: RuleSet, form: dict[str, Any]) -> dict[str, Any]:
             }
             for g in rules.goals.goals
         ],  # fmt: skip
-        "focus_options": sorted(rules.emphasis.presets),
+        "focus_options": sorted(n for n, p in rules.emphasis.presets.items() if not p.internal),
         "form": {
             k: form.get(k)
             for k in ("goal_id", "sessions_per_week", "max_session_min", "days", "other_sport_days")

@@ -26,7 +26,7 @@
 # dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
 # to meet one. Changed slots and restricted picks get the reason code below.
 
-version: 0.4.0
+version: 0.4.1
 
 max_presets: 2
 reason_code: emphasis_swap
@@ -46,7 +46,13 @@ trim_reason_code: emphasis_trim     # 0.4.0: a main one set below its range for 
 week_levels:
   low:    { sets_factor: 0.8, reason_code: block_light_week }
   normal: {}
-  high:   { extra_sets: 1 }     # +1 set on the week-focus items, within §5 ranges and §6 caps
+  # 0.4.1 (TASK-015): +1 set on secondaries and accessories, then mains, each up to one set
+  # over its §5 range, within the §6 caps and the time budget (a week focus preset adds its own)
+  high:
+    extra_sets: 1
+    roles: [secondary, accessory, main]
+    above_range: { secondary: 1, accessory: 1, main: 1 }
+    reason_code: block_high_week
 
 # 0.3.1 (TASK-013): a block week with a focus preset gets `extra_sets` on that preset's items (a
 # `high` week without one: on the mains), up to `above_range` sets over the §5 range (marked with
@@ -171,6 +177,48 @@ presets:
   conditioning:
     conflicts: [running_support]
     finisher: always
+
+  # --- 0.4.1 (TASK-015): goal rules (goals.yaml `rules` / `two_session_rules`) -------------
+  # `internal`: never a user focus, not counted in max_presets; their added slots are kept by
+  # the item cap and the time budget (a lower-value accessory goes instead)
+  climbing_grip:                  # Preparing for climbing: a grip / hang item every week
+    internal: true
+    weekly:
+      - id: grip_item
+        match: { ids: [dead_hang, hanging_knee_raise, hanging_leg_raise] }
+        min: 1
+        # a hanging core item in a core slot first; the added dead-hang slot only when that
+        # doesn't fit. Needs a pull-up bar; without one: emphasis_unmet (a warning)
+        fix: [restrict, add]
+        restrict_patterns: [core_ext]
+        add: { patterns: [v_pull], role: accessory, dosing: core }
+
+  legs_maintenance:               # Preparing for climbing: lower-body secondaries at their minimum
+    internal: true
+    lower_body_secondary_sets: minimum
+
+  core_every_session:             # 2 sessions a week: a core item in every session
+    internal: true
+    every_session:
+      - id: core_every_session
+        match: { patterns: [core_ext, core_rot] }
+        fix: [add]
+        add: { patterns: [core_ext, core_rot], role: accessory, dosing: core, alternate: true }
+
+  side_core_every_session:        # Alongside running at 2 sessions: side / anti-rotation core
+    internal: true
+    bonus:
+      ids: [side_plank_knees, side_plank, side_plank_leg_raise, copenhagen_plank, suitcase_hold,
+            suitcase_carry, pallof_press]
+    every_session:
+      - id: side_core_every_session
+        match:
+          patterns: [core_rot]
+          ids: [side_plank_knees, side_plank, side_plank_leg_raise, copenhagen_plank,
+                suitcase_hold, suitcase_carry, pallof_press]
+        fix: [restrict, add]
+        restrict_patterns: [core_ext]   # the session's front core slot becomes side core
+        add: { patterns: [core_rot], role: accessory, dosing: core }
 
 # 0.3.1 (TASK-013) – parts of a strategy that can't work in a situation. Applied when the
 # strategy is resolved: dropped presets / required patterns get a note on the review card;

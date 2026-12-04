@@ -155,6 +155,7 @@ class PlanListItem(BaseModel):
     planner: str
     created_at: datetime
     goal_mode: str
+    goal_id: str | None = None  # TASK-015: the header shows the goal; None for old plans
     sessions: int
     block_id: int | None = None
     week_index: int | None = None
@@ -339,6 +340,7 @@ async def list_plans(
             planner=p.planner,
             created_at=p.created_at,
             goal_mode=p.inputs.get("goal_mode", ""),
+            goal_id=(p.inputs.get("strategy") or {}).get("goal_id"),
             sessions=counts.get(p.id, 0),
             block_id=p.block_id,
             week_index=p.week_index,

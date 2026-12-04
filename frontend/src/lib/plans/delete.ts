@@ -61,3 +61,16 @@ export function suggestClimbingMode(
 	);
 	return days.size >= rule.minDays;
 }
+
+/** TASK-015: deleting a block deletes its draft weeks; an active or logged week is kept as a
+ * single week (the API needs `?confirm=true` then). */
+export interface BlockDeleteInfo {
+	drafts: number;
+	kept: number;
+	confirm: boolean;
+}
+
+export function blockDeleteInfo(block: { plans: unknown[]; kept_weeks?: number }): BlockDeleteInfo {
+	const kept = block.kept_weeks ?? 0;
+	return { drafts: Math.max(block.plans.length - kept, 0), kept, confirm: kept > 0 };
+}

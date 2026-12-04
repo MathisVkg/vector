@@ -2,9 +2,10 @@
 	// Desktop top bar (≥ 800 px): logo, main links, user and logout (System: from Profile).
 	import { resolve } from '$app/paths';
 	import { LogOut } from '@lucide/svelte';
-	import { label } from '../../i18n.js';
+	import { message } from '../../i18n.js';
 	import type { NavId, NavLink } from '../../nav.js';
 	import { m } from '../../paraglide/messages.js';
+	import { NAV_ICONS } from './navIcons.js';
 
 	let {
 		links,
@@ -26,8 +27,9 @@
 	{#if name !== null}
 		<nav aria-label={m.nav_main()}>
 			{#each links as link (link.id)}
+				{@const Icon = NAV_ICONS[link.icon]}
 				<a href={resolve(link.href)} aria-current={active === link.id ? 'page' : undefined}>
-					{label('nav', link.id)}
+					<Icon aria-hidden="true" />{message(link.labelKey)}
 				</a>
 			{/each}
 		</nav>
@@ -77,9 +79,26 @@
 		margin-left: auto;
 	}
 
-	nav a,
+	/* TASK-015: restored (TASK-014 dropped this rule together with the System link) */
+	nav a {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		padding: 8px 14px;
+		border-radius: 10px;
+		color: var(--muted);
+		text-decoration: none;
+		font-size: 15px;
+	}
+
+	nav a :global(svg) {
+		width: 17px;
+		height: 17px;
+	}
+
 	nav a:hover {
 		color: var(--text);
+		background: var(--surface-2);
 	}
 
 	nav a[aria-current='page'] {

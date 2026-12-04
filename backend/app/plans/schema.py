@@ -100,6 +100,7 @@ class RemovedSlot(Model):
         "climbing_recovery",
         "volume_limit",  # 0.4.0: the §6 cap dropped an accessory (no one-set extras)
         "item_cap",  # 0.3.1: over max_items_per_session (preset slots)
+        "goal_rule_met",  # 0.4.1: a goal rule's backup slot; another item already meets it
     ]
 
 
@@ -137,6 +138,10 @@ class VolumeLine(Model):
 class PlanWarning(Model):
     code: str
     params: dict[str, str] = {}
+    # 0.4.1: not shown to the user (a lighter week: break, ramp, deload, block `low`); kept
+    # for the goal tester and the rules check. Left out of the JSON when false (old plans and
+    # snapshots unchanged)
+    suppressed: bool = Field(default=False, exclude_if=lambda v: not v)
 
 
 class Capabilities(Model):

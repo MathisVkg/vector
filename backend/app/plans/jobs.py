@@ -37,6 +37,7 @@ from app.planner.base import InvalidRequest, PlanRejected
 from app.planner.outline_call import (
     OutlineResult,
     ask_outline,
+    block_weeks,
     meta_json,
     planner_model,
     template_outline,
@@ -303,9 +304,12 @@ def focus_view(outline: dict, n: int, focus: WeekFocus | None, meta: dict) -> di
     if focus is None or focus.preset is None:
         return None
     weeks = outline.get("weeks") or []
-    text = (weeks[n - 1].get("focus") if 0 < n <= len(weeks) else None) or None
-    changed = [c for c in meta.get("week_focus") or [] if c.startswith("+")]
-    return {"week": n, "focus": text, "preset": focus.preset, "sets_added": len(changed)}
+    week = weeks[n - 1] if 0 < n <= len(weeks) else {}
+    text = week.get("focus") or None  # an old block's model title
+    code = " week_focus"  # 0.4.1: the high week's sets (block_high_week) are not the focus's
+    changed = [c for c in meta.get("week_focus") or [] if c.startswith("+") and c.endswith(code)]
+    return {"week": n, "focus": text, "title_keys": week.get("title_keys"),
+            "preset": focus.preset, "sets_added": len(changed)}  # fmt: skip
 
 
 async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
@@ -327,20 +331,13 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     await steps("rules", "done", None)
     goal = rules.goals.get(strategy.goal_id or "")
     text = (request.get("goal_text") or "").strip()
+    weeks = block_weeks(goal, strategy.emphasis)  # the goal's block: levels, presets, ramp
     if llm_client.configured():
-        outline = await ask_outline(ctx, text or (goal.id if goal else ""), user_id, steps)
+        outline = await ask_outline(ctx, text or (goal.id if goal else ""), user_id, steps, weeks)
     else:
-        outline = OutlineResult(template_outline(), {"fallback_reason": "assistant off"}, False)
+        outline = OutlineResult(template_outline(weeks), {"fallback_reason": "assistant off"},
+                                False)  # fmt: skip
     out = dict(outline.outline)
-    if goal is not None:  # the goal's block decides each week's volume and preset
-        weeks = [dict(w) for w in out.get("weeks") or []]
-        for i, (w, gw) in enumerate(zip(weeks, goal.block, strict=False)):
-            weeks[i] = w | {
-                "volume_level": gw.volume_level,
-                "deload": gw.volume_level == "low",
-                "emphasis": gw.preset if gw.preset in strategy.emphasis else None,
-            }
-        out["weeks"] = weeks
     meta["week_focus_view"] = focus_view(out, 1, goal_week_focus(rules, strategy, 1), meta)
     await steps("save", "running", None)
     meta["outline"] = meta_json(outline.meta) | {"from_model": outline.from_model}
@@ -362,6 +359,12 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
             prompt_versions={"planner_outline": load_prompt("planner_outline").version},
             status="active", strategy=strategy.model_dump(mode="json"), goal_id=strategy.goal_id,
         )  # fmt: skip
+        # one active block per user (TASK-015): the earlier one is archived, its weeks stay
+        await s.execute(
+            update(PlanBlock)
+            .where(PlanBlock.user_id == user_id, PlanBlock.status == "active")
+            .values(status="archived")
+        )
         s.add(block)
         await s.flush()
         plan = await _save_week(s, user_id, draft, meta, block_id=block.id, week_index=1)
@@ -524,6 +527,16 @@ async def _goal_test(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
 
 def is_goal_test(plan: Plan) -> bool:
     return bool((plan.planner_meta or {}).get("goal_test"))
+
+
+async def logged_plan_ids(session: AsyncSession, plan_ids: list[int]) -> set[int]:
+    """The plans with at least one session log (their history is kept, TASK-015)."""
+    if not plan_ids:
+        return set()
+    rows = await session.scalars(
+        select(SessionLog.plan_id).where(SessionLog.plan_id.in_(plan_ids)).distinct()
+    )
+    return set(rows.all())
 
 
 async def delete_counts(session: AsyncSession, plan_ids: list[int]) -> dict[str, int]:

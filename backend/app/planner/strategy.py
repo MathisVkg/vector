@@ -133,6 +133,7 @@ class PlanStrategy(BaseModel):
     external_activity: ExternalActivity = ExternalActivity()
     emphasis: list[str] = []  # the goal's presets, then the extra focus
     extra_focus: str | None = None
+    goal_rules: list[str] = []  # 0.4.1: internal presets of the goal (grip, core, legs)
     required_patterns: list[str] = []
     required_every_session: list[str] = []
     prefer_exercises: list[str] = []
@@ -297,7 +298,20 @@ def strategy_for_goal(form: FormValues, checks: Checks) -> PlanStrategy:
         else [],  # fmt: skip
         notes=notes,
     )
-    return clamp(strategy, form, checks)
+    s = clamp(strategy, form, checks)
+    s.goal_rules = goal_rules_for(rules, goal, s.sessions_per_week)
+    return s
+
+
+def goal_rules_for(rules: RuleSet, goal, sessions_per_week: int) -> list[str]:
+    """0.4.1: the goal's internal presets: its `rules`, plus at 2 sessions a week its
+    `two_session_rules` (default: the file's, e.g. a core item every session)."""
+    two = goal.two_session_rules
+    if two is None:
+        two = rules.goals.two_session_rules
+    names = [*goal.rules, *(two if sessions_per_week == 2 else ())]
+    known = rules.emphasis.presets
+    return [n for n in dict.fromkeys(names) if n in known and known[n].internal]
 
 
 def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrategy:
@@ -456,7 +470,13 @@ def relaxations(strategy: PlanStrategy, form: FormValues, rules: RuleSet | None 
             "notes": [*s.notes, note("relax_prefer")],
         })  # fmt: skip
         yield s, "prefer"
-    # last resort: the goal's own parts (TASK-013 order), then the form only
+    # last resort: the goal's own parts (goal rules, TASK-013 order), then the form only
+    for r in reversed(list(s.goal_rules)):
+        s = s.model_copy(deep=True, update={
+            "goal_rules": [x for x in s.goal_rules if x != r],
+            "notes": [*s.notes, note("relax_goal_rule", rule=r)],
+        })  # fmt: skip
+        yield s, f"goal_rule:{r}"
     for p in reversed(list(s.required_patterns)):
         s = s.model_copy(deep=True, update={
             "required_patterns": [x for x in s.required_patterns if x != p],
@@ -479,7 +499,7 @@ def relaxations(strategy: PlanStrategy, form: FormValues, rules: RuleSet | None 
     )
 
 
-# --- quotes (the goal suggestion, goal_suggest/1) -------------------------------------------
+# --- quotes (the goal suggestion, goal_suggest/2) -------------------------------------------
 
 _QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "_": " "})
 _EDGE = " \t.,;:!?\"'()"
@@ -492,9 +512,9 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", t).strip()
 
 
-def quote_ok(quote: str | None, goal: str) -> bool:
-    """An exact quote from the goal text of at most `EVIDENCE_MAX` characters."""
+def quote_ok(quote: str | None, goal: str, max_len: int = EVIDENCE_MAX) -> bool:
+    """An exact quote from the goal text of at most `max_len` characters."""
     if not quote:
         return False
     q = normalize(quote).strip(_EDGE)
-    return bool(q) and len(q) <= EVIDENCE_MAX and q in normalize(goal)
+    return bool(q) and len(q) <= max_len and q in normalize(goal)

@@ -282,7 +282,13 @@
 							{/each}
 							{#if plan.warnings.length}
 								<ul class="warnings small">
-									{#each plan.warnings as w, i (i)}<li>{warningText(w)}</li>{/each}
+									{#each plan.warnings as w, i (i)}
+										<li class:suppressed={w.suppressed}>
+											{warningText(w)}{#if w.suppressed}
+												<span class="muted"> · {m.tester_warning_suppressed()}</span>
+											{/if}
+										</li>
+									{/each}
 								</ul>
 							{:else}
 								<p class="muted small">{m.tester_no_warnings()}</p>
@@ -440,6 +446,10 @@
 		margin: 0;
 		padding-left: 1.1rem;
 		color: var(--warn);
+	}
+
+	.warnings .suppressed {
+		color: var(--muted);
 	}
 
 	.rate {

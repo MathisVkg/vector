@@ -13,7 +13,7 @@ from datetime import timedelta
 from app.exercises.models import Catalogue
 from app.plans.schema import WEEKDAYS, PlanDraft
 from app.rules.models import GoalMode, Level, RuleSet, Stability
-from app.validator.emphasis import plan_layout, unmet
+from app.validator.emphasis import all_presets, plan_layout, unmet
 from app.validator.rules_math import (
     LOADED,
     RuleContext,
@@ -215,6 +215,7 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 "climbing_recovery",
                 "item_cap",
                 "volume_limit",
+                "goal_rule_met",
             ):
                 out.append(Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}"))
     return out
@@ -278,7 +279,7 @@ def check_strategy(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     }
     sessions = sorted(plan.sessions, key=lambda s: s.order)
     for preset, rule in unmet(
-        sessions, ctx.rules, ctx.catalogue, ctx, st.get("emphasis", []), plan.inputs.finisher
+        sessions, ctx.rules, ctx.catalogue, ctx, all_presets(st), plan.inputs.finisher
     ):
         if (preset, rule) not in warned:
             out.append(
@@ -398,6 +399,16 @@ def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 and any(r.code == wf.reason_code for r in it.reasons)
             ):  # 0.3.1: the block week's focus may add sets over the §5 range
                 allowed = allowed.model_copy(update={"max": allowed.max + wf.above_range})
+            hl = ctx.rules.emphasis.week_levels.get("high")
+            if (
+                hl is not None
+                and hl.reason_code
+                and plan.planner == "strategist"
+                and any(r.code == hl.reason_code for r in it.reasons)
+            ):  # 0.4.1: the block's high week may add a set over the §5 range
+                allowed = allowed.model_copy(
+                    update={"max": allowed.max + hl.above_range.get(it.role, 0)}
+                )
             if it.sets not in allowed:
                 v(f"{it.sets} sets outside {allowed.min}-{allowed.max}")
             ex = ctx.exercise(it.exercise_id)

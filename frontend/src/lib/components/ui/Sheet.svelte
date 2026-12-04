@@ -3,13 +3,22 @@
 	// behind is inert, focus stays inside, Esc closes. Focus returns to the opener on close.
 	import { X } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
+	import { m } from '#lib/paraglide/messages.js';
 
 	let {
 		open = $bindable(false),
 		title,
 		children,
-		footer
-	}: { open?: boolean; title: string; children: Snippet; footer?: Snippet } = $props();
+		footer,
+		wide = false
+	}: {
+		open?: boolean;
+		title: string;
+		children: Snippet;
+		footer?: Snippet;
+		/** TASK-015: a wide dialog on desktop (from 1000 px), e.g. the two-column Plan sheet */
+		wide?: boolean;
+	} = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
 	let opener: Element | null = null;
@@ -34,11 +43,16 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class="sheet" aria-label={title} {onclose} onclick={backdrop}>
+<dialog bind:this={dialog} class="sheet" class:wide aria-label={title} {onclose} onclick={backdrop}>
 	<div class="inner">
 		<header>
 			<h2>{title}</h2>
-			<button type="button" class="close" aria-label="Close" onclick={() => (open = false)}>
+			<button
+				type="button"
+				class="close"
+				aria-label={m.common_close()}
+				onclick={() => (open = false)}
+			>
 				<X aria-hidden="true" />
 			</button>
 		</header>
@@ -105,6 +119,13 @@
 		display: flex;
 		gap: var(--space-2);
 		justify-content: flex-end;
+	}
+
+	@media (min-width: 1000px) {
+		.sheet.wide {
+			width: min(68rem, calc(100% - 2 * var(--space-6)));
+			max-height: min(94vh, 64rem);
+		}
 	}
 
 	@media (max-width: 799px) {

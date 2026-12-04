@@ -7,17 +7,23 @@ export type NavId = 'today' | 'plan' | 'exercises' | 'history' | 'profile';
 /** App routes the navigation links to (typed so resolve() accepts them). */
 export type NavHref = '/' | '/plan' | '/exercises' | '/history' | '/profile';
 
+/** Icon names (components/ui/navIcons.ts maps them to Lucide icons). */
+export type NavIcon = 'zap' | 'calendar' | 'dumbbell' | 'history' | 'user';
+
 export interface NavLink {
 	id: NavId;
 	href: NavHref;
+	icon: NavIcon;
+	/** Translation key of the label. */
+	labelKey: `nav_${NavId}`;
 }
 
 const LINKS: readonly NavLink[] = [
-	{ id: 'today', href: '/' },
-	{ id: 'plan', href: '/plan' },
-	{ id: 'exercises', href: '/exercises' },
-	{ id: 'history', href: '/history' },
-	{ id: 'profile', href: '/profile' }
+	{ id: 'today', href: '/', icon: 'zap', labelKey: 'nav_today' },
+	{ id: 'plan', href: '/plan', icon: 'calendar', labelKey: 'nav_plan' },
+	{ id: 'exercises', href: '/exercises', icon: 'dumbbell', labelKey: 'nav_exercises' },
+	{ id: 'history', href: '/history', icon: 'history', labelKey: 'nav_history' },
+	{ id: 'profile', href: '/profile', icon: 'user', labelKey: 'nav_profile' }
 ];
 
 /** Desktop top bar: Today · Plan · Exercises · History · Profile. */

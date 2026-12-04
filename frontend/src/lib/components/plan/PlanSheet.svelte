@@ -243,7 +243,8 @@
 {/snippet}
 
 <form class="sheet" onsubmit={submit}>
-	<fieldset>
+	<!-- TASK-015 (B2): on desktop the goals on the left, the rest on the right -->
+	<fieldset class="left">
 		<legend>{m.sheet_goal()} {@render chip('goalId')}</legend>
 		{#each groupedGoals(goals.goals) as g (g.group)}
 			<div class="group" role="radiogroup" aria-label={label('goal_group', g.group)}>
@@ -270,204 +271,243 @@
 		{/if}
 	</fieldset>
 
-	{#if mode === 'plan'}
-		<div class="describe">
-			<label for="goal-text">{m.sheet_describe()}</label>
-			<textarea
-				id="goal-text"
-				rows="2"
-				maxlength="1000"
-				placeholder={m.sheet_describe_placeholder()}
-				bind:value={form.goalText}></textarea>
-			<div class="row">
-				<Button
-					onclick={suggest}
-					disabled={!assistant || suggesting || form.goalText.trim().length < 3}
-				>
-					<Sparkles aria-hidden="true" />{suggesting ? m.sheet_suggesting() : m.sheet_suggest()}
-				</Button>
-				<small class="muted">{assistant ? m.sheet_suggest_help() : m.sheet_suggest_off()}</small>
+	<div class="right">
+		{#if mode === 'plan'}
+			<div class="describe">
+				<label for="goal-text">{m.sheet_describe()}</label>
+				<textarea
+					id="goal-text"
+					rows="2"
+					maxlength="1000"
+					placeholder={m.sheet_describe_placeholder()}
+					bind:value={form.goalText}></textarea>
+				<div class="row">
+					<Button
+						onclick={suggest}
+						disabled={!assistant || suggesting || form.goalText.trim().length < 3}
+					>
+						<Sparkles aria-hidden="true" />{suggesting ? m.sheet_suggesting() : m.sheet_suggest()}
+					</Button>
+					<small class="muted">{assistant ? m.sheet_suggest_help() : m.sheet_suggest_off()}</small>
+				</div>
+				{#if suggestNote}<p class="muted small" aria-live="polite">{suggestNote}</p>{/if}
 			</div>
-			{#if suggestNote}<p class="muted small" aria-live="polite">{suggestNote}</p>{/if}
+
+			<SegmentedControl
+				label={m.sheet_length()}
+				bind:value={form.length}
+				options={[
+					{ value: 'week', label: m.sheet_length_week() },
+					{ value: 'block', label: m.sheet_length_block() }
+				]}
+			/>
+
+			<label>
+				<span>{m.plan_week_start()}</span>
+				<input type="date" bind:value={form.weekStart} required />
+			</label>
+		{/if}
+
+		<div class="two">
+			<label>
+				<span>{m.profile_sessions_per_week()} {@render chip('sessions')}</span>
+				<select value={form.sessions} onchange={(e) => setSessions(Number(e.currentTarget.value))}>
+					{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
+						<option value={n}>{n}</option>
+					{/each}
+				</select>
+			</label>
+			<label>
+				<span>{m.profile_max_session_min()} {@render chip('minutes')}</span>
+				<select bind:value={form.minutes} onchange={() => edit('minutes')}>
+					{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
+						<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
+					{/each}
+				</select>
+			</label>
 		</div>
 
-		<SegmentedControl
-			label={m.sheet_length()}
-			bind:value={form.length}
-			options={[
-				{ value: 'week', label: m.sheet_length_week() },
-				{ value: 'block', label: m.sheet_length_block() }
-			]}
-		/>
-
-		<label>
-			<span>{m.plan_week_start()}</span>
-			<input type="date" bind:value={form.weekStart} required />
-		</label>
-	{/if}
-
-	<div class="two">
-		<label>
-			<span>{m.profile_sessions_per_week()} {@render chip('sessions')}</span>
-			<select value={form.sessions} onchange={(e) => setSessions(Number(e.currentTarget.value))}>
-				{#each range(rules.rule_set.inputs.sessions_per_week.min, rules.rule_set.inputs.sessions_per_week.max) as n (n)}
-					<option value={n}>{n}</option>
-				{/each}
-			</select>
-		</label>
-		<label>
-			<span>{m.profile_max_session_min()} {@render chip('minutes')}</span>
-			<select bind:value={form.minutes} onchange={() => edit('minutes')}>
-				{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
-					<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
-				{/each}
-			</select>
-		</label>
-	</div>
-
-	<fieldset>
-		<legend>{m.plan_days({ n: String(form.sessions) })} {@render chip('days')}</legend>
-		<div class="days">
-			{#each WEEKDAYS as day (day)}
-				<Chip
-					shape="pill"
-					selected={form.days.includes(day)}
-					onclick={() => {
-						form.days = toggle(form.days, day);
-						edit('days');
-					}}
-				>
-					{label('weekday', day)}
-				</Chip>
-			{/each}
-		</div>
-	</fieldset>
-
-	{#if asksSportDays(goal)}
 		<fieldset>
-			<legend>
-				{label('sheet_sport_days', goal?.other_sport.type ?? 'none')}
-				{@render chip('otherSportDays')}
-			</legend>
+			<legend>{m.plan_days({ n: String(form.sessions) })} {@render chip('days')}</legend>
 			<div class="days">
 				{#each WEEKDAYS as day (day)}
 					<Chip
 						shape="pill"
-						selected={form.otherSportDays.includes(day)}
+						selected={form.days.includes(day)}
 						onclick={() => {
-							form.otherSportDays = toggle(form.otherSportDays, day);
-							edit('otherSportDays');
+							form.days = toggle(form.days, day);
+							edit('days');
 						}}
 					>
 						{label('weekday', day)}
 					</Chip>
 				{/each}
 			</div>
-			<small class="muted">{m.sheet_sport_days_help()}</small>
 		</fieldset>
-	{/if}
 
-	<details class="advanced" ontoggle={loadExercises}>
-		<summary><ChevronDown aria-hidden="true" />{m.sheet_advanced()}</summary>
-		<div class="advanced-body">
-			{#if mode === 'plan'}
-				<fieldset>
-					<legend>{m.plan_days_since()}</legend>
-					<label class="check">
-						<input type="checkbox" bind:checked={form.unknownBreak} />
-						{m.plan_days_since_unknown()}
-					</label>
-					{#if !form.unknownBreak}
-						<input
-							type="text"
-							inputmode="numeric"
-							placeholder="3"
-							aria-label={m.plan_days_since()}
-							bind:value={form.daysSince}
-							oninput={() => (sinceEdited = true)}
-						/>
-					{/if}
-				</fieldset>
-			{/if}
-			<label>
-				<span>{m.sheet_extra_focus()} {@render chip('extraFocus')}</span>
-				<select
-					bind:value={form.extraFocus}
-					disabled={!goal?.extra_focus_allowed}
-					onchange={() => edit('extraFocus')}
-				>
-					<option value={null}>{m.strategy_none()}</option>
-					{#each goals.presets.filter((p) => !goal?.presets.includes(p)) as p (p)}
-						<option value={p}>{label('emphasis', p)}</option>
+		{#if asksSportDays(goal)}
+			<fieldset>
+				<legend>
+					{label('sheet_sport_days', goal?.other_sport.type ?? 'none')}
+					{@render chip('otherSportDays')}
+				</legend>
+				<div class="days">
+					{#each WEEKDAYS as day (day)}
+						<Chip
+							shape="pill"
+							selected={form.otherSportDays.includes(day)}
+							onclick={() => {
+								form.otherSportDays = toggle(form.otherSportDays, day);
+								edit('otherSportDays');
+							}}
+						>
+							{label('weekday', day)}
+						</Chip>
 					{/each}
-				</select>
-				<small class="muted">
-					{goal?.extra_focus_allowed ? m.sheet_extra_focus_help() : m.sheet_extra_focus_full()}
-				</small>
-			</label>
-			{#each [{ list: 'prefer', max: 10 }, { list: 'avoid', max: 20 }] as const as row (row.list)}
-				<div class="ids">
-					<label>
-						<span>{row.list === 'prefer' ? m.sheet_prefer() : m.sheet_avoid()}</span>
-						<div class="row">
-							<input
-								list="sheet-exercises"
-								placeholder={m.sheet_exercise_placeholder()}
-								value={row.list === 'prefer' ? pickPrefer : pickAvoid}
-								oninput={(e) =>
-									row.list === 'prefer'
-										? (pickPrefer = e.currentTarget.value)
-										: (pickAvoid = e.currentTarget.value)}
-								disabled={form[row.list].length >= row.max}
-							/>
-							<Button onclick={() => add(row.list, row.list === 'prefer' ? pickPrefer : pickAvoid)}>
-								{m.strategy_add()}
-							</Button>
-						</div>
-					</label>
-					{#if form[row.list].length}
-						<ul class="chips">
-							{#each form[row.list] as id (id)}
-								<li>
-									<span>{exerciseNames[id] ?? id}</span>
-									<button
-										type="button"
-										aria-label={m.strategy_remove({ name: exerciseNames[id] ?? id })}
-										onclick={() => (form[row.list] = form[row.list].filter((x) => x !== id))}
-									>
-										<X aria-hidden="true" />
-									</button>
-								</li>
-							{/each}
-						</ul>
-					{/if}
 				</div>
-			{/each}
-			<datalist id="sheet-exercises">
-				{#each Object.values(exerciseNames) as name (name)}<option value={name}></option>{/each}
-			</datalist>
-		</div>
-	</details>
+				<small class="muted">{m.sheet_sport_days_help()}</small>
+			</fieldset>
+		{/if}
 
-	{#if admin && mode === 'plan'}
-		<label class="check">
-			<input type="checkbox" bind:checked={form.testSkip} />
-			{m.plan_test_skip_break()}
-		</label>
-		{#if form.testSkip}<small class="muted">{m.plan_test_skip_break_help()}</small>{/if}
-	{/if}
+		<details class="advanced" ontoggle={loadExercises}>
+			<summary><ChevronDown aria-hidden="true" />{m.sheet_advanced()}</summary>
+			<div class="advanced-body">
+				{#if mode === 'plan'}
+					<fieldset>
+						<legend>{m.plan_days_since()}</legend>
+						<label class="check">
+							<input type="checkbox" bind:checked={form.unknownBreak} />
+							{m.plan_days_since_unknown()}
+						</label>
+						{#if !form.unknownBreak}
+							<input
+								type="text"
+								inputmode="numeric"
+								placeholder="3"
+								aria-label={m.plan_days_since()}
+								bind:value={form.daysSince}
+								oninput={() => (sinceEdited = true)}
+							/>
+						{/if}
+					</fieldset>
+				{/if}
+				<label>
+					<span>{m.sheet_extra_focus()} {@render chip('extraFocus')}</span>
+					<select
+						bind:value={form.extraFocus}
+						disabled={!goal?.extra_focus_allowed}
+						onchange={() => edit('extraFocus')}
+					>
+						<option value={null}>{m.strategy_none()}</option>
+						{#each goals.presets.filter((p) => !goal?.presets.includes(p)) as p (p)}
+							<option value={p}>{label('emphasis', p)}</option>
+						{/each}
+					</select>
+					<small class="muted">
+						{goal?.extra_focus_allowed ? m.sheet_extra_focus_help() : m.sheet_extra_focus_full()}
+					</small>
+				</label>
+				{#each [{ list: 'prefer', max: 10 }, { list: 'avoid', max: 20 }] as const as row (row.list)}
+					<div class="ids">
+						<label>
+							<span>{row.list === 'prefer' ? m.sheet_prefer() : m.sheet_avoid()}</span>
+							<div class="row">
+								<input
+									type="text"
+									list="sheet-exercises"
+									placeholder={m.sheet_exercise_placeholder()}
+									value={row.list === 'prefer' ? pickPrefer : pickAvoid}
+									oninput={(e) =>
+										row.list === 'prefer'
+											? (pickPrefer = e.currentTarget.value)
+											: (pickAvoid = e.currentTarget.value)}
+									disabled={form[row.list].length >= row.max}
+								/>
+								<Button
+									onclick={() => add(row.list, row.list === 'prefer' ? pickPrefer : pickAvoid)}
+								>
+									{m.strategy_add()}
+								</Button>
+							</div>
+						</label>
+						{#if form[row.list].length}
+							<ul class="chips">
+								{#each form[row.list] as id (id)}
+									<li>
+										<span>{exerciseNames[id] ?? id}</span>
+										<button
+											type="button"
+											aria-label={m.strategy_remove({ name: exerciseNames[id] ?? id })}
+											onclick={() => (form[row.list] = form[row.list].filter((x) => x !== id))}
+										>
+											<X aria-hidden="true" />
+										</button>
+									</li>
+								{/each}
+							</ul>
+						{/if}
+					</div>
+				{/each}
+				<datalist id="sheet-exercises">
+					{#each Object.values(exerciseNames) as name (name)}<option value={name}></option>{/each}
+				</datalist>
+			</div>
+		</details>
 
-	{#if mode === 'change'}<p class="muted small">{m.strategy_edit_block_help()}</p>{/if}
-	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
-	<Button type="submit" variant="primary" block disabled={busy}>
-		{mode === 'change' ? m.strategy_save() : m.sheet_plan()}
-	</Button>
+		{#if admin && mode === 'plan'}
+			<label class="check">
+				<input type="checkbox" bind:checked={form.testSkip} />
+				{m.plan_test_skip_break()}
+			</label>
+			{#if form.testSkip}<small class="muted">{m.plan_test_skip_break_help()}</small>{/if}
+		{/if}
+
+		{#if mode === 'change'}<p class="muted small">{m.strategy_edit_block_help()}</p>{/if}
+	</div>
+
+	<div class="foot">
+		{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+		<Button type="submit" variant="primary" block disabled={busy}>
+			{mode === 'change' ? m.strategy_save() : m.sheet_plan()}
+		</Button>
+	</div>
 </form>
 
 <style>
-	.sheet {
+	.sheet,
+	.right {
 		display: grid;
 		gap: var(--space-4);
+		min-width: 0;
+	}
+
+	.foot {
+		display: grid;
+		gap: var(--space-2);
+	}
+
+	/* TASK-015 (B2): two columns in the wide desktop sheet, the Plan button always in view */
+	@media (min-width: 1000px) {
+		.sheet {
+			grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+			column-gap: var(--space-6);
+			align-items: start;
+		}
+
+		.foot {
+			grid-column: 1 / -1;
+			position: sticky;
+			bottom: calc(-1 * var(--space-4));
+			padding: var(--space-3) 0 var(--space-4);
+			margin-bottom: calc(-1 * var(--space-4));
+			background: var(--surface);
+			border-top: 1px solid var(--border-subtle);
+			z-index: 1;
+		}
+
+		.goal {
+			padding: 6px var(--space-3);
+		}
 	}
 
 	fieldset {

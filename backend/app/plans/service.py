@@ -49,7 +49,7 @@ from app.profiles.tables import EquipmentSetup, Profile, SetupItem, UserExercise
 from app.rules.models import GoalMode, Level, RuleSet
 from app.tracking.history import pain_flagged, training_log
 from app.validator import Violation, context_for, validate_plan
-from app.validator.emphasis import unmet
+from app.validator.emphasis import all_presets, unmet
 from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
 
 PLANNER = RulePlanner()
@@ -290,12 +290,15 @@ def emphasis_warnings(draft: PlanDraft, rules: RuleSet, catalogue: Catalogue) ->
         rules,
         catalogue,
         ctx,
-        st.get("emphasis", []),
+        all_presets(st),
         draft.inputs.finisher,
     )
     keep = [w for w in draft.warnings if w.code != "emphasis_unmet"]
+    wf = draft.inputs.week_focus or {}
+    light = draft.modifier is not None or bool(wf.get("deload")) or wf.get("volume_level") == "low"
     keep += [
-        PlanWarning(code="emphasis_unmet", params={"preset": p, "rule": r}) for p, r in missing
+        PlanWarning(code="emphasis_unmet", params={"preset": p, "rule": r}, suppressed=light)
+        for p, r in missing
     ]
     return draft.model_copy(update={"warnings": keep})
 
@@ -346,6 +349,8 @@ async def generate_relaxed(
             error = exc
             continue
         meta["relaxed"] = failed
+        if step != "strategy":
+            meta["relaxed_to"] = step  # 0.4.1: the step that planned the week
         return draft, meta, s
     assert error is not None
     raise error

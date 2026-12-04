@@ -15,13 +15,15 @@ from dataclasses import replace
 from typing import Any
 
 from app.planner.base import PlanContext
-from app.planner.rule_planner import _dedupe, _Run, below_minimum
+from app.planner.rule_planner import _dedupe, _Run, below_minimum, held_sets
 from app.planner.time_fill import TimeFill, refresh_estimates
 from app.plans.schema import PlanDraft, PlanItem, PlanWarning, Reason, RemovedSlot
 from app.validator import validate_plan
 from app.validator.emphasis import (
+    LOWER_BODY,
     _balance,
     active_presets,
+    all_presets,
     effective_finisher,
     skipped_balances,
     unmet,
@@ -85,83 +87,127 @@ def _with_warnings(draft: PlanDraft, ctx: PlanContext, run: _Run) -> PlanDraft:
     the balance and the time fill)."""
     stale = {"emphasis_unmet", "volume_below_minimum", "volume_below_minimum_group"}
     keep = [w for w in draft.warnings if w.code not in stale]
-    keep += run.volume_warnings(draft.sessions)
+    light = lighter_week(ctx, run)  # 0.4.1: kept, but not shown to the user
+    keep += run.volume_warnings(draft.sessions, lighter=light)
     missing = unmet(
         draft.sessions,
         ctx.rules,
         ctx.catalogue,
         run.rctx,
-        ctx.strategy.emphasis,
+        all_presets(ctx.strategy),
         ctx.profile.finisher,
     )
     keep += [
-        PlanWarning(code="emphasis_unmet", params={"preset": p, "rule": r}) for p, r in missing
+        PlanWarning(code="emphasis_unmet", params={"preset": p, "rule": r}, suppressed=light)
+        for p, r in missing
     ]
     return draft.model_copy(update={"warnings": keep})
 
 
-def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft, list[str]]:
-    """The block week's focus (TASK-013, F): a week with a focus preset gets +1 set on that
-    preset's items (volume level `high`: `extra_sets`), unless it is a light or deload week; a
-    `high` week without a preset gets them on the main items. Within the §5 range, the §6 caps
-    and the time budget. The first entry of the result says what happened."""
+def lighter_week(ctx: PlanContext, run: _Run) -> bool:
+    """0.4.1: a week with a lightening modifier (break / return, goal ramp, deload) or a
+    block `low` week: its emphasis and §6 minimum warnings are noise (suppressed)."""
     wf = ctx.week_focus
-    level = ctx.rules.emphasis.week_levels.get("high")
+    return run.modifier is not None or (wf is not None and (wf.deload or wf.volume_level == "low"))
+
+
+def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft, list[str]]:
+    """The block week's focus and volume level, never in a lighter week.
+
+    - a week with a focus preset (TASK-013, F): +`week_focus.extra_sets` on that preset's
+      items, up to `above_range` over the §5 range (reason `week_focus`);
+    - 0.4.1, a `high` week: +`extra_sets` on every item of `week_levels.high.roles`, in that
+      order (secondaries and accessories, then mains), up to the role's `above_range`
+      (reason `block_high_week`); items the focus already raised, held at maintenance or
+      trimmed are left alone.
+
+    Each set is kept only within the §6 caps and the time budget. The result lists what
+    happened (meta `week_focus`)."""
+    wf = ctx.week_focus
     if wf is None:
         return draft, []
-    light = wf.deload or wf.volume_level == "low" or run.modifier is not None
-    if wf.preset is None and (wf.volume_level != "high" or level is None or not level.extra_sets):
+    level = ctx.rules.emphasis.week_levels.get("high") if wf.volume_level == "high" else None
+    high = level is not None and bool(level.extra_sets) and bool(level.roles)
+    if wf.preset is None and not high:
         return draft, []
-    if light:
+    if lighter_week(ctx, run):
         return draft, ["no change: a lighter week"]
-    rule = ctx.rules.emphasis.week_focus
-    extra = level.extra_sets if wf.volume_level == "high" and level and level.extra_sets else 1
-    over = 0
-    code = ctx.rules.emphasis.reason_code
-    if wf.preset is not None and rule is not None:
-        extra, over, code = rule.extra_sets, rule.above_range, rule.reason_code
-    focus = None
-    if wf.preset:
-        focus = next((p.bonus for n, p in active_presets(ctx.rules, [wf.preset])), None)
     budget = ctx.request.max_session_min * 60
-    done: list[str] = []
     sessions = [list(s.items) for s in draft.sessions]
-    for si, items in enumerate(sessions):
-        for k, it in enumerate(items):
-            if not _focus_item(it, focus, ctx) or not it.dosing_profile or trims_of(it.reasons):
-                continue
-            dose = dose_for(run.rctx, it.dosing_profile)
-            if dose is None:
-                continue
-            new_sets = min(it.sets + extra, sets_range(dose, it.role, run.modifier).max + over)
-            if new_sets <= it.sets:
-                continue
-            trial = list(items)
-            trial[k] = it.model_copy(
-                update={
-                    "sets": new_sets,
-                    "reasons": _dedupe([*it.reasons, Reason(code=code)]),
-                }
-            )
-            test = [
-                s.model_copy(update={"items": trial if i == si else sessions[i]})
-                for i, s in enumerate(draft.sessions)
-            ]
-            seconds = run._seconds_items(trial)
-            volume = weekly_volume(test, run.rctx)
-            if seconds > budget or any(
-                v > volume_maximum(run.rctx, m) + 1e-9 for m, v in volume.items()
+    balances = []  # TASK-015: the focus balances a high-week set must not break
+    if ctx.strategy is not None:
+        skipped = skipped_balances(ctx.rules, run.mode, ctx.strategy.emphasis)
+        balances = [
+            (n, b)
+            for n, p in active_presets(ctx.rules, ctx.strategy.emphasis)
+            for b in p.balance
+            if b.by == "patterns" and (n, b.id) not in skipped
+        ]
+    failing_before = _failing(draft, balances, run)
+    done: list[str] = []
+    raised: set[tuple[int, int]] = set()
+
+    def bump(si: int, k: int, extra: int, over: int, code: str) -> None:
+        it = sessions[si][k]
+        if not it.dosing_profile or trims_of(it.reasons) or held_sets(it):
+            return
+        dose = dose_for(run.rctx, it.dosing_profile)
+        if dose is None:
+            return
+        new_sets = min(it.sets + extra, sets_range(dose, it.role, run.modifier).max + over)
+        if new_sets <= it.sets:
+            return
+        trial = list(sessions[si])
+        trial[k] = it.model_copy(update={
+            "sets": new_sets, "reasons": _dedupe([*it.reasons, Reason(code=code)]),
+        })  # fmt: skip
+        test = [s.model_copy(update={"items": trial if i == si else sessions[i]})
+                for i, s in enumerate(draft.sessions)]  # fmt: skip
+        if run._seconds_items(trial) > budget:
+            return
+        if code != rule_code:  # TASK-015: the high week never works against a focus balance
+            failing = _failing(draft.model_copy(update={"sessions": test}), balances, run)
+            if failing - failing_before or any(
+                (n, b.id) in failing and it.pattern in b.denominator for n, b in balances
             ):
-                continue
-            items[k] = trial[k]
-            done.append(f"+{new_sets - it.sets} set {it.slot_id} ({it.exercise_id})")
-    out = draft.model_copy(
-        update={
-            "sessions": [
-                s.model_copy(update={"items": sessions[i]}) for i, s in enumerate(draft.sessions)
-            ]
-        }
-    )
+                return
+        volume = weekly_volume(test, run.rctx)
+        if any(v > volume_maximum(run.rctx, m) + 1e-9 for m, v in volume.items()):
+            return
+        sessions[si][k] = trial[k]
+        raised.add((si, k))
+        done.append(f"+{new_sets - it.sets} set {it.slot_id} ({it.exercise_id}) {code}")
+
+    rule = ctx.rules.emphasis.week_focus
+    rule_code = rule.reason_code if rule is not None else None
+    if wf.preset is not None and rule is not None:
+        focus = next((p.bonus for n, p in active_presets(ctx.rules, [wf.preset])), None)
+        for si, items in enumerate(sessions):
+            for k, it in enumerate(items):
+                if _focus_item(it, focus, ctx):
+                    bump(si, k, rule.extra_sets, rule.above_range, rule.reason_code)
+    if high:
+        code = level.reason_code or ctx.rules.emphasis.reason_code
+        # TASK-015 (live check): the high week never undoes a goal rule or a balance — legs
+        # held at maintenance stay there, and a main trimmed for a balance stays trimmed
+        st = ctx.strategy
+        legs_held = st is not None and any(
+            p.lower_body_secondary_sets for _n, p in active_presets(ctx.rules, all_presets(st))
+        )
+        balance_trim = ctx.rules.emphasis.trim_reason_code
+        for role in level.roles:
+            for si, items in enumerate(sessions):
+                for k, it in enumerate(items):
+                    if it.role != role or (si, k) in raised:
+                        continue
+                    if legs_held and {it.pattern, it.slot_pattern} & LOWER_BODY:
+                        continue
+                    if balance_trim and any(r.code == balance_trim for r in it.reasons):
+                        continue
+                    bump(si, k, level.extra_sets, level.above_range.get(role, 0), code)
+    out = draft.model_copy(update={"sessions": [
+        s.model_copy(update={"items": sessions[i]}) for i, s in enumerate(draft.sessions)
+    ]})  # fmt: skip
     if not done:
         done.append("no item could take another set (set ranges, caps or time)")
     return out, done
@@ -207,7 +253,7 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
         # the presets' other minimums (e.g. pull_priority keeps two push items) and the §6
         # minimums of the muscles the change touches must not get worse
         missing = {x for x in unmet(d.sessions, ctx.rules, ctx.catalogue, run.rctx,
-                                    ctx.strategy.emphasis, ctx.profile.finisher)
+                                    all_presets(ctx.strategy), ctx.profile.finisher)
                    if x[1] not in {b.id for _, b in rules_b}}  # fmt: skip
         return missing | below_minimum(d.sessions, run)
 

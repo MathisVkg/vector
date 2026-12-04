@@ -12,7 +12,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
@@ -116,6 +116,7 @@ class BlockRead(BaseModel):
     plans: list[BlockWeek]
     logged_sessions: int = 0
     logged_sets: int = 0
+    kept_weeks: int = 0  # TASK-015: active or logged weeks a delete keeps (as single weeks)
 
 
 class GoalRead(BaseModel):
@@ -193,7 +194,8 @@ def check_goal_fields(body: GoalFields) -> None:
             detail=[{"loc": ["body", "other_sport_days"],
                      "msg": "unknown day" if bad_days else "this goal asks no other-sport days"}],
         )  # fmt: skip
-    if body.extra_focus is not None and body.extra_focus not in rules.emphasis.presets:
+    focus = {n for n, p in rules.emphasis.presets.items() if not p.internal}  # 0.4.1
+    if body.extra_focus is not None and body.extra_focus not in focus:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=[{"loc": ["body", "extra_focus"], "msg": "unknown preset"}],
@@ -234,6 +236,8 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
         )
     ).all()
     counts = await jobs.delete_counts(session, [p.id for p in plans])
+    logged = await jobs.logged_plan_ids(session, [p.id for p in plans])
+    kept = sum(1 for p in plans if p.status == "active" or p.id in logged)
     return BlockRead(
         id=block.id,
         goal=block.goal,
@@ -259,6 +263,7 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
             for p in plans
         ],
         **counts,
+        kept_weeks=kept,
     )
 
 
@@ -290,7 +295,7 @@ async def list_goals(user: CurrentUser, session: Session) -> GoalsRead:
             )  # fmt: skip
             for g in rules.goals.goals
         ],
-        presets=sorted(rules.emphasis.presets),
+        presets=sorted(n for n, p in rules.emphasis.presets.items() if not p.internal),
     )
 
 
@@ -380,15 +385,28 @@ async def get_block(block_id: int, user: CurrentUser, session: Session) -> Block
 async def delete_block(
     block_id: int, user: CurrentUser, session: Session, confirm: bool = False
 ) -> None:
-    """Delete a block and its week plans; with logged sessions, `?confirm=true` (409 + counts).
-    The jobs that made them are deleted too (their card goes away)."""
+    """Delete a block (TASK-015): its draft weeks are deleted; an active or logged week is kept
+    as a single week, so the current week and the history survive. With such weeks the delete
+    needs `?confirm=true` (409 + counts). The jobs of the deleted weeks go too (their card)."""
     block = await _owned_block(session, user, block_id)
-    ids = list((await session.scalars(select(Plan.id).where(Plan.block_id == block.id))).all())
-    counts = await jobs.delete_counts(session, ids)
-    if counts["logged_sessions"] and not confirm:
-        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "BLOCK_HAS_LOGS", **counts})
-    await jobs.forget_jobs(session, user.id, block_id=block.id, plan_ids=ids)
-    await session.execute(delete(Plan).where(Plan.block_id == block.id))
+    plans = (await session.scalars(select(Plan).where(Plan.block_id == block.id))).all()
+    ids = [p.id for p in plans]
+    logged = await jobs.logged_plan_ids(session, ids)
+    keep = [p.id for p in plans if p.status == "active" or p.id in logged]
+    drop = [i for i in ids if i not in keep]
+    if keep and not confirm:
+        counts = await jobs.delete_counts(session, ids)
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail={"code": "BLOCK_HAS_WEEKS", **counts, "kept_weeks": len(keep)},
+        )
+    await jobs.forget_jobs(session, user.id, block_id=block.id, plan_ids=drop)
+    if keep:
+        await session.execute(
+            update(Plan).where(Plan.id.in_(keep)).values(block_id=None, week_index=None)
+        )
+    if drop:
+        await session.execute(delete(Plan).where(Plan.id.in_(drop)))
     await session.execute(delete(PlanBlock).where(PlanBlock.id == block.id))
     await session.commit()
 

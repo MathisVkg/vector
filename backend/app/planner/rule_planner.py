@@ -29,9 +29,11 @@ from app.plans.schema import (
 )
 from app.rules.models import Dose, GoalMode, Role, Slot
 from app.validator.emphasis import (
+    LOWER_BODY,
     UPPER_BODY,
     Layout,
     active_presets,
+    all_presets,
     blocked_sessions,
     strategy_layout,
 )
@@ -53,6 +55,14 @@ ROLE_ORDER = {"main": 0, "secondary": 1, "accessory": 2, "finisher": 3}
 NO_ONE_SET = 2  # 0.4.0: trims never leave a non-main item at one set (no one-set extras)
 BLOCK_OF_ROLE = {"main": "main", "secondary": "main", "accessory": "accessory"}
 FINISHER_INTERVAL = "intervals"  # session.yaml finisher.formats: 30 s work / 30 s rest
+
+
+MAINTENANCE = "maintenance_sets"  # 0.4.1: held at the minimum; no set is added (fill, high)
+
+
+def held_sets(it) -> bool:
+    """An item kept at its minimum sets on purpose (legs at maintenance, 0.4.1)."""
+    return any(r.code == MAINTENANCE for r in it.reasons)
 
 
 @dataclass
@@ -101,12 +111,13 @@ class _Run:
         self.short = ctx.rules.session.is_short(req.max_session_min)  # 0.4.0 short variants
         self.warnings: list[PlanWarning] = []
         self.used: dict[str, str] = {}  # exercise id -> slot id (no duplicates in a week)
+        self.slot_template: dict[str, str] = {}  # slot id -> template (0.4.1)
         self.picks: list[_Pick] = []
         self.exercises = sorted(ctx.catalogue.exercises, key=lambda e: e.id)
         # strategist mode (TASK-012, §17); all empty without a strategy
         self.strategy = ctx.strategy
         st = self.strategy
-        self.presets = active_presets(self.rules, st.emphasis) if st is not None else []
+        self.presets = active_presets(self.rules, all_presets(st)) if st is not None else []
         # avoided (the user) and excluded (the goal, 0.4.0): never planned
         self.avoid: set[str] = (
             set(st.avoid_exercises) | set(st.excluded_exercises) if st is not None else set()
@@ -196,7 +207,7 @@ class _Run:
             self.layout = strategy_layout(
                 self.rules,
                 self.mode,
-                self.strategy.emphasis,
+                all_presets(self.strategy),
                 self.strategy.required_patterns,
                 order,
                 blocked_sessions(self.rules, self.ctx.request.week_start, days,
@@ -215,12 +226,19 @@ class _Run:
             for i, slot in enumerate(templates[name])
         ]
         removed: dict[str, list[RemovedSlot]] = {name: [] for name in self.multiplicity}
+        self.slot_template = {p.slot.id: p.template for p in picks}  # 0.4.1: no duplicates
 
         # 2–7. choose and dose every non-finisher slot, mains first (they matter most)
         for pick in sorted(
             (p for p in picks if p.slot.role is not Role.finisher),
             key=lambda p: (ROLE_ORDER[p.slot.role.value], order.index(p.template), p.slot_index),
         ):
+            if self._already_met(pick, picks):
+                removed[pick.template].append(
+                    RemovedSlot(slot_id=pick.slot.id, pattern=pick.slot.pattern.value,
+                                reason="goal_rule_met")
+                )  # fmt: skip
+                continue
             if not self._fill(pick):
                 reason = "climbing_recovery" if pick.climbing_blocked else "no_candidate"
                 removed[pick.template].append(
@@ -513,6 +531,17 @@ class _Run:
 
     # --- 2–7. candidates, fallback, scoring, dose ------------------------------------------
 
+    def _already_met(self, pick: _Pick, picks: list[_Pick]) -> bool:
+        """0.4.1: a goal rule's backup slot (the grip item) when another item already meets it
+        (a hanging core item)."""
+        match = self.layout.optional.get(pick.slot.id) if self.layout is not None else None
+        if match is None:
+            return False
+        return any(
+            q.item is not None and match.matches(self.ctx.catalogue.get(q.item.exercise_id))
+            for q in picks
+        )
+
     def _fill(self, pick: _Pick) -> bool:
         slot = pick.slot
         dose = dose_for(self.rctx, slot.dosing) if slot.dosing else None
@@ -528,11 +557,14 @@ class _Run:
             if grip is not None and pick.template in self.before_climb
             else set()
         )
-        for i, pattern in enumerate(patterns):
+        # 0.4.1: an exercise used elsewhere in the week only as a last resort, after every
+        # fallback pattern, and never twice in one session
+        tries = [(i, p, dup) for dup in (False, True) for i, p in enumerate(patterns)]
+        for i, pattern, dup in tries:
             if pattern in blocked:
                 pick.climbing_blocked = True
                 continue
-            ranked, joints = self._rank(pick, pattern, dose)
+            ranked, joints = self._rank(pick, pattern, dose, allow_dup=dup)
             if not ranked:
                 continue
             best_ex, _ = ranked[0]
@@ -571,9 +603,11 @@ class _Run:
             )
         return False
 
-    def _rank(self, pick: _Pick, pattern: str, dose: Dose):
+    def _rank(self, pick: _Pick, pattern: str, dose: Dose, allow_dup: bool = False):
         """Candidates passing the §10.1 filters, best first, and the joints whose limitation
-        removed otherwise possible candidates."""
+        removed otherwise possible candidates. 0.4.1: exercises not used elsewhere in the week,
+        if needed at the user's own level (the goal's difficulty offset left too few); with
+        `allow_dup`, an exercise of another session (`duplicate_exercise`), never this one."""
         passing: list[Exercise] = []
         joints: set[str] = set()
         for ex in self.exercises:
@@ -582,14 +616,28 @@ class _Run:
                 passing.append(ex)
             elif why.startswith("joint:"):
                 joints.add(why.split(":", 1)[1])
+        base = passing
         if self.strategy is not None:
             passing = self._strategy_filter(pick, passing)
         if not passing:
             return [], joints
-        free = [e for e in passing if self.used.get(e.id, pick.slot.id) == pick.slot.id]
+
+        def unused(exs: list[Exercise]) -> list[Exercise]:
+            return [e for e in exs if self.used.get(e.id, pick.slot.id) == pick.slot.id]
+
+        free = unused(passing)
+        if not free and self.strategy is not None and self.difficulty_cap is not None:
+            free = unused(self._strategy_filter(pick, base, own_level=True))
         if free:
             passing = free
+        elif not allow_dup:
+            return [], joints  # the next fallback pattern first
         else:
+            here = pick.template
+            where = self.slot_template
+            passing = [e for e in passing if where.get(self.used.get(e.id, ""), here) != here]
+            if not passing:
+                return [], joints
             self.warnings.append(
                 PlanWarning(code="duplicate_exercise", params={"slot": pick.slot.id})
             )
@@ -658,7 +706,9 @@ class _Run:
             score = round(score + e.bonus_weight * parts["emphasis"] + bonus, 4)
         return parts, score
 
-    def _strategy_filter(self, pick: _Pick, passing: list[Exercise]) -> list[Exercise]:
+    def _strategy_filter(
+        self, pick: _Pick, passing: list[Exercise], own_level: bool = False
+    ) -> list[Exercise]:
         """Strategist filters (§17): avoided exercises (hard), the day before a run (no
         single-leg main, no plyometrics) and a climbing day (no grip-heavy item), the weekly
         plyometric limit, then the preset's `restrict` rules (soft: ignored when nothing
@@ -695,7 +745,7 @@ class _Run:
             used = sum(1 for eid in self.used if eid in self.plyo)
             if used >= limit:
                 keep([e for e in out if e.id not in self.plyo])
-        if self.difficulty_cap is not None:  # 0.4.0: simpler starts (soft; logs keep their rung)
+        if self.difficulty_cap is not None and not own_level:  # 0.4.0: simpler starts (soft)
             keep([e for e in out
                   if e.difficulty <= self.difficulty_cap or self.ctx.log.last(e.id)])  # fmt: skip
         rules = self.layout.restrict.get(slot.id, []) if self.layout else []
@@ -776,6 +826,13 @@ class _Run:
         sets = dose.sets.max if role in ("main", "secondary") else dose.sets.min
         if pattern in UPPER_BODY and any(p.upper_body_sets == "minimum" for _, p in self.presets):
             sets = dose.sets.min  # running_support: upper body at the minimum (§17)
+        held = (
+            role == "secondary"
+            and pattern in LOWER_BODY
+            and any(p.lower_body_secondary_sets == "minimum" for _, p in self.presets)
+        )
+        if held:
+            sets = dose.sets.min  # 0.4.1: legs at maintenance (preparing for climbing)
         mod = self.modifier
         if mod is not None:
             sets = scale_sets(sets, mod.sets_factor, role)
@@ -790,6 +847,8 @@ class _Run:
         if role == "accessory" and history.previous_exercise not in (None, ex.id):
             reasons.append(Reason(code="variety_rotation"))
         reasons += self._mode_reasons(pick.slot)
+        if held:
+            reasons.append(Reason(code=MAINTENANCE))
         target = self.ladder_target.get(ex.id)
         if target is not None and self.rules.emphasis.ladder_reason_code:
             name = self.ctx.catalogue.get(target).name
@@ -875,16 +934,32 @@ class _Run:
                 )
         return out
 
-    def _protected(self, p: _Pick, soft: bool = True) -> bool:
+    def _protected(self, p: _Pick, soft: bool = True, for_keep: bool = False) -> bool:
         """0.4.0: a trim (the time budget, the §6 cap) never drops a pattern a preset protects,
         the last item of a pattern the strategy requires in the week, or of an every-session
-        pattern in its session."""
+        pattern in its session. 0.4.1 (`for_keep`): to make room for a goal rule's item (grip,
+        core), a preset's pattern is protected only as its last item in the week and the
+        every-session preset patterns not at all."""
         mine = {p.slot.pattern.value, p.item.pattern if p.item else ""}
-        if self.layout is not None and mine & self.layout.protect:
-            return True
+        lay = self.layout
+        if lay is not None and p.slot.id in lay.keep:
+            return True  # 0.4.1: a goal rule's slot (grip, core) is kept too
         st = self.strategy
+        if lay is not None and mine & lay.protect:
+            if not for_keep:
+                return True
+            week = {
+                x
+                for q in self.picks
+                if q is not p and q.item is not None
+                for x in (q.slot.pattern.value, q.item.pattern)
+            }
+            if mine & lay.protect - week:
+                return True
         if st is None:
             return False
+        if for_keep:
+            soft = False
 
         def others(same_session: bool) -> set[str]:
             return {
@@ -899,7 +974,7 @@ class _Run:
         if soft:  # a preset's every-session pattern too (pull_priority: a row each session)
             every |= {
                 pat.value
-                for _n, preset in active_presets(self.rules, st.emphasis)
+                for _n, preset in active_presets(self.rules, all_presets(st))
                 for req in preset.every_session
                 for pat in req.match.patterns
             }
@@ -1047,12 +1122,15 @@ class _Run:
             else set()
         )
         protect = self.layout.protect if self.layout is not None else set()
+        keep = self.layout.keep if self.layout is not None else set()
 
         def rank(p: _Pick) -> tuple:
             pat = p.slot.pattern.value
             if p.slot.role is Role.finisher:
                 return (0, 0)
-            return (1 + (pat in protect) + (pat in required), -p.slot_index)
+            # 0.4.1: a goal rule's slot (grip, core) replaces a lower-value accessory
+            return (1 + (pat in protect) + (pat in required) + 3 * (p.slot.id in keep),
+                    -p.slot_index)  # fmt: skip
 
         while True:
             live = [p for p in picks if p.item is not None]
@@ -1081,6 +1159,31 @@ class _Run:
 
     # --- 9. time budget (§4 reduction order) ----------------------------------------------
 
+    def _room_for_goal_rules(self, picks: list[_Pick], budget: int, removed) -> bool:
+        """0.4.1: before rejecting a session that holds a goal rule's item (grip, core), that
+        item replaces a preset's accessory whose pattern the week still has in another session
+        (each pattern gives way once a week, the last item first). True when it then fits."""
+        keep = self.layout.keep if self.layout is not None else set()
+        if not any(p.item is not None and p.slot.id in keep for p in picks):
+            return False
+        yielded: set[str] = self.__dict__.setdefault("_yielded", set())
+        for p in sorted(picks, key=lambda q: -q.slot_index):
+            if self._seconds(picks) <= budget:
+                break
+            if p.item is None or p.item.role != "accessory":
+                continue
+            mine = {p.slot.pattern.value, p.item.pattern}
+            if mine & yielded or self._protected(p, for_keep=True):
+                continue
+            yielded |= mine
+            removed.append(
+                RemovedSlot(slot_id=p.slot.id, pattern=p.slot.pattern.value,
+                            reason="time_budget_trim")
+            )  # fmt: skip
+            self.used.pop(p.item.exercise_id, None)
+            p.item = None
+        return self._seconds(picks) <= budget
+
     def _time_budget(self, template: str, picks: list[_Pick], removed: list[RemovedSlot]) -> None:
         budget = self.ctx.request.max_session_min * 60
         for step in self.rules.session.reduction_order:
@@ -1090,6 +1193,8 @@ class _Run:
                 continue
             action = step.action
             if action == "reject":
+                if self._room_for_goal_rules(picks, budget, removed):
+                    return
                 raise PlanRejected(
                     "time_budget",
                     step.message_key or "error.time_budget_too_short",
@@ -1100,7 +1205,7 @@ class _Run:
                 )
             if action == "remove_one":
                 # 0.4.0: drop items one at a time, the last one first, until the session fits
-                # (instead of leaving one-set extras); required / protected patterns stay
+                # (instead of leaving one-set extras); required / protected patterns stay.
                 for p in sorted(picks, key=lambda q: -q.slot_index):
                     if self._seconds(picks) <= budget:
                         break
@@ -1185,11 +1290,16 @@ class _Run:
         self.warnings.extend(self.volume_warnings(sessions))
         return volume_lines(sessions, self.rctx)
 
-    def volume_warnings(self, sessions) -> list[PlanWarning]:
+    def volume_warnings(self, sessions, lighter: bool = False) -> list[PlanWarning]:
         """§6 minimums (0.3.1: scaled, see `minimum_factor`) of the trained muscles: one
-        warning for one muscle, one grouped warning for several. None in a modifier week."""
-        if self.modifier is not None:
+        warning for one muscle, one grouped warning for several. None in a modifier week;
+        0.4.1 `lighter` (strategist): computed in a lighter week too, marked suppressed."""
+        if self.modifier is not None and not lighter:
             return []
+        out = self._volume_warnings(sessions)
+        return [w.model_copy(update={"suppressed": True}) for w in out] if lighter else out
+
+    def _volume_warnings(self, sessions) -> list[PlanWarning]:
         low = below_minimum(sessions, self)
         if not low:
             return []

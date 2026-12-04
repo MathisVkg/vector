@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.4.0
+version: 0.4.1
 
 codes:
   - code: fits_equipment
@@ -130,3 +130,12 @@ codes:
     key: reason.emphasis_trim
     meaning: a main item one set below its range so the focus balance holds (e.g. pull over push)
     sentence: One set less to keep the balance of your focus.
+  # --- 0.4.1: fixes and polish (TASK-015) ---
+  - code: block_high_week
+    key: reason.block_high_week
+    meaning: one more set in the block's higher-volume week (may be one over the §5 range)
+    sentence: Higher-volume week in your block.
+  - code: maintenance_sets
+    key: reason.maintenance_sets
+    meaning: a lower-body secondary kept at its minimum sets (the goal keeps legs at maintenance)
+    sentence: Kept at maintenance, to leave room for your goal's focus.

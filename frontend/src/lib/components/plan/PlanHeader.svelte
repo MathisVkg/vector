@@ -4,22 +4,27 @@
 	import { CircleAlert } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import type { PlanRead } from '../../api/types.js';
-	import { label, levelLabel, modeLabel, muscleLabel, warningText } from '../../i18n.js';
+	import {
+		goalOrModeLabel,
+		label,
+		levelLabel,
+		muscleLabel,
+		planGoalId,
+		warningText
+	} from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
 	import { modifierMessage } from '../../plans/modifier.js';
 	import { isTestPlan, strategyLine } from '../../plans/strategy.js';
-	import { dateParts } from '../../plans/view.js';
+	import { dayMonth } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
 
 	let { plan, actions }: { plan: PlanRead; actions?: Snippet } = $props();
 
-	function weekTitle(iso: string): string {
-		const { day, month, year } = dateParts(iso);
-		const name = new Date(year, month - 1, day).toLocaleDateString('en-GB', { month: 'long' });
-		return m.plan_week_of({ date: `${day} ${name}` });
-	}
+	const weekTitle = (iso: string) => m.plan_week_of({ date: dayMonth(iso) });
 
 	const modifier = $derived(modifierMessage(plan.modifier));
+	// rules 0.4.1: a lighter week's volume / focus warnings are kept but not shown
+	const shownWarnings = $derived(plan.warnings.filter((w) => !w.suppressed));
 	// TASK-012: strategist plans show their focus
 	const focus = $derived(strategyLine(plan.inputs.strategy as Parameters<typeof strategyLine>[0]));
 
@@ -34,7 +39,9 @@
 			<Badge {tone}>{label('plan_status', plan.status)}</Badge>
 			{#if isTestPlan(plan)}<Badge tone="warn">{m.plan_test_badge()}</Badge>{/if}
 			<span class="muted small">
-				{modeLabel(plan.inputs.goal_mode)} · {levelLabel(plan.inputs.level)} · {m.plan_rules({
+				{goalOrModeLabel(planGoalId(plan.inputs), plan.inputs.goal_mode)} · {levelLabel(
+					plan.inputs.level
+				)} · {m.plan_rules({
 					version: plan.rules_version
 				})}
 			</span>
@@ -65,9 +72,9 @@
 	</p>
 {/if}
 
-{#if plan.warnings.length}
+{#if shownWarnings.length}
 	<ul class="warnings">
-		{#each plan.warnings as w, i (i)}
+		{#each shownWarnings as w, i (i)}
 			<li>
 				<CircleAlert aria-hidden="true" />
 				<span>

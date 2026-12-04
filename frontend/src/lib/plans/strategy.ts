@@ -3,6 +3,7 @@
 // Message keys are returned with their params; the components translate them.
 
 import type { PlanRead, PlannerMeta, PlanStrategy, StrategyNote } from '../api/types.js';
+import { message } from '../i18n.js';
 
 export interface StrategyLine {
 	emphasis: string[];
@@ -46,7 +47,13 @@ export function weekFocusLine(
 	if (v.sets_added <= 0) return { key: 'plan_week_focus_none', params: {} };
 	return {
 		key: 'plan_week_focus',
-		params: { n: String(v.week), focus: v.focus || presetName, count: String(v.sets_added) }
+		params: {
+			n: String(v.week),
+			focus: v.title_keys?.length
+				? v.title_keys.map((k) => message(k, { n: String(v.week) })).join(' · ')
+				: v.focus || presetName,
+			count: String(v.sets_added)
+		}
 	};
 }
 

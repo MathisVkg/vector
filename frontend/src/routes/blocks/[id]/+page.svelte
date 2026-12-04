@@ -8,19 +8,20 @@
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
 	import { ApiError, api } from '#lib/api/client.js';
-	import type { JobRead } from '#lib/api/types.js';
+	import type { BlockRead, JobRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
 	import PlanSheet from '#lib/components/plan/PlanSheet.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
-	import { goalLabel, label } from '#lib/i18n.js';
+	import { goalLabel, label, message } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { blockView, jobActive, type Report } from '#lib/plans/assistant.js';
-	import { deleteInfo } from '#lib/plans/delete.js';
+	import { blockDeleteInfo } from '#lib/plans/delete.js';
 	import type { ModifierMessage } from '#lib/plans/modifier.js';
 	import { strategyLine } from '#lib/plans/strategy.js';
+	import { dayMonth } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -66,8 +67,22 @@
 	const focus = $derived(data.block.ok ? strategyLine(data.block.data.strategy) : null);
 	let editOpen = $state(false);
 
+	// TASK-015: titles from translation keys when the model wrote none; a long summary is
+	// clamped to about 3 lines on desktop with "Show more"
+	const SUMMARY_CLAMP = 240;
+	let summaryOpen = $state(false);
+	function blockTitle(b: BlockRead): string {
+		const goal = goalLabel(b.goal_id ?? 'general_fitness');
+		return b.outline.title || message(b.outline.title_key ?? 'block_title_default', { goal });
+	}
+	const summary = $derived.by(() => {
+		if (!data.block.ok) return '';
+		const o = data.block.data.outline;
+		return o.summary || (o.summary_key ? message(o.summary_key) : '');
+	});
+
 	let deleteOpen = $state(false);
-	const del = $derived(data.block.ok ? deleteInfo(data.block.data) : null);
+	const del = $derived(data.block.ok ? blockDeleteInfo(data.block.data) : null);
 	async function remove() {
 		if (!data.block.ok || !del) return;
 		try {
@@ -90,11 +105,24 @@
 	<header class="head">
 		<p class="eyebrow">
 			{b.planner === 'strategist'
-				? m.block_eyebrow_strategist({ date: b.start_week })
-				: m.block_eyebrow({ date: b.start_week })}
+				? m.block_eyebrow_strategist({ date: dayMonth(b.start_week) })
+				: m.block_eyebrow({ date: dayMonth(b.start_week) })}
 		</p>
-		<h1>{b.outline.title}</h1>
-		{#if b.outline.summary}<p class="summary">{b.outline.summary}</p>{/if}
+		<h1>{blockTitle(b)}</h1>
+		{#if summary}
+			<p class="summary" class:clamped={!summaryOpen} id="block-summary">{summary}</p>
+			{#if summary.length > SUMMARY_CLAMP}
+				<button
+					type="button"
+					class="more"
+					aria-expanded={summaryOpen}
+					aria-controls="block-summary"
+					onclick={() => (summaryOpen = !summaryOpen)}
+				>
+					{summaryOpen ? m.common_show_less() : m.common_show_more()}
+				</button>
+			{/if}
+		{/if}
 		<p class="muted small goal">
 			{m.block_goal_line({
 				goal: goalLabel(b.goal_id ?? data.goals?.default_goal ?? 'general_fitness')
@@ -174,7 +202,7 @@
 		</Button>
 	</div>
 
-	<Sheet bind:open={editOpen} title={m.block_change_goal()}>
+	<Sheet bind:open={editOpen} title={m.block_change_goal()} wide>
 		{#if editOpen && data.goals && data.rules}
 			<p class="muted small">{m.strategy_edit_block_help()}</p>
 			<PlanSheet
@@ -190,10 +218,10 @@
 	</Sheet>
 
 	<Sheet bind:open={deleteOpen} title={m.block_delete()}>
-		<p>{m.block_delete_text({ n: String(b.plans.length) })}</p>
-		{#if del?.notice}
+		<p>{m.block_delete_text({ n: String(del?.drafts ?? b.plans.length) })}</p>
+		{#if del?.confirm}
 			<p class="warn">
-				{m.plan_delete_logs({ sessions: del.notice.sessions, sets: del.notice.sets })}
+				{m.block_delete_kept({ n: String(del.kept), sessions: String(b.logged_sessions) })}
 			</p>
 		{/if}
 		{#snippet footer()}
@@ -204,6 +232,33 @@
 {/if}
 
 <style>
+	/* desktop only: the phone layout stays as it was */
+	@media (min-width: 800px) {
+		.summary.clamped {
+			display: -webkit-box;
+			-webkit-box-orient: vertical;
+			-webkit-line-clamp: 3;
+			line-clamp: 3;
+			overflow: hidden;
+		}
+	}
+
+	@media (max-width: 799px) {
+		.more {
+			display: none;
+		}
+	}
+
+	.more {
+		border: 0;
+		background: none;
+		padding: 0;
+		min-height: 0;
+		color: var(--accent);
+		font-size: 14px;
+		cursor: pointer;
+	}
+
 	.back {
 		display: inline-flex;
 		align-items: center;

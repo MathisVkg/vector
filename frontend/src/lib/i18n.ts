@@ -74,6 +74,30 @@ export function apiErrorText(error: ApiError): string {
 /** A goal's name (TASK-014): `goal_<id>_label`. */
 export const goalLabel = (id: string) => message(`goal_${id}_label`);
 
+/** TASK-015: "4290" ms → "4.3 s" (the System page's latency columns). */
+export function seconds(ms: number | null | undefined): string {
+	return ms === null || ms === undefined ? '–' : `${(ms / 1000).toFixed(1)} s`;
+}
+
+/** TASK-015: the model call features, old names mapped to the current ones. */
+const LLM_FEATURES: Record<string, string> = {
+	goal_suggest: 'goal_suggest',
+	planner_strategy: 'goal_suggest', // TASK-012/013, replaced by the goal suggestion
+	parse_request: 'goal_suggest', // "Describe your week", replaced by the goal suggestion
+	planner_outline: 'planner_outline',
+	explain_item: 'explain_item'
+};
+export const llmFeatureLabel = (feature: string) =>
+	message(`llm_feature_${LLM_FEATURES[feature] ?? 'other'}`);
+/** TASK-015: a plan's goal label; an old plan without a goal shows its mode. */
+export const goalOrModeLabel = (goalId: string | null | undefined, mode: string) =>
+	goalId ? goalLabel(goalId) : modeLabel(mode);
+/** The goal id stored in a plan's strategy snapshot (null for older plans). */
+export function planGoalId(inputs: Record<string, unknown>): string | null {
+	const s = inputs.strategy as { goal_id?: unknown } | null | undefined;
+	return typeof s?.goal_id === 'string' ? s.goal_id : null;
+}
+
 /** A plan warning with its parameters (day, preset, muscles) in the text. */
 export function warningText(w: { code: string; params: Record<string, string> }): string {
 	const params = {

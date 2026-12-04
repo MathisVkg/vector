@@ -45,6 +45,7 @@
 			message(n.key, {
 				...n.params,
 				preset: n.params.preset ? label('emphasis', n.params.preset) : '',
+				rule: n.params.rule ? label('emphasis', n.params.rule) : '',
 				pattern: n.params.pattern ? label('pattern', n.params.pattern) : '',
 				mode: n.params.mode ? modeLabel(n.params.mode) : ''
 			})
@@ -90,7 +91,9 @@
 {:else if plan}
 	<PlanHeader {plan}>
 		{#snippet actions()}
-			<Button variant="danger" onclick={() => (deleteOpen = true)}>{m.plan_delete()}</Button>
+			<Button variant="danger" onclick={() => (deleteOpen = true)}>
+				{plan.status === 'draft' ? m.plan_delete() : m.plan_delete_title()}
+			</Button>
 			{#if plan.status !== 'active' && !isTestPlan(plan)}
 				<Button variant="primary" onclick={activate}>{m.plan_activate()}</Button>
 			{/if}

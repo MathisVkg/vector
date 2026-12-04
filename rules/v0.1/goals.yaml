@@ -27,8 +27,12 @@
 #   ramp                   – true: the block weeks' modifiers replace the §9 break rule for this
 #                            goal (no stacking); a one-week plan uses the week after the goal's
 #                            consecutive planned weeks
+#   rules                  – 0.4.1: goal rules (emphasis.yaml presets with `internal: true`):
+#                            never shown as a focus, not counted in max_presets
+#   two_session_rules      – 0.4.1: goal rules at 2 sessions a week (default: the file's
+#                            `two_session_rules`)
 
-version: 0.4.0
+version: 0.4.1
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -39,6 +43,9 @@ from_goal_mode:
 favour_weights: { strong: 0.30, normal: 0.15 }
 reason_code: goal_favoured            # a favoured exercise that changed the choice
 ramp_reason_code: goal_ramp
+# 0.4.1 (TASK-015): with 2 sessions a week, every session has a core item (front / side core
+# alternating); a goal may set its own (Alongside running: side and anti-rotation core)
+two_session_rules: [core_every_session]
 
 groups:
   plyometric: [jump_squat, tuck_jump, split_jump, box_jump, star_jump, plyo_push_up, lateral_bound,
@@ -95,6 +102,9 @@ goals:
       - { id: hollow_body_hold, level: normal }
       - { id: dead_hang, level: normal }
     finisher: auto
+    # 0.4.1: a grip item every week (pull-up bar), legs at maintenance (more room for pulling,
+    # shoulders and core)
+    rules: [climbing_grip, legs_maintenance]
     block:
       - { volume_level: normal }
       - { volume_level: normal, preset: pull_priority }
@@ -149,6 +159,7 @@ goals:
       - { group: plyometric, max_per_week: 1 }
     finisher: never
     other_sport: { type: running, ask_days: true, required: false }
+    two_session_rules: [side_core_every_session]   # 0.4.1: anti-rotation and side core
     block:
       - { volume_level: normal }
       - { volume_level: normal }

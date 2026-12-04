@@ -923,6 +923,9 @@ class AddSlot(Frozen):
     patterns: tuple[Pattern, ...] = Field(min_length=1)
     role: Literal["secondary", "accessory"]
     dosing: str
+    # 0.4.1: an every-session add takes the patterns in turn across the week's sessions
+    # (front / side core alternating) instead of the first one the session lacks
+    alternate: bool = False
 
 
 Fix = Literal["restrict", "add"]
@@ -944,6 +947,11 @@ class Requirement(Frozen):
     fix: tuple[Fix, ...] = ()
     add: AddSlot | None = None
     distinct_consecutive: bool = False
+    # 0.4.1 (goal rules). Weekly: `restrict` looks in slots of these patterns instead of the
+    # match's (a hanging core item can be the grip item); the `add` slot is then only filled
+    # when the week has no matching item yet. Every session: a slot of these patterns (of the
+    # add role) is turned into the add pattern and restricted, before a slot is added
+    restrict_patterns: tuple[Pattern, ...] = ()
 
     @model_validator(mode="after")
     def _add_needs_slot(self) -> "Requirement":
@@ -979,13 +987,24 @@ class Preset(Frozen):
     finisher: Literal["always", "off"] | None = None
     max_plyo_items: StrictInt | None = Field(default=None, ge=0)
     upper_body_sets: Literal["minimum"] | None = None
+    # 0.4.1: lower-body secondaries at the minimum of their set range (legs at maintenance)
+    lower_body_secondary_sets: Literal["minimum"] | None = None
     protect: tuple[Pattern, ...] = ()
+    # 0.4.1: a goal rule (goals.yaml `rules`, `two_session_rules`), never a user focus: it is
+    # not counted in `max_presets`, not offered as an extra focus and not shown as a focus;
+    # the slots it adds are kept by the item cap and the time budget (they replace a
+    # lower-value accessory)
+    internal: bool = False
 
 
 class WeekLevel(Frozen):
     sets_factor: float | None = Field(default=None, gt=0, le=1)
     extra_sets: StrictInt | None = Field(default=None, ge=1)
     reason_code: str | None = None
+    # 0.4.1 (`high`): the roles that get `extra_sets`, in this order, and how many sets over
+    # the §5 range each role may go (mains: only when time and caps allow, like every role)
+    roles: tuple[Literal["main", "secondary", "accessory"], ...] = ()
+    above_range: dict[Literal["main", "secondary", "accessory"], StrictInt] = {}
 
 
 class WeekFocusRule(Frozen):
@@ -1088,6 +1107,10 @@ class Goal(Frozen):
     other_sport: OtherSport = OtherSport()
     block: tuple[GoalWeek, ...] = Field(min_length=4, max_length=4)
     ramp: bool = False
+    # 0.4.1: internal presets (goal rules) always applied, and those for 2 sessions a week
+    # (None: the file's `two_session_rules`)
+    rules: tuple[str, ...] = ()
+    two_session_rules: tuple[str, ...] | None = None
 
 
 class GoalsFile(Frozen):
@@ -1098,6 +1121,7 @@ class GoalsFile(Frozen):
     reason_code: Name
     ramp_reason_code: Name
     groups: dict[Name, tuple[Name, ...]] = {}
+    two_session_rules: tuple[str, ...] = ()  # 0.4.1: every goal at 2 sessions (core)
     goals: tuple[Goal, ...] = Field(min_length=1)
 
     def get(self, goal_id: str | None) -> Goal | None:

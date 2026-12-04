@@ -6,7 +6,7 @@
 	import AdminPanel from '#lib/components/system/AdminPanel.svelte';
 	import GoalTester from '#lib/components/system/GoalTester.svelte';
 	import { shortHash } from '#lib/exercises/format.js';
-	import { label, patternLabel } from '#lib/i18n.js';
+	import { label, llmFeatureLabel, patternLabel, seconds } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -27,9 +27,9 @@
 	</div>
 </div>
 
-<div class="columns">
+<div class="columns system-page">
 	<div class="col">
-		<section class="card">
+		<section class="card info">
 			<h2>{m.status_health()}</h2>
 			{#if data.health.ok}
 				{@const h = data.health.data}
@@ -48,7 +48,7 @@
 			{/if}
 		</section>
 
-		<section class="card">
+		<section class="card info">
 			<h2>{m.status_rules()}</h2>
 			{#if data.rules.ok}
 				{@const r = data.rules.data}
@@ -65,7 +65,7 @@
 			{/if}
 		</section>
 
-		<section class="card">
+		<section class="card info">
 			<h2>{m.status_catalogue()}</h2>
 			{#if data.catalogue.ok}
 				{@const c = data.catalogue.data}
@@ -84,7 +84,7 @@
 			{/if}
 		</section>
 
-		<section class="card" aria-labelledby="llm-title">
+		<section class="card info" aria-labelledby="llm-title">
 			<h2 id="llm-title">{m.llm_title()}</h2>
 			{#await data.llm}
 				<p class="muted small">{m.llm_checking()}</p>
@@ -116,7 +116,7 @@
 								{/if}
 							</dd>
 							<dt>{m.llm_latency()}</dt>
-							<dd>{s.last_latency_ms === null ? '–' : `${s.last_latency_ms} ms`}</dd>
+							<dd>{seconds(s.last_latency_ms)}</dd>
 							{#if s.models.length}
 								<dt>{m.llm_models()}</dt>
 								<dd class="mono small">{s.models.join(', ')}</dd>
@@ -131,7 +131,7 @@
 		{#if data.llmCalls}
 			{#await data.llmCalls then calls}
 				{#if calls.ok}
-					<section class="card coverage" aria-labelledby="llm-calls-title">
+					<section class="card calls" aria-labelledby="llm-calls-title">
 						<h2 id="llm-calls-title">{m.llm_calls_title()}</h2>
 						{#if calls.data.length === 0}
 							<p class="muted small">{m.llm_calls_none()}</p>
@@ -150,14 +150,14 @@
 										{#each calls.data as c (c.id)}
 											<tr>
 												<td>{new Date(c.created_at).toLocaleString()}</td>
-												<td>{label('llm_feature', c.feature)}</td>
+												<td>{llmFeatureLabel(c.feature)}</td>
 												<td>
 													<span class="badge {c.valid ? 'ok' : 'warn'}" title={c.error ?? ''}>
 														{c.valid ? m.llm_call_valid() : m.llm_call_fallback()}
 													</span>
 													{#if c.error}<span class="muted small">{c.error}</span>{/if}
 												</td>
-												<td class="num">{c.latency_ms} ms</td>
+												<td class="num nowrap">{seconds(c.latency_ms)}</td>
 											</tr>
 										{/each}
 									</tbody>
@@ -171,7 +171,9 @@
 	</div>
 
 	<div class="col">
-		<AdminPanel invites={data.invites} users={data.users} />
+		<div class="admin">
+			<AdminPanel invites={data.invites} users={data.users} />
+		</div>
 
 		{#if data.catalogue.ok}
 			{@const cov = data.catalogue.data.coverage}
@@ -265,7 +267,9 @@
 		{/if}
 
 		{#if data.goals && data.rulesContent}
-			<GoalTester goals={data.goals} rules={data.rulesContent} latestJob={data.goalTestJob} />
+			<div class="tester-wrap">
+				<GoalTester goals={data.goals} rules={data.rulesContent} latestJob={data.goalTestJob} />
+			</div>
 		{/if}
 	</div>
 </div>
@@ -283,11 +287,61 @@
 		}
 	}
 
-	.col {
+	.col,
+	.admin {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
 		min-width: 0;
+	}
+
+	.nowrap {
+		white-space: nowrap;
+	}
+
+	/* TASK-015 (B1): a wider page on big screens — the four info cards in a row, then the admin
+	   cards side by side, the coverage, the calls and the goal tester, each full width */
+	:global(main:has(.system-page)) {
+		max-width: 1600px;
+	}
+
+	@media (min-width: 1400px) {
+		.columns {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+
+		.col {
+			display: contents;
+		}
+
+		.info {
+			order: 1;
+			align-self: stretch;
+		}
+
+		.admin {
+			order: 2;
+			grid-column: 1 / -1;
+			display: grid;
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+			align-items: start;
+		}
+
+		.coverage {
+			order: 3;
+			grid-column: 1 / -1;
+		}
+
+		.calls {
+			order: 4;
+			grid-column: 1 / -1;
+		}
+
+		.tester-wrap {
+			order: 5;
+			grid-column: 1 / -1;
+			min-width: 0;
+		}
 	}
 
 	.ok-text {

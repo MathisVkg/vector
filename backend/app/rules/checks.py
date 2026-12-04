@@ -777,6 +777,15 @@ def check_goals(r: RuleSet, out: list[Issue]) -> None:
     for level in ("strong", "normal"):
         if level not in g.favour_weights:
             out.append(Issue(f, "favour_weights", f"missing {level!r}"))
+
+    def check_rules(where: str, names) -> None:  # 0.4.1: goal rules are internal presets
+        for p in names:
+            if p not in presets:
+                out.append(Issue(f, where, f"unknown preset {p!r}"))
+            elif not presets[p].internal:
+                out.append(Issue(f, where, f"{p!r} is a focus preset, not a goal rule"))
+
+    check_rules("two_session_rules", g.two_session_rules)
     for i, goal in enumerate(g.goals):
         key = f"goals[{i}]({goal.id})"
         if len(goal.presets) > r.emphasis.max_presets:
@@ -784,6 +793,10 @@ def check_goals(r: RuleSet, out: list[Issue]) -> None:
         for p in goal.presets:
             if p not in presets:
                 out.append(Issue(f, f"{key}.presets", f"unknown preset {p!r}"))
+            elif presets[p].internal:
+                out.append(Issue(f, f"{key}.presets", f"{p!r} is a goal rule (use `rules`)"))
+        check_rules(f"{key}.rules", goal.rules)
+        check_rules(f"{key}.two_session_rules", goal.two_session_rules or ())
         for a in goal.presets:
             for b in goal.presets:
                 if a != b and a in presets and b in presets[a].conflicts:

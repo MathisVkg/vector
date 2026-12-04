@@ -2,7 +2,8 @@
 // the "Assistant report" of an old assistant week. Message keys are returned with their params; the
 // components translate them.
 
-import type { BlockRead, JobRead, PlannerMeta } from '../api/types.js';
+import type { BlockRead, JobRead, OutlineWeek, PlannerMeta } from '../api/types.js';
+import { message } from '../i18n.js';
 import { modifierMessage, type ModifierMessage } from './modifier.js';
 
 // --- job progress -------------------------------------------------------------------------------
@@ -127,6 +128,14 @@ export interface BlockWeekView {
 	state: 'planned' | 'next' | 'later';
 }
 
+/** TASK-015: a week's title from its keys ("Pulling focus · Higher volume"); an older block
+ * keeps the model's title. */
+export function weekTitle(w: OutlineWeek | undefined, n: number): string {
+	if (w?.title_keys?.length)
+		return w.title_keys.map((k) => message(k, { n: String(n) })).join(' · ');
+	return w?.focus || message('week_title_plain', { n: String(n) });
+}
+
 export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: number | null } {
 	const byIndex = new Map(block.plans.map((p) => [p.week_index, p]));
 	const planned = block.plans.map((p) => p.week_index);
@@ -138,8 +147,8 @@ export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: num
 		const plan = byIndex.get(index) ?? null;
 		return {
 			index,
-			focus: w?.focus ?? `Week ${index}`,
-			intent: w?.intent ?? '',
+			focus: weekTitle(w, index),
+			intent: w?.intent || (w?.intent_key ? message(w.intent_key) : ''),
 			volume: w?.volume_level ?? 'normal',
 			deload: w?.deload ?? false,
 			planId: plan?.plan_id ?? null,

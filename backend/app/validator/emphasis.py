@@ -29,24 +29,40 @@ class Layout:
     restrict: dict[str, list[tuple[str, Match]]] = field(default_factory=dict)  # slot -> rules
     changed: set[str] = field(default_factory=set)  # slot ids changed or added (emphasis_swap)
     protect: set[str] = field(default_factory=set)  # patterns the time budget must not remove
+    keep: set[str] = field(default_factory=set)  # 0.4.1: slots of goal rules (never trimmed)
+    # 0.4.1: added slots filled only when the week has no item of the match yet
+    optional: dict[str, Match] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
 
 def active_presets(rules: RuleSet, names: Iterable[str]) -> list[tuple[str, Preset]]:
-    """Known presets in the given order, at most `max_presets`; a preset that conflicts with an
-    earlier one is dropped (the first listed wins)."""
+    """Known presets in the given order, at most `max_presets` focus presets (0.4.1: goal
+    rules, `internal`, are not counted); a preset that conflicts with an earlier one is dropped
+    (the first listed wins)."""
     e = rules.emphasis
     out: list[tuple[str, Preset]] = []
+    focus = 0
     for name in names:
         preset = e.presets.get(name)
         if preset is None or any(n == name for n, _ in out):
             continue
         if any(name in p.conflicts or n in preset.conflicts for n, p in out):
             continue
+        if not preset.internal:
+            if focus >= e.max_presets:
+                continue
+            focus += 1
         out.append((name, preset))
-        if len(out) >= e.max_presets:
-            break
     return out
+
+
+def all_presets(strategy) -> list[str]:
+    """The focus presets and the goal rules (0.4.1) of a strategy or its stored dict."""
+    if strategy is None:
+        return []
+    if isinstance(strategy, dict):
+        return [*strategy.get("emphasis", []), *strategy.get("goal_rules", [])]
+    return [*strategy.emphasis, *strategy.goal_rules]
 
 
 def skipped_balances(rules: RuleSet, mode: GoalMode, names: Iterable[str]) -> set[tuple[str, str]]:
@@ -93,7 +109,8 @@ def strategy_layout(
     occurrences = {n: sum(1 for o in order if o == n) for n in names}
     counter = {"n": 0}
 
-    def add_slot(name: str, pattern: str, role: str, dosing: str, why: str) -> Slot:
+    def add_slot(name: str, pattern: str, role: str, dosing: str, why: str,
+                 keep: bool = False) -> Slot:  # fmt: skip
         counter["n"] += 1
         sid = f"{name}E{counter['n']}"
         slot = Slot(id=sid, pattern=Pattern(pattern), role=Role(role), dosing=dosing)
@@ -101,6 +118,8 @@ def strategy_layout(
         fin = next((i for i, s in enumerate(items) if s.role is Role.finisher), len(items))
         items.insert(fin, slot)
         lay.changed.add(sid)
+        if keep:
+            lay.keep.add(sid)
         lay.notes.append(f"{why}: added {pattern} to session {name}")
         return slot
 
@@ -174,13 +193,22 @@ def strategy_layout(
             key = f"{pname}.{q.id}"
             patterns = {p.value for p in q.match.patterns}
             pick_level = bool(q.match.ids or q.match.muscles or q.match.unilateral is not None)
-            for n in names:
+            for si, n in enumerate(names):
                 if not pick_level:
                     count = len(pattern_slots(n, patterns, q.role))
+                    if preset.internal:  # 0.4.1: the template's own slot serves the goal rule
+                        lay.keep.update(
+                            slots[n][i].id for i in pattern_slots(n, patterns, q.role)[: q.min]
+                        )
                     for _ in range(max(0, q.min - count)):
                         if "add" in q.fix and q.add is not None:
-                            add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
-                                     q.add.dosing, key)  # fmt: skip
+                            pat = (
+                                q.add.patterns[si % len(q.add.patterns)].value
+                                if q.add.alternate
+                                else _add_pattern(q.add.patterns, slots[n])
+                            )
+                            add_slot(n, pat, q.add.role,
+                                     q.add.dosing, key, keep=preset.internal)  # fmt: skip
                     continue
                 found = 0
                 if "restrict" in q.fix:
@@ -188,13 +216,27 @@ def strategy_layout(
                         if found >= q.min:
                             break
                         sid = slots[n][i].id
-                        if restricted(sid):
+                        if restricted(sid) and not preset.internal:  # goal rules stack (soft)
                             continue
                         lay.restrict.setdefault(sid, []).append((key, q.match))
+                        if preset.internal:
+                            lay.keep.add(sid)
+                        found += 1
+                    # 0.4.1: a goal rule turns the session's own slot of `restrict_patterns`
+                    # (its front core item) into the add pattern (side core), instead of adding
+                    convert = {p.value for p in q.restrict_patterns}
+                    for i in pattern_slots(n, convert, q.role) if q.add is not None else []:
+                        if found >= q.min:
+                            break
+                        if slots[n][i].role is not Role(q.add.role):
+                            continue
+                        s = replace(n, i, key, pattern=q.add.patterns[0])
+                        lay.restrict.setdefault(s.id, []).append((key, q.match))
+                        lay.keep.add(s.id)
                         found += 1
                 while found < q.min and "add" in q.fix and q.add is not None:
                     s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
-                                 q.add.dosing, key)  # fmt: skip
+                                 q.add.dosing, key, keep=preset.internal)  # fmt: skip
                     lay.restrict.setdefault(s.id, []).append((key, q.match))
                     found += 1
         # weekly requirements
@@ -204,11 +246,15 @@ def strategy_layout(
             pick_level = bool(q.match.ids or q.match.muscles or q.match.unilateral is not None)
             if not pick_level:
                 count = sum(occurrences[n] * len(pattern_slots(n, patterns, q.role)) for n in names)
+                if preset.internal:
+                    lay.keep.update(
+                        slots[n][i].id for n in names for i in pattern_slots(n, patterns, q.role)
+                    )
                 if count < q.min and "add" in q.fix and q.add is not None:
                     n = names[-1]
                     for _ in range(q.min - count):
                         add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
-                                 q.add.dosing, key)  # fmt: skip
+                                 q.add.dosing, key, keep=preset.internal)  # fmt: skip
                 continue
             found = 0
             if "restrict" in q.fix:
@@ -217,19 +263,25 @@ def strategy_layout(
                     for n in names:
                         if found >= q.min:
                             break
+                        where = {p.value for p in q.restrict_patterns} or patterns or LOWER_BODY
                         free = [
-                            i for i in pattern_slots(n, patterns or LOWER_BODY, q.role)
+                            i for i in pattern_slots(n, where, q.role)
                             if not restricted(slots[n][i].id)
                         ]  # fmt: skip
                         if free:
                             sid = slots[n][free[0]].id
                             lay.restrict.setdefault(sid, []).append((key, q.match))
+                            if preset.internal:
+                                lay.keep.add(sid)
                             found += occurrences[n]
-            if found < q.min and "add" in q.fix and q.add is not None:
+            backup = bool(q.restrict_patterns) and found >= q.min  # the restrict may not fit
+            if (found < q.min or backup) and "add" in q.fix and q.add is not None:
                 n = names[-1]
                 s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
-                             q.add.dosing, key)  # fmt: skip
+                             q.add.dosing, key, keep=preset.internal)  # fmt: skip
                 lay.restrict.setdefault(s.id, []).append((key, q.match))
+                if backup:
+                    lay.optional[s.id] = q.match
     # 0.4.0: the goal's patterns of every session (e.g. first pull-up: v_pull)
     for p in every_session:
         if p not in {x.value for x in Pattern} or p == "conditioning":
@@ -276,7 +328,7 @@ def plan_layout(plan, rules: RuleSet, mode: GoalMode) -> Layout | None:
     return strategy_layout(
         rules,
         mode,
-        st.get("emphasis", []),
+        all_presets(st),
         st.get("required_patterns", []),
         [s.template for s in sessions],
         blocked_sessions(rules, plan.week_start, [s.weekday for s in sessions],

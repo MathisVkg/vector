@@ -502,7 +502,8 @@ export interface PlanRead {
 		rir_fixed: number | null;
 	} | null;
 	volume: Record<string, VolumeLine>;
-	warnings: { code: string; params: Record<string, string> }[];
+	/** `suppressed` (rules 0.4.1): a lighter week's warning, shown only in the goal tester. */
+	warnings: { code: string; params: Record<string, string>; suppressed?: boolean }[];
 	sessions: PlanSessionRead[];
 	block_id?: number | null;
 	week_index?: number | null;
@@ -518,6 +519,8 @@ export interface PlanListItem {
 	planner: string;
 	created_at: string;
 	goal_mode: string;
+	/** TASK-015: the plan's goal (null: an old plan, shown with its mode). */
+	goal_id: string | null;
 	sessions: number;
 	logged_sessions?: number;
 	logged_sets?: number;
@@ -715,11 +718,18 @@ export interface OutlineWeek {
 	volume_level: 'low' | 'normal' | 'high';
 	deload: boolean;
 	emphasis?: string | null; // TASK-012: the week's focus preset (strategist blocks)
+	/** TASK-015: the week's title as translation keys (older blocks have only `focus`). */
+	title_keys?: string[];
+	/** TASK-015: the template sentence when the model wrote none (null: `intent` is used). */
+	intent_key?: string | null;
 }
 
 export interface BlockOutline {
 	title: string;
 	summary: string;
+	/** TASK-015: used when `title` / `summary` are empty (no model). */
+	title_key?: string;
+	summary_key?: string;
 	weeks: OutlineWeek[];
 	session_pattern: string;
 	key_exercises: string[];
@@ -752,6 +762,8 @@ export interface PlannerMeta {
 export interface WeekFocusView {
 	week: number;
 	focus: string | null;
+	/** TASK-015: the week's title as translation keys. */
+	title_keys?: string[] | null;
 	preset: string;
 	sets_added: number;
 }
@@ -781,6 +793,8 @@ export interface BlockRead {
 	plans: BlockWeek[];
 	logged_sessions: number;
 	logged_sets: number;
+	/** TASK-015: active or logged weeks a delete keeps as single weeks. */
+	kept_weeks: number;
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
