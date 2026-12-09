@@ -80,6 +80,8 @@ class GenerateOptions:
     extra_focus: str | None = None
     prefer: tuple[str, ...] = ()
     avoid: tuple[str, ...] = ()
+    # TASK-016: set for a started week: the days are spaced as this many sessions
+    spacing_sessions: int | None = None
 
 
 async def active_capabilities(
@@ -115,7 +117,7 @@ async def build_context(
 ) -> PlanContext:
     """Request options with the profile defaults applied; raises InvalidRequest."""
     inputs = rules.rule_set.inputs
-    week_start = options.week_start or default_week_start(today)
+    week_start = options.week_start or default_week_start(today, options.days)
     if week_start.weekday() != 0:
         raise InvalidRequest("week_start", "must be a Monday")
     spw = options.sessions_per_week or profile.sessions_per_week
@@ -133,7 +135,12 @@ async def build_context(
     mode = options.goal_mode or profile.goal_mode
     if mode not in {m.value for m in rules.rule_set.goal_modes}:
         raise InvalidRequest("goal_mode", f"unknown goal mode {mode!r}")
-    days = check_days(rules, spw, tuple(options.days) if options.days else default_days(rules, spw))
+    days = check_days(
+        rules,
+        spw,
+        tuple(options.days) if options.days else default_days(rules, spw),
+        options.spacing_sessions,
+    )
     if options.days_since_last_session is not None and options.days_since_last_session < 0:
         raise InvalidRequest("days_since_last_session", "must be 0 or more")
 
@@ -153,17 +160,21 @@ async def build_context(
         )
     }
     # Completed session logs (§8 progression, §9 breaks, §8.4 effort) and climbing days around
-    # the week (§7: the day before the week up to the day after it).
+    # the week (§7: the day before the week up to the day after it). TASK-016: logs up to the
+    # first planned day (a started week counts the sessions logged earlier that week).
+    first_day = week_start + timedelta(days=WEEKDAYS.index(days[0]))
     log = await training_log(
         session,
         user_id,
-        week_start,
+        first_day,
         (week_start - timedelta(days=1), week_start + timedelta(days=7)),
     )
+    # TASK-016 (§9): logged sessions win over the sheet's value, which wins over "unknown"
     days_since = options.days_since_last_session
-    if days_since is None and log.last_session_date is not None:
-        first_day = week_start + timedelta(days=WEEKDAYS.index(days[0]))
+    source = "entered" if days_since is not None else "unknown"
+    if log.last_session_date is not None:
         days_since = max(0, (first_day - log.last_session_date).days)
+        source = "logs"
     # §7 pain flags are health data: only with consent.
     pain = frozenset()
     if profile.health_consent_at is not None:
@@ -182,6 +193,8 @@ async def build_context(
             days=days,
             days_since_last_session=days_since,
             skip_break_rule=options.skip_break_rule,
+            days_since_source=source,
+            spacing_sessions=options.spacing_sessions,
         ),
         capabilities=caps,
         setup_id=setup_id,
@@ -240,7 +253,11 @@ def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> F
         if value
     }
     try:
-        days = check_days(rules, spw, tuple(options.days)) if options.days else None
+        days = (
+            check_days(rules, spw, tuple(options.days), options.spacing_sessions)
+            if options.days
+            else None
+        )
     except InvalidRequest:
         days = None
     return FormValues(
@@ -255,6 +272,7 @@ def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> F
         extra_focus=options.extra_focus,
         prefer=tuple(options.prefer),
         avoid=tuple(options.avoid),
+        spacing_sessions=options.spacing_sessions,
     )
 
 
@@ -411,6 +429,7 @@ async def plan_for_goal(
     (relaxed when it can't be planned). `week_index` is the block week (None: one week).
     Returns the draft, its meta (with the strategy used) and the resolved strategy."""
     options = goal_options(options, profile, rules)
+    options, started = started_week(options, profile, rules, today)
     form = form_values(profile, options, rules)
     strategy = await resolve_strategy(
         session, user_id, profile, options, rules, catalogue, today, strategy_update
@@ -424,7 +443,40 @@ async def plan_for_goal(
     focus = goal_week_focus(rules, strategy, week_index)
     draft, meta, used = await generate_relaxed(strategy, form, base_context, focus, rules)
     meta["strategy"] = used.model_dump(mode="json")
+    if started is not None:  # TASK-016: "2 sessions this week: the week had already started."
+        meta["started_week"] = started
+        warning = PlanWarning(code="week_started", params={"n": str(len(draft.sessions))})
+        draft = draft.model_copy(update={"warnings": [warning, *draft.warnings]})
     return draft, meta, strategy
+
+
+def started_week(
+    options: GenerateOptions, profile: Profile, rules: RuleSet, today: date
+) -> tuple[GenerateOptions, dict | None]:
+    """TASK-016: a week that has already started is planned only from today. Training days
+    before today are dropped and the sessions reduced to the days left; fewer days left than
+    the smallest session count → InvalidRequest (the sheet moves to next Monday). Returns the
+    options to plan with and what was dropped (None: nothing)."""
+    spw = options.sessions_per_week or profile.sessions_per_week
+    days = tuple(options.days) if options.days else default_days(rules, spw)
+    week_start = options.week_start or default_week_start(today, days)
+    if not week_start <= today < week_start + timedelta(weeks=1):
+        return options, None
+    left = tuple(d for d in days if week_start + timedelta(days=WEEKDAYS.index(d)) >= today)
+    if len(left) == len(days):
+        return options, None
+    if len(left) < rules.rule_set.inputs.sessions_per_week.min:
+        raise InvalidRequest(
+            "week_start",
+            "WEEK_STARTED: this week has fewer training days left than sessions can be planned; "
+            "plan from next Monday",
+        )
+    dropped = [d for d in days if d not in left]
+    info = {"dropped": dropped, "sessions": len(left), "requested_sessions": spw,
+            "requested_days": list(days)}  # fmt: skip
+    trimmed = replace(options, week_start=week_start, days=left, sessions_per_week=len(left),
+                      spacing_sessions=spw)  # fmt: skip
+    return trimmed, info
 
 
 # --- swap ---------------------------------------------------------------------------------
@@ -444,6 +496,10 @@ DROP_ON_SWAP = {
     "pain_substitute",
     "llm_choice",  # TASK-011: the user chose instead of the assistant
 }
+
+
+# TASK-016: the checks a plan made with older rules may fail for reasons the swap didn't cause
+OLD_RULES = {"rules_version", "structure", "strategy", "slot", "dose"}
 
 
 class SwapRefused(Exception):
@@ -496,6 +552,10 @@ def swap(
     if updated.planner == "strategist":
         updated = emphasis_warnings(updated, rules, catalogue)  # the user's choice may miss one
     violations = validate_plan(updated, rules, catalogue)
+    if updated.rules_version != rules.version:
+        # TASK-016: a week planned with older rules (e.g. a running 0.4.1 week after the
+        # 0.4.2 update) is checked where the swap changes it, not against the new templates
+        violations = [v for v in violations if v.slot == slot_id or v.code not in OLD_RULES]
     if violations:
         raise SwapRefused("SWAP_INVALID", "the plan would break the rules", violations)
     ctx_sessions = [

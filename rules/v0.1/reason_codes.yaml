@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.4.1
+version: 0.4.2
 
 codes:
   - code: fits_equipment
@@ -139,3 +139,8 @@ codes:
     key: reason.maintenance_sets
     meaning: a lower-body secondary kept at its minimum sets (the goal keeps legs at maintenance)
     sentence: Kept at maintenance, to leave room for your goal's focus.
+  # --- 0.4.2: started weeks and refinements (TASK-016) ---
+  - code: goal_finisher
+    key: reason.goal_finisher
+    meaning: the finisher is one of the goal's own finishers (hangs, core holds), not plyometrics
+    sentence: A finisher chosen for your goal.

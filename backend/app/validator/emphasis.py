@@ -147,6 +147,13 @@ def strategy_layout(
     def restricted(slot_id: str) -> bool:
         return slot_id in lay.restrict
 
+    def add_target(add) -> str:
+        """0.4.2: where a weekly add goes: the last template, or the one with the fewest slots
+        (the session with the most time left; ties: the later one)."""
+        if add.session == "fewest_items":
+            return min(reversed(names), key=lambda n: len(slots[n]))
+        return names[-1]
+
     for pname, preset in active_presets(rules, emphasis):
         # 0.3.1: preset slot changes (e.g. posterior_chain: C4 → hinge), before the requirements
         for c in preset.slot_changes:
@@ -251,7 +258,7 @@ def strategy_layout(
                         slots[n][i].id for n in names for i in pattern_slots(n, patterns, q.role)
                     )
                 if count < q.min and "add" in q.fix and q.add is not None:
-                    n = names[-1]
+                    n = add_target(q.add)
                     for _ in range(q.min - count):
                         add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
                                  q.add.dosing, key, keep=preset.internal)  # fmt: skip
@@ -276,7 +283,7 @@ def strategy_layout(
                             found += occurrences[n]
             backup = bool(q.restrict_patterns) and found >= q.min  # the restrict may not fit
             if (found < q.min or backup) and "add" in q.fix and q.add is not None:
-                n = names[-1]
+                n = add_target(q.add)
                 s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
                              q.add.dosing, key, keep=preset.internal)  # fmt: skip
                 lay.restrict.setdefault(s.id, []).append((key, q.match))

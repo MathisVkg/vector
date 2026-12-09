@@ -177,6 +177,9 @@ class PlanInputs(Model):
     running_days: list[date] = []  # from the strategy (§17 running day)
     week_focus: dict | None = None  # block outline week: volume_level, deload, preset
     test_skip_break: bool = False  # admin test toggle: §9 break rule skipped, never activated
+    # TASK-016 (§9): what the break rule was decided from: {"source": logs | entered |
+    # previous_plan | unknown, "days": n | null}. Left out when not recorded (old plans)
+    break_source: dict | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class PlanDraft(Model):

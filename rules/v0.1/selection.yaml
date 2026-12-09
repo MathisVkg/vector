@@ -1,7 +1,7 @@
 # selection.yaml – exercise selection
 # Source: docs/training-rules-v0.1.md §10
 
-version: 0.4.1
+version: 0.4.2
 
 # §10.1 – filters, all [HARD]
 filters:
@@ -32,6 +32,9 @@ scoring:
   variety_lookback_weeks: 2
   candidates_per_slot: 3        # top 3 go to LLM #2
   candidates_when_llm_off: 1    # top 1 is used directly
+  # 0.4.2: an exercise whose direct ladder neighbour (easier / harder) is already in the week
+  # loses this much score (soft: still chosen when nothing else fits)
+  same_family_penalty: 0.15
 
 # §10.2 – load fit (score 0..1).
 # HEURISTIC: first estimates, to be tuned once set logs exist. Not derived from data yet.

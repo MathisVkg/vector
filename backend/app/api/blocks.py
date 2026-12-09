@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import clock
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.planner.base import InvalidRequest
@@ -326,7 +327,7 @@ async def change_goal(
     try:
         strategy = await resolve_strategy(
             session, user.id, profile, jobs.options_from({**options, "week_start": None}),
-            rules, get_catalogue(), date.today(),
+            rules, get_catalogue(), clock.today(),
         )  # fmt: skip
     except InvalidRequest as exc:
         raise HTTPException(

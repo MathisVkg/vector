@@ -44,6 +44,12 @@ class PlanRequest:
     days: tuple[Weekday, ...]
     days_since_last_session: int | None  # None = unknown
     skip_break_rule: bool = False  # admin test toggle (TASK-012): no §9 break modifier
+    # TASK-016 (§9): where `days_since_last_session` came from: "logs" (completed sessions,
+    # they win), "entered" (the Plan sheet), "unknown"; None: not recorded (tests, old code)
+    days_since_source: str | None = None
+    # TASK-016: a started week keeps the spacing of the week asked for (Mon/Wed/Fri planned
+    # from Wednesday is Wed/Fri, spaced as 3 sessions); None: spaced for `sessions_per_week`
+    spacing_sessions: int | None = None
 
 
 @dataclass(frozen=True)
@@ -135,9 +141,17 @@ class Planner(Protocol):
 # --- request defaults ----------------------------------------------------------------------
 
 
-def default_week_start(today: date) -> date:
-    """Next Monday, or today when today is a Monday."""
+def default_week_start(today: date, days: tuple[str, ...] | None = None) -> date:
+    """Next Monday, or today when today is a Monday. TASK-016: with the training days, this
+    week's Monday when at least `MIN_DAYS_LEFT` of them are today or later."""
+    if days is not None:
+        monday = today - timedelta(days=today.weekday())
+        left = sum(1 for d in days if d in WEEKDAYS and WEEKDAYS.index(d) >= today.weekday())
+        return monday if left >= MIN_DAYS_LEFT else monday + timedelta(weeks=1)
     return today + timedelta(days=(7 - today.weekday()) % 7)
+
+
+MIN_DAYS_LEFT = 2  # TASK-016: a started week is planned only with at least 2 days left
 
 
 def default_days(rules: RuleSet, sessions_per_week: int) -> tuple[Weekday, ...]:
@@ -148,12 +162,18 @@ def default_days(rules: RuleSet, sessions_per_week: int) -> tuple[Weekday, ...]:
 
 
 def check_days(
-    rules: RuleSet, sessions_per_week: int, days: tuple[str, ...]
+    rules: RuleSet,
+    sessions_per_week: int,
+    days: tuple[str, ...],
+    spacing_sessions: int | None = None,
 ) -> tuple[Weekday, ...]:
-    """Validate request days against the layout and §7 spacing. Returns them in week order."""
+    """Validate request days against the layout and §7 spacing. Returns them in week order.
+    `spacing_sessions` (TASK-016, a started week): space the days as that many sessions."""
     layout = rules.templates.weekly_layouts.get(sessions_per_week)
     if layout is None:
         raise InvalidRequest("sessions_per_week", "no weekly layout for this number of sessions")
+    if spacing_sessions is not None:
+        layout = rules.templates.weekly_layouts.get(spacing_sessions, layout)
     unknown = [d for d in days if d not in WEEKDAYS]
     if unknown:
         raise InvalidRequest("days", f"unknown weekdays {unknown}")

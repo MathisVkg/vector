@@ -20,3 +20,18 @@ export function modifierMessage(mod: PlanRead['modifier']): ModifierMessage | nu
 	if (!mod.rir_delta) return { key: 'plan_modifier_break_sets', params: { percent } };
 	return { key: 'plan_modifier_break', params: { percent, rir: String(mod.rir_delta) } };
 }
+
+/** TASK-016 (§9): where the break decision came from, shown with the break notice. */
+export function breakSourceMessage(
+	src: PlanRead['inputs']['break_source'] | undefined
+): { key: string; params: Record<string, string> } | null {
+	if (!src) return null;
+	if (src.source === 'logs' && src.days !== null)
+		return src.days === 1
+			? { key: 'plan_break_source_logs_one', params: {} }
+			: { key: 'plan_break_source_logs', params: { n: String(src.days) } };
+	if (src.source === 'entered' && src.days !== null)
+		return { key: 'plan_break_source_entered', params: { n: String(src.days) } };
+	if (src.source === 'previous_plan') return { key: 'plan_break_source_previous', params: {} };
+	return { key: 'plan_break_source_unknown', params: {} };
+}

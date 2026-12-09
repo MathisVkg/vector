@@ -180,6 +180,7 @@ class FormValues:
     extra_focus: str | None = None
     prefer: tuple[str, ...] = ()
     avoid: tuple[str, ...] = ()
+    spacing_sessions: int | None = None  # TASK-016: a started week (see `check_days`)
 
     def value(self, name: str) -> Any:
         return {
@@ -402,7 +403,7 @@ def _fit_days(
 
     def valid(days) -> list[str] | None:
         try:
-            return list(check_days(rules, spw, tuple(days)))
+            return list(check_days(rules, spw, tuple(days), form.spacing_sessions))
         except InvalidRequest:
             return None
 

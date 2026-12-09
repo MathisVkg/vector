@@ -26,7 +26,7 @@
 # dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
 # to meet one. Changed slots and restricted picks get the reason code below.
 
-version: 0.4.1
+version: 0.4.2
 
 max_presets: 2
 reason_code: emphasis_swap
@@ -187,15 +187,21 @@ presets:
       - id: grip_item
         match: { ids: [dead_hang, hanging_knee_raise, hanging_leg_raise] }
         min: 1
-        # a hanging core item in a core slot first; the added dead-hang slot only when that
-        # doesn't fit. Needs a pull-up bar; without one: emphasis_unmet (a warning)
-        fix: [restrict, add]
+        # a hanging core item in a core slot (0.4.2: the dead hang below is added anyway, so
+        # no backup slot here). Needs a pull-up bar; without one: emphasis_unmet (a warning)
+        fix: [restrict]
         restrict_patterns: [core_ext]
-        add: { patterns: [v_pull], role: accessory, dosing: core }
+      - id: dead_hang               # 0.4.2: a dead hang (2–3 short sets) every week, in the
+        match: { ids: [dead_hang] } # session with the most time left (fewest slots)
+        min: 1
+        fix: [add]
+        add: { patterns: [v_pull], role: accessory, dosing: hang, session: fewest_items }
 
   legs_maintenance:               # Preparing for climbing: lower-body secondaries at their minimum
     internal: true
     lower_body_secondary_sets: minimum
+    # 0.4.2: lighter legs are on purpose: their §6 minimum warnings are kept but suppressed
+    quiet_volume_muscles: [quads, hamstrings, glutes, hip_adductors, hip_abductors, calves]
 
   core_every_session:             # 2 sessions a week: a core item in every session
     internal: true

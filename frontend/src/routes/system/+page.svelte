@@ -327,6 +327,11 @@
 			align-items: start;
 		}
 
+		/* TASK-016: side by side, the Users card starts level with the Invites card */
+		.admin :global(section + section) {
+			margin-top: 0;
+		}
+
 		.coverage {
 			order: 3;
 			grid-column: 1 / -1;

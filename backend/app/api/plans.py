@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import clock
 from app.api.blocks import PlanOptions, check_goal_fields
 from app.db import get_async_session
 from app.exercises import get_catalogue
@@ -161,6 +162,10 @@ class PlanListItem(BaseModel):
     week_index: int | None = None
     logged_sessions: int = 0
     logged_sets: int = 0
+    # TASK-016 (the Plan page's "This week" card): planned sessions with a completed log, and
+    # the week's last planned training day
+    completed_sessions: int = 0
+    last_day: date | None = None
 
 
 def _fixed_blocks(max_session_min: int | None = None) -> list[BlockRead]:
@@ -284,7 +289,7 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
     options = jobs.options_from(body.model_dump(mode="json") | {"goal_mode": None})
     try:
         draft, meta, strategy = await plan_for_goal(
-            session, user.id, profile, options, get_rules(), get_catalogue(), date.today()
+            session, user.id, profile, options, get_rules(), get_catalogue(), clock.today()
         )
         meta = meta_json(meta)
     except InvalidRequest as exc:
@@ -324,14 +329,26 @@ async def list_plans(
         query = query.where(Plan.week_start == _monday(week))
     plans = (await session.scalars(query.order_by(Plan.week_start.desc(), Plan.id.desc()))).all()
     plans = [p for p in plans if not jobs.is_goal_test(p)]  # the goal tester's weeks (TASK-014)
-    counts = {}
+    counts: dict[int, int] = {}
+    last_day: dict[int, date] = {}
+    done: dict[int, int] = {}
     logs = await _log_counts(session, [p.id for p in plans])
     if plans:
+        ids = [p.id for p in plans]
         rows = await session.execute(
-            select(PlanSessionRow.plan_id).where(PlanSessionRow.plan_id.in_([p.id for p in plans]))
+            select(PlanSessionRow.plan_id, PlanSessionRow.date).where(
+                PlanSessionRow.plan_id.in_(ids)
+            )
         )
-        for (pid,) in rows:
+        for pid, day in rows:
             counts[pid] = counts.get(pid, 0) + 1
+            last_day[pid] = max(day, last_day.get(pid, day))
+        rows = await session.execute(
+            select(SessionLog.plan_id, func.count(func.distinct(SessionLog.plan_session_id)))
+            .where(SessionLog.plan_id.in_(ids), SessionLog.status == "completed")
+            .group_by(SessionLog.plan_id)
+        )
+        done = dict(rows.all())
     return [
         PlanListItem(
             id=p.id,
@@ -344,6 +361,8 @@ async def list_plans(
             sessions=counts.get(p.id, 0),
             block_id=p.block_id,
             week_index=p.week_index,
+            completed_sessions=done.get(p.id, 0),
+            last_day=last_day.get(p.id),
             **logs.get(p.id, {}),
         )
         for p in plans
@@ -357,7 +376,7 @@ async def current_plan(user: CurrentUser, session: Session) -> PlanRead:
         select(Plan).where(
             Plan.user_id == user.id,
             Plan.status == "active",
-            Plan.week_start == _monday(date.today()),
+            Plan.week_start == _monday(clock.today()),
         )
     )
     if plan is None:

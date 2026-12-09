@@ -23,12 +23,14 @@ General fitness with their stored presets and a `no_goal_block` note.
 import asyncio
 import logging
 import uuid
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import clock
 from app.db import get_async_sessionmaker
 from app.exercises import get_catalogue
 from app.llm_gateway import client as llm_client
@@ -313,7 +315,7 @@ def focus_view(outline: dict, n: int, focus: WeekFocus | None, meta: dict) -> di
 
 
 async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
-    rules, cat, today = get_rules(), get_catalogue(), date.today()
+    rules, cat, today = get_rules(), get_catalogue(), clock.today()
     await steps("rules", "running", None)
     async with get_async_sessionmaker()() as s:
         profile = await _profile(s, user_id)
@@ -321,6 +323,8 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
         draft, meta, strategy = await plan_for_goal(
             s, user_id, profile, options, rules, cat, today, week_index=1
         )
+        if started_info := meta.get("started_week"):  # TASK-016: spaced as the week asked for
+            options = replace(options, spacing_sessions=started_info["requested_sessions"])
         ctx = with_strategy(
             await build_context(
                 s, user_id, profile, strategy_request(options, strategy), rules, cat, today
@@ -342,13 +346,15 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     await steps("save", "running", None)
     meta["outline"] = meta_json(outline.meta) | {"from_model": outline.from_model}
     keep = {k: v for k, v in request.items() if k not in ("week_start", "days_since_last_session")}
+    # TASK-016: a block started in a started week keeps the full week for weeks 2–4
+    started = meta.get("started_week") or {}
     block_options = keep | {
         "goal_id": strategy.goal_id,
         "week_start": draft.week_start.isoformat(),
-        "sessions_per_week": strategy.sessions_per_week,
+        "sessions_per_week": started.get("requested_sessions", strategy.sessions_per_week),
         "max_session_min": strategy.max_session_min,
         "goal_mode": strategy.goal_mode().value,
-        "days": list(strategy.days),
+        "days": list(started.get("requested_days", strategy.days)),
     }
     async with get_async_sessionmaker()() as s:
         await _check_running(s, steps.job_id)
@@ -421,7 +427,7 @@ async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]
 
 async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     block_id = int(request["block_id"])
-    rules, cat, today = get_rules(), get_catalogue(), date.today()
+    rules, cat, today = get_rules(), get_catalogue(), clock.today()
     await steps("rules", "running", None)
     async with get_async_sessionmaker()() as s:
         block = await s.get(PlanBlock, block_id)
@@ -480,7 +486,7 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
 async def _goal_test(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     """Admin: one test week per goal for the same frame (test toggle forced on). The plans are
     marked `goal_test` (hidden in the plan list) and can't be activated."""
-    rules, cat, today = get_rules(), get_catalogue(), date.today()
+    rules, cat, today = get_rules(), get_catalogue(), clock.today()
     goals = [g for g in request.get("goals") or [] if rules.goals.get(g)]
     if not goals:
         raise ValueError("Pick at least one goal.")

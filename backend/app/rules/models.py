@@ -802,6 +802,9 @@ class Scoring(Frozen):
     variety_lookback_weeks: StrictInt = Field(ge=0)
     candidates_per_slot: StrictInt = Field(ge=1)
     candidates_when_llm_off: StrictInt = Field(ge=1)
+    # 0.4.2: subtracted from the score of an exercise whose direct ladder neighbour (easier /
+    # harder) is already in the week (e.g. lateral lunge and goblet lateral lunge); soft
+    same_family_penalty: float = Field(default=0.0, ge=0, le=1)
 
 
 class Substitution(Frozen):
@@ -926,6 +929,9 @@ class AddSlot(Frozen):
     # 0.4.1: an every-session add takes the patterns in turn across the week's sessions
     # (front / side core alternating) instead of the first one the session lacks
     alternate: bool = False
+    # 0.4.2: a weekly add goes to the last template (`last`) or to the template with the
+    # fewest slots (`fewest_items`, the session with the most time left; ties: the last one)
+    session: Literal["last", "fewest_items"] = "last"
 
 
 Fix = Literal["restrict", "add"]
@@ -989,6 +995,9 @@ class Preset(Frozen):
     upper_body_sets: Literal["minimum"] | None = None
     # 0.4.1: lower-body secondaries at the minimum of their set range (legs at maintenance)
     lower_body_secondary_sets: Literal["minimum"] | None = None
+    # 0.4.2: §6 minimum warnings of these muscles are kept but marked suppressed (lighter on
+    # purpose, e.g. legs at maintenance)
+    quiet_volume_muscles: tuple[str, ...] = ()
     protect: tuple[Pattern, ...] = ()
     # 0.4.1: a goal rule (goals.yaml `rules`, `two_session_rules`), never a user focus: it is
     # not counted in `max_presets`, not offered as an extra focus and not shown as a focus;
@@ -1104,6 +1113,9 @@ class Goal(Frozen):
     limited: tuple[Limit, ...] = ()
     difficulty_offset: StrictInt = Field(default=0, ge=-2, le=0)
     finisher: Literal["auto", "never", "always"] = "auto"
+    # 0.4.2: exercises the finisher slot uses first (in order, intervals), e.g. hangs and
+    # core holds for climbing instead of plyometrics; empty: the conditioning pattern
+    finishers: tuple[Name, ...] = ()
     other_sport: OtherSport = OtherSport()
     block: tuple[GoalWeek, ...] = Field(min_length=4, max_length=4)
     ramp: bool = False

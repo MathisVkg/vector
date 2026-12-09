@@ -158,7 +158,7 @@
 						</span>
 					</div>
 				{:else}
-					<span class="badge">{patternLabel(item.pattern)}</span>
+					<span class="badge" title={patternLabel(item.pattern)}>{patternLabel(item.pattern)}</span>
 					<span class="spacer"></span>
 					{#if swapCandidates}
 						<IconButton label={m.card_swap()} onclick={() => (swapOpen = true)}>
@@ -459,12 +459,14 @@
 		flex: 1;
 	}
 
-	/* a long pattern name ("Horizontal push") must not push the buttons out of a 264 px card */
+	/* a long pattern name ("Horizontal push") must not push the buttons out of a 264 px card;
+	   TASK-016: it wraps onto a second line instead of being cut */
 	.head .badge {
 		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+		white-space: normal;
+		overflow-wrap: break-word; /* at spaces; a word too long for the card gets a hyphen */
+		hyphens: auto;
+		line-height: 1.2;
 	}
 
 	.head :global(button) {

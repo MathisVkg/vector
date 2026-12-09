@@ -58,6 +58,7 @@ FINISHER_INTERVAL = "intervals"  # session.yaml finisher.formats: 30 s work / 30
 
 
 MAINTENANCE = "maintenance_sets"  # 0.4.1: held at the minimum; no set is added (fill, high)
+GOAL_FINISHER = "goal_finisher"  # 0.4.2: one of the goal's finishers (goals.yaml `finishers`)
 
 
 def held_sets(it) -> bool:
@@ -111,6 +112,9 @@ class _Run:
         self.short = ctx.rules.session.is_short(req.max_session_min)  # 0.4.0 short variants
         self.warnings: list[PlanWarning] = []
         self.used: dict[str, str] = {}  # exercise id -> slot id (no duplicates in a week)
+        self.finishers: list[str] = []  # 0.4.2: the week's finishers so far (rotation)
+        # TASK-016: where the §9 break decision came from (set by `_modifier`)
+        self.break_source: dict | None = {"source": ctx.request.days_since_source, "days": None}
         self.slot_template: dict[str, str] = {}  # slot id -> template (0.4.1)
         self.picks: list[_Pick] = []
         self.exercises = sorted(ctx.catalogue.exercises, key=lambda e: e.id)
@@ -197,7 +201,7 @@ class _Run:
 
     def build(self) -> PlanDraft:
         req = self.ctx.request
-        days = check_days(self.rules, req.sessions_per_week, req.days)
+        days = check_days(self.rules, req.sessions_per_week, req.days, req.spacing_sessions)
         layout = self.rules.templates.weekly_layouts[req.sessions_per_week]
         layout_week = self._layout_week(len(layout.weeks))
         order = list(layout.weeks[layout_week])
@@ -293,6 +297,8 @@ class _Run:
             )
         if req.skip_break_rule:
             caps_inputs = caps_inputs.model_copy(update={"test_skip_break": True})
+        if req.days_since_source is not None:  # TASK-016: where the §9 decision came from
+            caps_inputs = caps_inputs.model_copy(update={"break_source": self.break_source})
         if self.ctx.week_focus is not None:
             wf = self.ctx.week_focus
             caps_inputs = caps_inputs.model_copy(
@@ -427,15 +433,19 @@ class _Run:
             if not self.ctx.previous:
                 band_index = len(bands) - 1  # unknown on the very first plan: > 20 days
                 days_known = None
+                self.break_source = {"source": "unknown", "days": None}
             elif prev_week is not None:
                 band_index, days_known = 0, 0  # trained last week: normal
+                self.break_source = {"source": "previous_plan", "days": None}
             else:
                 newest = self.ctx.previous[0]
                 first_day = req.week_start + timedelta(days=WEEKDAYS.index(req.days[0]))
                 days_known = (first_day - newest.last_session_date).days
                 band_index = _band_for(bands, days_known)
+                self.break_source = {"source": "previous_plan", "days": days_known}
         else:
             band_index = _band_for(bands, days)
+            self.break_source = {"source": req.days_since_source or "entered", "days": days}
         week_index = 0
         # Continue a multi-week return (e.g. week 2 at -20 %) when last week started one.
         if (
@@ -704,7 +714,18 @@ class _Run:
             parts["favoured"] = self.favour.get(ex.id, 0.0) if gap_ok else 0.0
             bonus = max(e.prefer_weight * parts["prefer"], parts["favoured"])
             score = round(score + e.bonus_weight * parts["emphasis"] + bonus, 4)
+        penalty = self.rules.selection.scoring.same_family_penalty
+        if penalty and self._same_family(ex, pick.slot.id):
+            parts["same_family"] = 1.0  # 0.4.2: its ladder neighbour is already in the week
+            score = round(score - penalty, 4)
         return parts, score
+
+    def _same_family(self, ex: Exercise, slot_id: str) -> bool:
+        """0.4.2: a direct ladder neighbour (easier / harder) of `ex` is used in another slot
+        of the week (e.g. lateral lunge and goblet lateral lunge)."""
+        return any(
+            k is not None and self.used.get(k, slot_id) != slot_id for k in (ex.easier, ex.harder)
+        )
 
     def _strategy_filter(
         self, pick: _Pick, passing: list[Exercise], own_level: bool = False
@@ -1080,21 +1101,28 @@ class _Run:
         interval = fmt.work + fmt.rest
         duration = min(fin.duration.max, max(fin.duration.min, remaining))
         rounds = max(fin.duration.min // interval, duration // interval)
-        ranked, _ = self._rank(slot_pick, slot.pattern.value, dose=None)
-        if not ranked:
-            removed.append(
-                RemovedSlot(slot_id=slot.id, pattern=slot.pattern.value, reason="no_candidate")
-            )
-            return
-        ex = ranked[0][0]
-        self.used[ex.id] = slot.id
         reasons = [Reason(code="fits_equipment")]
+        goal_pick = self._goal_finisher(template, picks)
+        if goal_pick is not None:  # 0.4.2: the goal's finishers (hangs, core holds)
+            ex = goal_pick
+            ranked = [(ex, self._candidate(slot_pick, ex))]
+            reasons.append(Reason(code=GOAL_FINISHER))
+        else:
+            ranked, _ = self._rank(slot_pick, slot.pattern.value, dose=None)
+            if not ranked:
+                removed.append(
+                    RemovedSlot(slot_id=slot.id, pattern=slot.pattern.value, reason="no_candidate")
+                )
+                return
+            ex = ranked[0][0]
+        self.finishers.append(ex.id)
+        self.used.setdefault(ex.id, slot.id)
         slot_pick.item = PlanItem(
             block="finisher",
             order=slot_pick.slot_index,
             slot_id=slot.id,
             slot_pattern=slot.pattern.value,
-            pattern=slot.pattern.value,
+            pattern=ex.pattern if goal_pick is not None else slot.pattern.value,
             role="finisher",
             dosing_profile=None,
             exercise_id=ex.id,
@@ -1110,6 +1138,31 @@ class _Run:
             reasons=reasons,
             candidates=[c for _, c in ranked],
         )
+
+    def _goal_finisher(self, template: str, picks: list[_Pick]) -> Exercise | None:
+        """0.4.2: the first of the goal's `finishers` that passes the §10.1 filters for its own
+        pattern, is not in this session already and (§7) is not grip-heavy before a climbing
+        day; one not yet used as a finisher this week first. None: the conditioning slot."""
+        goal = self.ctx.rules.goals.get(getattr(self.strategy, "goal_id", None))
+        if goal is None or not goal.finishers:
+            return None
+        here = {p.item.exercise_id for p in picks if p.item is not None}
+        grip = self.rules.recovery.climbing_day.grip_heavy
+        options = []
+        for i, eid in enumerate(goal.finishers):
+            ex = self.ctx.catalogue.get(eid)
+            if ex is None or ex.id in here or ex.measure != "seconds":
+                continue
+            if exclusion(ex, ex.pattern, self.rctx, None) is not None or ex.id in self.avoid:
+                continue
+            if (
+                grip is not None
+                and template in self.before_climb
+                and (set(ex.muscles.primary) & set(grip.primary_muscles))
+            ):
+                continue
+            options.append((ex.id in self.finishers, i, ex))
+        return min(options, key=lambda t: t[:2])[2] if options else None
 
     def _item_cap(self, picks: list[_Pick], removed: list[RemovedSlot]) -> None:
         """0.3.1: at most `max_items_per_session` items, the finisher included. Over it (preset
@@ -1293,14 +1346,20 @@ class _Run:
     def volume_warnings(self, sessions, lighter: bool = False) -> list[PlanWarning]:
         """§6 minimums (0.3.1: scaled, see `minimum_factor`) of the trained muscles: one
         warning for one muscle, one grouped warning for several. None in a modifier week;
-        0.4.1 `lighter` (strategist): computed in a lighter week too, marked suppressed."""
+        0.4.1 `lighter` (strategist): computed in a lighter week too, marked suppressed.
+        0.4.2: the muscles of the active presets' `quiet_volume_muscles` (legs at maintenance)
+        get their own warning, marked suppressed."""
         if self.modifier is not None and not lighter:
             return []
-        out = self._volume_warnings(sessions)
-        return [w.model_copy(update={"suppressed": True}) for w in out] if lighter else out
-
-    def _volume_warnings(self, sessions) -> list[PlanWarning]:
         low = below_minimum(sessions, self)
+        quiet = {m for _, p in self.presets for m in p.quiet_volume_muscles}
+        out = self._volume_warnings(sessions, low - quiet)
+        if lighter:
+            out = [w.model_copy(update={"suppressed": True}) for w in out]
+        held = self._volume_warnings(sessions, low & quiet)
+        return out + [w.model_copy(update={"suppressed": True}) for w in held]
+
+    def _volume_warnings(self, sessions, low: set[str]) -> list[PlanWarning]:
         if not low:
             return []
         lines = volume_lines(sessions, self.rctx)

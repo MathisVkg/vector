@@ -76,6 +76,8 @@ def check_exercises(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     """Every exercise exists, is curated and passes the §10.1 filters for its slot."""
     out = []
     chains = ctx.rules.selection.slot_fallbacks
+    goal = ctx.rules.goals.get((plan.inputs.strategy or {}).get("goal_id"))
+    finishers = set(goal.finishers) if goal is not None else set()  # 0.4.2: any pattern
     for s in plan.sessions:
         for it in s.items:
             ex = ctx.exercise(it.exercise_id)
@@ -87,6 +89,8 @@ def check_exercises(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 )
                 continue
             allowed = [it.slot_pattern, *chains.chain(it.slot_pattern)]
+            if it.role == "finisher" and it.exercise_id in finishers:
+                allowed.append(ex.pattern)
             if it.pattern not in allowed:
                 out.append(
                     Violation(

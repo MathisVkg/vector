@@ -32,7 +32,7 @@
 #   two_session_rules      – 0.4.1: goal rules at 2 sessions a week (default: the file's
 #                            `two_session_rules`)
 
-version: 0.4.1
+version: 0.4.2
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -102,6 +102,8 @@ goals:
       - { id: hollow_body_hold, level: normal }
       - { id: dead_hang, level: normal }
     finisher: auto
+    # 0.4.2: hang and core-hold intervals instead of plyometrics
+    finishers: [hollow_body_hold, rkc_plank, plank, dead_hang]
     # 0.4.1: a grip item every week (pull-up bar), legs at maintenance (more room for pulling,
     # shoulders and core)
     rules: [climbing_grip, legs_maintenance]

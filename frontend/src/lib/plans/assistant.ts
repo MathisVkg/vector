@@ -118,6 +118,8 @@ export function report(meta: PlannerMeta | null | undefined): Report | null {
 export interface BlockWeekView {
 	index: number; // 1..4
 	focus: string;
+	/** TASK-016: the title is the plain "Week N" (not repeated under the week label) */
+	plainTitle: boolean;
 	intent: string;
 	volume: 'low' | 'normal' | 'high';
 	deload: boolean;
@@ -136,6 +138,12 @@ export function weekTitle(w: OutlineWeek | undefined, n: number): string {
 	return w?.focus || message('week_title_plain', { n: String(n) });
 }
 
+/** TASK-016: a week whose title is only "Week N". */
+export function isPlainTitle(w: OutlineWeek | undefined): boolean {
+	if (w?.title_keys?.length) return w.title_keys.every((k) => k === 'week_title_plain');
+	return !w?.focus;
+}
+
 export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: number | null } {
 	const byIndex = new Map(block.plans.map((p) => [p.week_index, p]));
 	const planned = block.plans.map((p) => p.week_index);
@@ -148,6 +156,7 @@ export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: num
 		return {
 			index,
 			focus: weekTitle(w, index),
+			plainTitle: isPlainTitle(w),
 			intent: w?.intent || (w?.intent_key ? message(w.intent_key) : ''),
 			volume: w?.volume_level ?? 'normal',
 			deload: w?.deload ?? false,

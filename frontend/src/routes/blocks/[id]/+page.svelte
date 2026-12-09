@@ -169,7 +169,7 @@
 					</Badge>
 					{#if w.deload}<Badge tone="accent">{m.block_deload()}</Badge>{/if}
 				</div>
-				<h2>{w.focus}</h2>
+				{#if !w.plainTitle}<h2>{w.focus}</h2>{/if}
 				{#if w.intent}<p class="intent">{w.intent}</p>{/if}
 				{#if w.planId !== null}
 					<div class="row">

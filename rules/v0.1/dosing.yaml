@@ -4,7 +4,7 @@
 # A value is a single number or a [min, max] pair. RIR = reps in reserve.
 # Levels: beginner | intermediate, or `all` for both.
 
-version: 0.4.1
+version: 0.4.2
 units: { rest: seconds, duration: seconds }
 
 # §5.1 – general_fitness
@@ -20,6 +20,8 @@ general_fitness:
     all: { sets: 2, reps: [12, 20], rir: 3, rest: 45, note: light }
   core:
     all: { sets: [2, 3], reps: [8, 15], seconds: [20, 45], rir: 2, rest: 45 }
+  hang:              # 0.4.2: short hangs (Preparing for climbing's dead hang)
+    all: { sets: [2, 3], seconds: [10, 20], rir: 2, rest: 60 }
 
 # §5.2 – climbing_complement
 # The spec lists differences only, for intermediate. Beginners use the §5.1 beginner main
@@ -43,3 +45,5 @@ climbing_complement:
     all: { sets: [2, 3], reps: [12, 20], rir: 3, rest: 45, note: light }
   core:              # same as §5.1
     all: { sets: [2, 3], reps: [8, 15], seconds: [20, 45], rir: 2, rest: 45 }
+  hang:              # same as §5.1
+    all: { sets: [2, 3], seconds: [10, 20], rir: 2, rest: 60 }

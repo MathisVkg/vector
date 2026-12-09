@@ -1,27 +1,34 @@
 <script lang="ts">
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { CalendarDays, ChevronRight, History, Layers, Mountain, Trash2 } from '@lucide/svelte';
+	import {
+		CalendarCheck,
+		CalendarDays,
+		ChevronRight,
+		History,
+		Layers,
+		Mountain,
+		Trash2
+	} from '@lucide/svelte';
 	import { api, ApiError } from '#lib/api/client.js';
 	import type { JobRead, PlanListItem } from '#lib/api/types.js';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
 	import PlanSheet from '#lib/components/plan/PlanSheet.svelte';
-	import { blockView, jobActive, shownJob } from '#lib/plans/assistant.js';
+	import { jobActive, shownJob } from '#lib/plans/assistant.js';
 	import DeletePlanSheet from '#lib/components/plan/DeletePlanSheet.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { suggestClimbingMode } from '#lib/plans/delete.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import PlanColumns from '#lib/components/plan/PlanColumns.svelte';
-	import PlanHeader from '#lib/components/plan/PlanHeader.svelte';
-	import VolumeBars from '#lib/components/plan/VolumeBars.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
-	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
-	import { goalLabel, goalOrModeLabel, label } from '#lib/i18n.js';
+	import Toast from '#lib/components/ui/Toast.svelte';
+	import { goalLabel, goalOrModeLabel, label, message } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { localIsoDate } from '#lib/today.js';
-	import { dayMonth, readyBlockWeek } from '#lib/plans/view.js';
+	import { CONFIRM_MS, jobOutcome, nextMonday, PAST_SHOWN, planPage } from '#lib/plans/planpage.js';
+	import { dayMonth } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -45,7 +52,8 @@
 	let dismissed = $state<number[]>([]);
 	$effect(() => {
 		const j = shownJob(data.latestJob);
-		if (!j || job || dismissed.includes(j.id)) return;
+		// TASK-016: a done job is never shown again (it closed itself with a confirmation)
+		if (!j || job || dismissed.includes(j.id) || j.status === 'done') return;
 		job = j;
 	});
 	function started(j: JobRead) {
@@ -56,17 +64,31 @@
 		dismissed = [...dismissed, j.id];
 		job = null;
 	}
+	// TASK-016: after success the card closes by itself: "Block ready · Open" for about 6 s
+	let confirm = $state<string | null>(null);
+	let confirmTarget = $state<{ kind: 'block' | 'plan'; id: number } | null>(null);
+	async function finished(j: JobRead) {
+		await invalidate('app:plans');
+		const out = jobOutcome(j);
+		if (!out) return; // failed or stopped: the card stays (Retry / Close)
+		closed(j);
+		api.closeJob(j.id).catch(() => {}); // forgotten on the server too
+		confirm = message(out.key);
+		confirmTarget = out.target;
+	}
 
 	const block = $derived(data.activeBlock);
-	const ready = $derived(current ? null : readyBlockWeek(block));
+	// TASK-016: one order and one main action (This week → Current block → Your plans)
+	const page = $derived(planPage(data.plans.ok ? data.plans.data : [], today, block));
+	const week = $derived(page.thisWeek);
 	let activating = $state(false);
 	let activateError = $state<string | null>(null);
-	async function activateReady() {
-		if (!ready) return;
+	async function activateWeek() {
+		if (!week.plan) return;
 		activating = true;
 		activateError = null;
 		try {
-			await api.activatePlan(ready.plan_id);
+			await api.activatePlan(week.plan.id);
 			await invalidate('app:plans');
 		} catch (err) {
 			activateError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
@@ -74,9 +96,23 @@
 			activating = false;
 		}
 	}
-	const blockNext = $derived(block ? blockView(block).next : null);
 	const blockGoal = $derived(
 		block ? goalLabel(block.goal_id ?? goals?.default_goal ?? 'general_fitness') : ''
+	);
+	const weekGoal = $derived(
+		week.plan ? goalOrModeLabel(week.plan.goal_id, week.plan.goal_mode) : ''
+	);
+	const weekLine = $derived(
+		week.plan
+			? [
+					m.plan_week_of({ date: dayMonth(week.plan.week_start) }),
+					week.state === 'done'
+						? m.this_week_done_text({ goal: weekGoal, total: String(week.total) })
+						: null
+				]
+					.filter(Boolean)
+					.join(' · ')
+			: ''
 	);
 	let weekError = $state<string | null>(null);
 	let weekBusy = $state(false);
@@ -95,6 +131,18 @@
 			weekBusy = false;
 		}
 	}
+	// "Plan next week" (a done week without a block): the sheet starts on next Monday
+	let sheetWeek = $state<string | undefined>(undefined);
+	function openSheet(next = false) {
+		sheetWeek = next ? nextMonday(today) : undefined;
+		sheetOpen = true;
+	}
+	let showAllPast = $state(false);
+	const pastShown = $derived(showAllPast ? page.past : page.past.slice(0, PAST_SHOWN));
+	const blockName = (p: PlanListItem) =>
+		block && p.block_id === block.id && p.week_index
+			? m.plan_list_block({ n: String(p.week_index) })
+			: null;
 
 	let deleting = $state<PlanListItem | null>(null);
 	let deleteOpen = $state(false);
@@ -103,16 +151,6 @@
 		deleteOpen = true;
 	}
 </script>
-
-{#snippet planButton()}
-	<Button
-		variant="primary"
-		onclick={() => (sheetOpen = true)}
-		disabled={!rules || !goals || jobActive(job)}
-	>
-		{m.sheet_plan()}
-	</Button>
-{/snippet}
 
 {#if suggestClimbing}
 	<aside class="suggest" aria-label={m.climbing_suggest_title()}>
@@ -127,126 +165,201 @@
 
 {#if job}
 	<div class="job-wrap">
-		<JobProgress
-			{job}
-			onfinish={() => invalidate('app:plans')}
-			onclose={closed}
-			onretry={(j: JobRead) => (job = j)}
-		/>
+		<JobProgress {job} onfinish={finished} onclose={closed} onretry={(j: JobRead) => (job = j)} />
 	</div>
 {/if}
 
-{#if block}
-	<section class="block-card" aria-label={m.block_card_title()}>
-		<Layers aria-hidden="true" />
+<!-- TASK-016: 1. the header; the Plan button is the main action only without a block and
+     without a plan this week -->
+<div class="page-head">
+	<h1>{m.plan_title()}</h1>
+	<div class="row">
+		<Button
+			variant={page.headerPrimary ? 'primary' : 'secondary'}
+			onclick={() => openSheet()}
+			disabled={!rules || !goals || jobActive(job)}
+		>
+			{m.sheet_plan()}
+		</Button>
+	</div>
+</div>
+
+{#if !data.plans.ok}
+	<ErrorBox error={data.plans.error} />
+{:else}
+	<!-- 2. This week: one main action per state -->
+	<section class="card this-week" aria-labelledby="week-title">
+		{#if week.state === 'done'}<CalendarCheck aria-hidden="true" />{:else}<CalendarDays
+				aria-hidden="true"
+			/>{/if}
 		<div>
-			<strong>{m.block_card_title()} · {blockGoal}</strong>
+			<p class="eyebrow">{m.this_week_title()}</p>
+			<strong id="week-title">
+				{#if week.state === 'draft'}
+					{week.blockWeek
+						? m.plan_block_week_ready({ n: String(week.blockWeek) })
+						: m.this_week_draft()}
+				{:else if week.state === 'active'}
+					{m.this_week_active({
+						goal: weekGoal,
+						done: String(week.done),
+						total: String(week.total)
+					})}
+				{:else if week.state === 'done'}
+					{m.this_week_done()}
+				{:else}
+					{m.this_week_none()}
+				{/if}
+			</strong>
 			<p class="muted small">
-				{m.block_card_progress({ n: String(block.plans.length), total: String(block.weeks) })}
+				{#if week.plan}
+					{weekLine}
+				{:else if week.main !== 'block'}
+					{m.this_week_none_text()}
+				{/if}
+				{#if week.main === 'block' && page.block?.next}
+					{week.plan ? ' · ' : ''}{m.this_week_see_block({ n: String(page.block.next) })}
+				{/if}
 			</p>
-			{#if weekError}<p class="form-error" role="alert">{weekError}</p>{/if}
+			{#if activateError}<p class="form-error" role="alert">{activateError}</p>{/if}
 		</div>
 		<div class="row">
-			<Button href={resolve('/blocks/[id]', { id: String(block.id) })}>{m.block_open()}</Button>
-			{#if blockNext !== null}
-				<Button variant="primary" onclick={planBlockWeek} disabled={weekBusy || jobActive(job)}>
-					{m.block_plan_week({ n: String(blockNext) })}
+			{#if week.open && week.plan}
+				<Button href={resolve('/plan/[id]', { id: String(week.plan.id) })}>
+					{m.block_open_week()}
+				</Button>
+			{/if}
+			{#if week.main === 'activate'}
+				<Button variant="primary" onclick={activateWeek} disabled={activating}>
+					{m.plan_activate()}
+				</Button>
+			{:else if week.main === 'today'}
+				<Button variant="primary" href={resolve('/')}>{m.this_week_go_today()}</Button>
+			{:else if week.main === 'open_next' && week.next}
+				<Button variant="primary" href={resolve('/plan/[id]', { id: String(week.next.planId) })}>
+					{week.next.week
+						? m.block_week_planned({ n: String(week.next.week) })
+						: m.this_week_next_planned()} · {m.common_open()}
+				</Button>
+			{:else if week.main === 'plan_next'}
+				<Button
+					variant="primary"
+					onclick={() => openSheet(true)}
+					disabled={!rules || !goals || jobActive(job)}
+				>
+					{m.this_week_plan_next()}
 				</Button>
 			{/if}
 		</div>
 	</section>
-{/if}
 
-{#if current}
-	<PlanHeader plan={current}>
-		{#snippet actions()}
-			<Button href={resolve('/plan/[id]', { id: String(current.id) })}>
-				{m.plan_open_cards()}
-			</Button>
-			{@render planButton()}
-		{/snippet}
-	</PlanHeader>
-	<div class="stack">
-		<PlanColumns plan={current} {today} />
-		<VolumeBars volume={current.volume} />
-	</div>
-{:else}
-	<div class="page-head">
-		<h1>{m.plan_title()}</h1>
-		<div class="row">{@render planButton()}</div>
-	</div>
-	{#if !data.current.ok && data.current.error.status !== 404}
-		<ErrorBox error={data.current.error} />
-	{:else}
-		{#if ready}
-			<!-- TASK-015: the block's draft week instead of "no plan" -->
-			<section class="ready-card" aria-labelledby="ready-title">
-				<CalendarDays aria-hidden="true" />
-				<div>
-					<strong id="ready-title">
-						{m.plan_block_week_ready({ n: String(ready.week_index) })}
-					</strong>
-					<p class="muted small">{m.plan_week_of({ date: dayMonth(ready.week_start) })}</p>
-					{#if activateError}<p class="form-error" role="alert">{activateError}</p>{/if}
-				</div>
-				<div class="row">
-					<Button href={resolve('/plan/[id]', { id: String(ready.plan_id) })}>
-						{m.block_open_week()}
-					</Button>
-					<Button variant="primary" onclick={activateReady} disabled={activating}>
-						{m.plan_activate()}
-					</Button>
-				</div>
-			</section>
-		{:else}
-			<EmptyState title={m.plan_none_title()} text={m.plan_none_active()}>
-				{#snippet icon()}<CalendarDays />{/snippet}
-			</EmptyState>
-		{/if}
+	{#if current && (week.state === 'active' || week.state === 'done') && week.plan?.id === current.id}
+		<div class="week-columns"><PlanColumns plan={current} {today} /></div>
 	{/if}
-{/if}
 
-<section class="plans">
-	<div class="plans-head">
-		<h2>{m.plan_list()}</h2>
-		<Button variant="ghost" href={resolve('/history')}>
-			<History aria-hidden="true" />{m.history_title()}
-		</Button>
-	</div>
-	{#if !data.plans.ok}
-		<ErrorBox error={data.plans.error} />
-	{:else if data.plans.data.length === 0}
-		<p class="muted">{m.plan_list_empty()}</p>
-	{:else}
-		<ul>
-			{#each data.plans.data as p (p.id)}
-				<li class="plan-row">
-					<a href={resolve('/plan/[id]', { id: String(p.id) })}>
-						<span class="when">{m.plan_week_of({ date: dayMonth(p.week_start) })}</span>
-						<Badge
-							tone={p.status === 'active' ? 'accent' : p.status === 'draft' ? 'warn' : 'neutral'}
-						>
-							{label('plan_status', p.status)}
-						</Badge>
-						<span class="muted small meta">
-							{goalOrModeLabel(p.goal_id, p.goal_mode)} · {p.sessions}×
-						</span>
-						{#if p.logged_sessions}
-							<span class="muted small">{m.plan_logged({ n: String(p.logged_sessions) })}</span>
-						{/if}
-						<ChevronRight aria-hidden="true" class="chev" />
-					</a>
-					<IconButton
-						label={m.plan_delete_named({ date: dayMonth(p.week_start) })}
-						onclick={() => askDelete(p)}
+	<!-- 3. the current block: "Plan week N" is the main action only when this week is done -->
+	{#if block && page.block}
+		<section class="card block-card" aria-label={m.block_card_title()}>
+			<Layers aria-hidden="true" />
+			<div>
+				<strong>{m.block_card_title()} · {blockGoal}</strong>
+				<p class="muted small">
+					{m.block_card_progress({ n: String(block.plans.length), total: String(block.weeks) })}
+				</p>
+				{#if weekError}<p class="form-error" role="alert">{weekError}</p>{/if}
+			</div>
+			<div class="row">
+				<Button href={resolve('/blocks/[id]', { id: String(block.id) })}>{m.block_open()}</Button>
+				{#if page.block.planned}
+					<Button
+						variant="ghost"
+						href={resolve('/plan/[id]', { id: String(page.block.planned.planId) })}
 					>
-						<Trash2 aria-hidden="true" />
-					</IconButton>
-				</li>
-			{/each}
-		</ul>
+						{m.block_week_planned({ n: String(page.block.planned.week) })} · {m.common_open()}
+					</Button>
+				{:else if page.block.next !== null}
+					<Button
+						variant={page.block.primary ? 'primary' : 'secondary'}
+						onclick={planBlockWeek}
+						disabled={weekBusy || jobActive(job)}
+					>
+						{m.block_plan_week({ n: String(page.block.next) })}
+					</Button>
+				{/if}
+			</div>
+		</section>
 	{/if}
-</section>
+
+	<!-- 4. every other plan: upcoming first, earlier weeks collapsed after 3 -->
+	<section class="plans">
+		<div class="plans-head">
+			<h2>{m.plan_list()}</h2>
+			<Button variant="ghost" href={resolve('/history')}>
+				<History aria-hidden="true" />{m.history_title()}
+			</Button>
+		</div>
+		{#if !page.upcoming.length && !page.past.length}
+			<p class="muted">{m.plan_list_empty()}</p>
+		{/if}
+		{#if page.upcoming.length}
+			<ul>
+				{#each page.upcoming as p (p.id)}{@render planRow(p)}{/each}
+			</ul>
+		{/if}
+		{#if page.past.length}
+			<h3 class="muted small earlier">{m.plan_list_earlier()}</h3>
+			<ul>
+				{#each pastShown as p (p.id)}{@render planRow(p)}{/each}
+			</ul>
+			{#if page.past.length > PAST_SHOWN}
+				<Button variant="ghost" onclick={() => (showAllPast = !showAllPast)}>
+					{showAllPast
+						? m.plan_list_show_less()
+						: m.plan_list_show_all({ n: String(page.past.length) })}
+				</Button>
+			{/if}
+		{/if}
+	</section>
+{/if}
+
+{#snippet planRow(p: PlanListItem)}
+	<li class="plan-row">
+		<a href={resolve('/plan/[id]', { id: String(p.id) })}>
+			<span class="when">{m.plan_week_of({ date: dayMonth(p.week_start) })}</span>
+			<Badge tone={p.status === 'active' ? 'accent' : p.status === 'draft' ? 'warn' : 'neutral'}>
+				{label('plan_status', p.status)}
+			</Badge>
+			{#if blockName(p)}<span class="muted small">{blockName(p)}</span>{/if}
+			<span class="muted small meta">
+				{goalOrModeLabel(p.goal_id, p.goal_mode)} · {p.sessions}×
+			</span>
+			{#if p.logged_sessions}
+				<span class="muted small">{m.plan_logged({ n: String(p.logged_sessions) })}</span>
+			{/if}
+			<ChevronRight aria-hidden="true" class="chev" />
+		</a>
+		<IconButton
+			label={m.plan_delete_named({ date: dayMonth(p.week_start) })}
+			onclick={() => askDelete(p)}
+		>
+			<Trash2 aria-hidden="true" />
+		</IconButton>
+	</li>
+{/snippet}
+
+<Toast bind:message={confirm} duration={CONFIRM_MS}>
+	{#snippet action()}
+		{#if confirmTarget?.kind === 'block'}
+			<a class="toast-link" href={resolve('/blocks/[id]', { id: String(confirmTarget.id) })}>
+				{m.common_open()}
+			</a>
+		{:else if confirmTarget}
+			<a class="toast-link" href={resolve('/plan/[id]', { id: String(confirmTarget.id) })}>
+				{m.common_open()}
+			</a>
+		{/if}
+	{/snippet}
+</Toast>
 
 {#if !data.rules.ok}<ErrorBox error={data.rules.error} />{/if}
 {#if !data.goals.ok}<ErrorBox error={data.goals.error} />{/if}
@@ -257,6 +370,7 @@
 				{rules}
 				{profile}
 				{goals}
+				weekStart={sheetWeek}
 				lastSession={data.lastSession}
 				{admin}
 				assistant={data.assistant}
@@ -273,12 +387,38 @@
 		margin-top: var(--space-6);
 	}
 
+	.this-week {
+		border-color: var(--border-strong);
+	}
+
+	.eyebrow {
+		font-size: 12px;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: var(--text-2);
+	}
+
+	.week-columns {
+		margin-bottom: var(--space-4);
+	}
+
+	.earlier {
+		margin: var(--space-4) 0 var(--space-2);
+		font-weight: 600;
+	}
+
+	.toast-link {
+		font-weight: 600;
+		color: inherit;
+		text-decoration: underline;
+		text-underline-offset: 3px;
+	}
+
 	.job-wrap {
 		margin-bottom: var(--space-4);
 	}
 
-	.block-card,
-	.ready-card {
+	.card {
 		display: flex;
 		align-items: center;
 		gap: var(--space-3);
@@ -290,19 +430,16 @@
 		background: var(--surface);
 	}
 
-	.block-card > div:first-of-type,
-	.ready-card > div:first-of-type {
+	.card > div:first-of-type {
 		flex: 1;
 		min-width: 12rem;
 	}
 
-	.block-card p,
-	.ready-card p {
+	.card p {
 		margin: 2px 0 0;
 	}
 
-	.block-card :global(svg),
-	.ready-card > :global(svg) {
+	.card > :global(svg) {
 		width: 20px;
 		height: 20px;
 		color: var(--accent);

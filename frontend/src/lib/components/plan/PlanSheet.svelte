@@ -12,7 +12,13 @@
 	import type { BlockRead, GoalsRead, JobRead, Profile, RulesContent } from '../../api/types.js';
 	import { label, message } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
-	import { daysSince, defaultWeekStart, layoutDays } from '../../plans/form.js';
+	import {
+		checkWeek,
+		daysSince,
+		defaultWeekStart,
+		layoutDays,
+		weekRange
+	} from '../../plans/form.js';
 	import {
 		applySuggestion,
 		asksSportDays,
@@ -64,14 +70,16 @@
 
 	function initial(): SheetForm {
 		const sessions = profile?.sessions_per_week ?? 3;
+		const days = layoutDays(rules.templates.weekly_layouts, sessions);
 		const base: SheetForm = {
 			goalId: goals.profile_goal,
 			goalText: '',
 			length: 'block',
-			weekStart: weekStart ?? defaultWeekStart(new Date()),
+			// TASK-016: this week only when at least 2 of the days are still ahead
+			weekStart: weekStart ?? defaultWeekStart(new Date(), days),
 			sessions,
 			minutes: profile?.max_session_min ?? 60,
-			days: layoutDays(rules.templates.weekly_layouts, sessions),
+			days,
 			otherSportDays: [],
 			daysSince: '',
 			unknownBreak: true, // "I don't know" by default
@@ -148,6 +156,22 @@
 			suggesting = false;
 		}
 	}
+
+	// TASK-016: the start week follows the days until the user picks a date; a started week
+	// keeps only the days from today, and moves to next Monday when fewer than 2 are left.
+	let weekEdited = $state(untrack(() => weekStart !== undefined));
+	let moved = $state(false);
+	$effect(() => {
+		if (weekEdited || mode !== 'plan') return;
+		form.weekStart = defaultWeekStart(new Date(), form.days);
+	});
+	const week = $derived(checkWeek(form.weekStart, new Date(), form.days));
+	$effect(() => {
+		if (mode !== 'plan' || !week.moveTo || form.days.length !== form.sessions) return;
+		form.weekStart = week.moveTo;
+		moved = true;
+	});
+	const weekSpan = $derived(weekRange(form.weekStart));
 
 	// Days since the last session follow the week and days until the user types a number.
 	let sinceEdited = $state(false);
@@ -302,10 +326,41 @@
 				]}
 			/>
 
-			<label>
-				<span>{m.plan_week_start()}</span>
-				<input type="date" bind:value={form.weekStart} required />
-			</label>
+			<div class="week">
+				<label>
+					<span>{m.plan_week_start()}</span>
+					<input
+						type="date"
+						bind:value={form.weekStart}
+						required
+						oninput={() => {
+							weekEdited = true;
+							moved = false;
+						}}
+					/>
+				</label>
+				{#if weekSpan}
+					<p class="muted small range">
+						{m.sheet_week_range({
+							from: `${label('weekday', weekSpan.fromDay)} ${weekSpan.from}`,
+							to: `${label('weekday', weekSpan.toDay)} ${weekSpan.to}`
+						})}
+					</p>
+				{/if}
+				{#if week.started}
+					<p class="notice" role="status">
+						{m.sheet_week_started()}
+						{#if week.left.length < form.days.length && week.left.length}
+							{m.sheet_week_started_days({
+								days: week.left.map((d) => label('weekday', d)).join(', '),
+								n: String(week.left.length)
+							})}
+						{/if}
+					</p>
+				{:else if moved}
+					<p class="notice" role="status">{m.sheet_week_moved()}</p>
+				{/if}
+			</div>
 		{/if}
 
 		<div class="two">
@@ -484,6 +539,22 @@
 	.foot {
 		display: grid;
 		gap: var(--space-2);
+	}
+
+	.week {
+		display: grid;
+		gap: 6px;
+	}
+
+	.week p {
+		margin: 0;
+	}
+
+	.notice {
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-control);
+		background: var(--accent-soft);
+		font-size: 14px;
 	}
 
 	/* TASK-015 (B2): two columns in the wide desktop sheet, the Plan button always in view */

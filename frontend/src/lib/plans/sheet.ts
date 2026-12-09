@@ -156,6 +156,10 @@ export function formProblems(form: SheetForm): { key: string; params: Record<str
 	if (form.days.length !== form.sessions) {
 		out.push({ key: 'plan_pick_days', params: { n: String(form.sessions) } });
 	}
+	// TASK-016: "I don't know" unticked but no number: say so instead of planning as unknown
+	if (!form.unknownBreak && daysSinceValue(form) === 'unknown') {
+		out.push({ key: 'plan_days_since_missing', params: {} });
+	}
 	return out;
 }
 

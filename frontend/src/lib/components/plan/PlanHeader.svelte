@@ -8,12 +8,13 @@
 		goalOrModeLabel,
 		label,
 		levelLabel,
+		message,
 		muscleLabel,
 		planGoalId,
 		warningText
 	} from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
-	import { modifierMessage } from '../../plans/modifier.js';
+	import { breakSourceMessage, modifierMessage } from '../../plans/modifier.js';
 	import { isTestPlan, strategyLine } from '../../plans/strategy.js';
 	import { dayMonth } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
@@ -23,6 +24,12 @@
 	const weekTitle = (iso: string) => m.plan_week_of({ date: dayMonth(iso) });
 
 	const modifier = $derived(modifierMessage(plan.modifier));
+	// TASK-016 (§9): what the break notice was decided from (logs, the sheet, nothing known)
+	const source = $derived(
+		plan.modifier?.kind === 'return_from_break'
+			? breakSourceMessage(plan.inputs.break_source)
+			: null
+	);
 	// rules 0.4.1: a lighter week's volume / focus warnings are kept but not shown
 	const shownWarnings = $derived(plan.warnings.filter((w) => !w.suppressed));
 	// TASK-012: strategist plans show their focus
@@ -69,6 +76,7 @@
 				: modifier.key === 'plan_modifier_light'
 					? m.plan_modifier_light(modifier.params)
 					: m.plan_modifier_break_sets(modifier.params)}
+		{#if source}<span class="source">{message(source.key, source.params)}</span>{/if}
 	</p>
 {/if}
 
@@ -107,6 +115,13 @@
 		border-radius: var(--radius-control);
 		background: var(--accent-soft);
 		margin: 0 0 var(--space-4);
+	}
+
+	.source {
+		display: block;
+		margin-top: 4px;
+		font-size: 14px;
+		color: var(--text-2);
 	}
 
 	.warnings {

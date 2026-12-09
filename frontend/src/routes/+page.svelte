@@ -11,6 +11,7 @@
 		PlanSessionRead,
 		SetValues
 	} from '#lib/api/types.js';
+	import { api, ApiError } from '#lib/api/client.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
 	import ActivitySheet from '#lib/components/training/ActivitySheet.svelte';
@@ -32,9 +33,26 @@
 		todayState,
 		weekStrip
 	} from '#lib/today.js';
+	import { dayMonth } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
+
+	// TASK-016: activate this week's draft from Today
+	let activating = $state(false);
+	let activateError = $state<string | null>(null);
+	async function activateReady(id: number) {
+		activating = true;
+		activateError = null;
+		try {
+			await api.activatePlan(id);
+			await invalidate('app:plans');
+		} catch (err) {
+			activateError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+		} finally {
+			activating = false;
+		}
+	}
 
 	const wide = new MediaQuery('min-width: 800px');
 	const today = localIsoDate(new Date());
@@ -186,12 +204,34 @@
 	<ErrorBox error={data.current.error} />
 {:else if view.kind === 'no_plan'}
 	<p class="overline">{longDate(today)}</p>
-	<EmptyState title={m.today_no_plan()} text={m.today_no_plan_text()}>
-		{#snippet icon()}<CalendarDays />{/snippet}
-		{#snippet action()}<Button variant="primary" href={resolve('/plan')}>
-				{m.today_go_plan()}
-			</Button>{/snippet}
-	</EmptyState>
+	{#if data.readyWeek}
+		{@const ready = data.readyWeek}
+		<!-- TASK-016: a draft of this week is waiting: activate it here -->
+		<EmptyState
+			title={m.today_week_ready()}
+			text={m.today_week_ready_text({ date: dayMonth(ready.week_start) })}
+		>
+			{#snippet icon()}<CalendarDays />{/snippet}
+			{#snippet action()}
+				<div class="row">
+					<Button href={resolve('/plan/[id]', { id: String(ready.id) })}>
+						{m.block_open_week()}
+					</Button>
+					<Button variant="primary" onclick={() => activateReady(ready.id)} disabled={activating}>
+						{m.plan_activate()}
+					</Button>
+				</div>
+				{#if activateError}<p class="form-error" role="alert">{activateError}</p>{/if}
+			{/snippet}
+		</EmptyState>
+	{:else}
+		<EmptyState title={m.today_no_plan()} text={m.today_no_plan_text()}>
+			{#snippet icon()}<CalendarDays />{/snippet}
+			{#snippet action()}<Button variant="primary" href={resolve('/plan')}>
+					{m.today_go_plan()}
+				</Button>{/snippet}
+		</EmptyState>
+	{/if}
 {:else if plan}
 	{#if view.kind === 'training'}
 		{@const s = view.session}
@@ -623,6 +663,21 @@
 
 	.rail > li > :global(*) {
 		flex: 1;
+	}
+
+	/* TASK-016: from about 1000 px the cards wrap in a grid, so the whole session is in view */
+	@media (min-width: 1000px) {
+		.rail {
+			display: grid;
+			grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+			overflow-x: visible;
+			scroll-snap-type: none;
+			padding-bottom: 0;
+		}
+
+		.rail > li {
+			width: auto;
+		}
 	}
 
 	.stack-list {

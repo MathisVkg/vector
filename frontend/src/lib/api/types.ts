@@ -494,6 +494,8 @@ export interface PlanRead {
 		max_session_min: number;
 		days: Weekday[];
 		days_since_last_session: number | null;
+		/** TASK-016 (§9): what the break rule was decided from (left out on older plans) */
+		break_source?: BreakSource | null;
 	} & Record<string, unknown>;
 	modifier: {
 		kind: 'return_from_break' | 'deload_week' | 'light_week';
@@ -512,6 +514,11 @@ export interface PlanRead {
 	logged_sets?: number;
 }
 
+export interface BreakSource {
+	source: 'logs' | 'entered' | 'previous_plan' | 'unknown';
+	days: number | null;
+}
+
 export interface PlanListItem {
 	id: number;
 	status: PlanStatus;
@@ -522,8 +529,13 @@ export interface PlanListItem {
 	/** TASK-015: the plan's goal (null: an old plan, shown with its mode). */
 	goal_id: string | null;
 	sessions: number;
+	block_id?: number | null;
+	week_index?: number | null;
 	logged_sessions?: number;
 	logged_sets?: number;
+	/** TASK-016: planned sessions with a completed log, and the week's last training day */
+	completed_sessions?: number;
+	last_day?: string | null;
 }
 
 /** The Plan sheet's goal fields (TASK-014). */
