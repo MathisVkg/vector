@@ -42,6 +42,19 @@ services:
     ports: ["127.0.0.1:5432:5432"]   # for a local DB tool
 ```
 
+### Assistant model (optional)
+
+The assistant (goal suggestion, block outline, "why this exercise") needs an OpenAI-compatible model server; without it the app uses its built-in texts. `deploy/llm/docker-compose.yml` is a separate stack: Ollama with Qwen3-4B-Instruct-2507 (Q4_K_M) on the CPU, port 11434, at most 4 CPUs and 8 GB RAM by default. It is not part of vector's Compose file, so redeploying vector never restarts the model. On first start, its `model-pull` service downloads the model (about 2.5 GB) and creates `vector-qwen3-4b` with the context and thread settings. All variables are in `deploy/llm/.env.example`.
+
+```powershell
+cd deploy/llm
+copy .env.example .env
+docker compose up -d
+docker compose logs -f model-pull
+```
+
+Point vector at it with `LLM_ENABLED=true`, `LLM_BASE_URL=http://<host>:11434/v1` and `LLM_MODEL=vector-qwen3-4b`. A CPU model is slow, so each feature has its own timeout: `LLM_SUGGEST_TIMEOUT_S` (90), `LLM_PLANNER_TIMEOUT_S` (outline, 180), `LLM_EXPLAIN_TIMEOUT_S` (60). LM Studio on a PC works the same way (`http://<pc-ip>:1234/v1` and the model id it lists). The System page shows the server type, reachability, the last check and the last call. The status is checked in the background every 60 s, so no page waits for it.
+
 ### Frontend
 
 The frontend (`frontend/`) is a SvelteKit single-page app (static build, data from the API at runtime). Run it locally against a backend:

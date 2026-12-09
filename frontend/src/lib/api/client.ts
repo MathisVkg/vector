@@ -73,10 +73,11 @@ async function request<T>(
 	method: string,
 	path: string,
 	body?: unknown,
-	fetchFn: Fetch = fetch
+	fetchFn: Fetch = fetch,
+	signal?: AbortSignal
 ): Promise<T> {
 	const url = API_BASE + path;
-	const init: RequestInit = { method, headers: { accept: 'application/json' } };
+	const init: RequestInit = { method, headers: { accept: 'application/json' }, signal };
 	if (body !== undefined) {
 		init.headers = { ...init.headers, 'content-type': 'application/json' };
 		init.body = JSON.stringify(body);
@@ -235,8 +236,9 @@ export const api = {
 
 	// TASK-014: one Plan flow. A block runs as a job (poll `job(id)`); a week is planned at once.
 	goals: (f?: Fetch) => getJson<GoalsRead>('/goals', f), // per user (profile_goal): not cached
-	suggestGoal: (text: string, form: Record<string, unknown>) =>
-		request<SuggestResult>('POST', '/plans/suggest', { text, form }),
+	/** TASK-018: `signal` stops waiting (Stop); the server still finishes its model call. */
+	suggestGoal: (text: string, form: Record<string, unknown>, signal?: AbortSignal) =>
+		request<SuggestResult>('POST', '/plans/suggest', { text, form }, fetch, signal),
 	startBlock: (body: BlockRequest) => request<JobRead>('POST', '/blocks', body),
 	nextBlockWeek: (blockId: number) => request<JobRead>('POST', `/blocks/${blockId}/next-week`),
 	changeBlockGoal: (id: number, body: GoalChange) =>

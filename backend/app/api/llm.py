@@ -9,5 +9,6 @@ router = APIRouter(tags=["llm"])
 
 @router.get("/llm/status", response_model=LlmStatus)
 async def llm_status() -> LlmStatus:
-    """Cached for 30 s; the server is probed with `GET {base}/models` (3 s timeout)."""
-    return await get_status()
+    """Answered from memory at once (TASK-018): a background probe (`GET {base}/models`,
+    1.5 s timeout) runs every 60 s and after a failed call; `checking` until the first one."""
+    return get_status()

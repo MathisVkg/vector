@@ -128,10 +128,13 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = get_settings()
     if llm_client.configured(settings):
         logger.info(
-            "LLM assistant on: %s model %s (timeout %g s, health data %s)",
+            "LLM assistant on: %s model %s (timeouts: suggestion %g s, outline %g s, "
+            "explanation %g s; health data %s)",
             llm_status.host_of(settings.LLM_BASE_URL),
             settings.LLM_MODEL,
-            settings.LLM_TIMEOUT_S,
+            settings.LLM_SUGGEST_TIMEOUT_S,
+            settings.LLM_PLANNER_TIMEOUT_S,
+            settings.LLM_EXPLAIN_TIMEOUT_S,
             "allowed" if settings.LLM_ALLOW_HEALTH_DATA else "not sent",
         )
     else:
@@ -141,12 +144,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Prune the LLM call log now and once a day.
     await retention.prune_once()
     pruner = asyncio.create_task(retention.run_daily())
+    # TASK-018: the assistant status is probed in the background (the request never waits).
+    prober = asyncio.create_task(llm_status.run_loop())
     try:
         yield
     finally:
         pruner.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await pruner
+        await llm_status.stop(prober)
         await get_async_engine().dispose()
 
 

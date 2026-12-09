@@ -28,6 +28,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field, create_model
 
+from app.config import get_settings
 from app.llm_gateway import client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, check_days
@@ -298,6 +299,7 @@ async def suggest(
         schema=model_for(rules),
         log_input=facts,
         user_id=user_id,
+        timeout=get_settings().LLM_SUGGEST_TIMEOUT_S,
     )
     if res.value is None:
         return SuggestResult(source="unavailable", model=res.model, latency_ms=res.latency_ms,

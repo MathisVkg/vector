@@ -62,12 +62,15 @@ class Settings(BaseSettings):
     LLM_BASE_URL: str = "http://127.0.0.1:1234/v1"
     LLM_MODEL: str = ""
     LLM_API_KEY: SecretStr = SecretStr("")
-    # Total time for one feature call, including the wait for the one-at-a-time slot.
+    # Total time for one call, including the wait for the one-at-a-time slot. TASK-018: each
+    # feature has its own (a CPU server is slow); LLM_TIMEOUT_S is for any other call.
     LLM_TIMEOUT_S: float = Field(30.0, gt=0, le=600)
+    LLM_SUGGEST_TIMEOUT_S: float = Field(90.0, gt=0, le=3600)  # goal suggestion
+    LLM_EXPLAIN_TIMEOUT_S: float = Field(60.0, gt=0, le=3600)  # "why this exercise"
     # The block outline call (a block's week titles and notes): may use a bigger model than the
-    # explanations and the goal suggestion (default: LLM_MODEL) and get more time.
+    # explanations and the goal suggestion (default: LLM_MODEL) and gets the most time.
     LLM_PLANNER_MODEL: str = ""
-    LLM_PLANNER_TIMEOUT_S: float = Field(600.0, gt=0, le=3600)
+    LLM_PLANNER_TIMEOUT_S: float = Field(180.0, gt=0, le=3600)
     # Send limitation details (health data) to the model. Off: only "a joint you protect".
     LLM_ALLOW_HEALTH_DATA: bool = False
     # TASK-012: max_tokens sent with every call (an answer cut at the limit is retried once,

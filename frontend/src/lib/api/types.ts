@@ -576,15 +576,23 @@ export interface ExplainRead {
 	model: string | null;
 }
 
+export type LlmServer = 'ollama' | 'lm_studio' | 'openai_compatible' | 'unknown';
+
+/** TASK-018: answered from memory; `checking` until the backend's first probe finished. */
 export interface LlmStatus {
 	enabled: boolean;
+	server: LlmServer;
 	base_url_host: string;
 	model: string;
 	reachable: boolean;
+	checking: boolean;
 	models: string[];
 	model_available: boolean | null;
+	checked_at: number | null;
 	last_latency_ms: number | null;
-	checked_at: number;
+	last_call_at: number | null;
+	last_call_ok: boolean | null;
+	last_call_feature: string | null;
 }
 
 export interface LlmCallRead {

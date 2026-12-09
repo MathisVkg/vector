@@ -15,7 +15,7 @@ export const load: PageLoad = async ({ fetch, depends }) => {
 		attempt(api.rulesContent(fetch)),
 		attempt(api.jobs(10, fetch))
 	]);
-	// Not awaited: probing the model server can take up to 3 s; the card fills in when ready.
+	// Not awaited: the page never waits on the assistant (TASK-018: answered from memory anyway).
 	const llm = attempt(api.llmStatus(fetch));
 	const llmCalls = attempt(api.llmCalls(20, fetch));
 	return {

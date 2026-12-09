@@ -366,7 +366,6 @@
 				weekStart={sheetWeek}
 				lastSession={data.lastSession}
 				{admin}
-				assistant={data.assistant}
 				onstarted={started}
 			/>
 		{/if}

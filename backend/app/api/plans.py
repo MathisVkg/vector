@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock
 from app.api.blocks import PlanOptions, check_goal_fields
+from app.config import get_settings
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.explain import llm as explain_llm
@@ -586,6 +587,7 @@ async def explain_item(
         log_input=facts,
         user_id=user.id,
         check=lambda v: explain_llm.check_text(v.text, ex.name, cat),
+        timeout=get_settings().LLM_EXPLAIN_TIMEOUT_S,
     )
     if result.value is None:
         return fallback

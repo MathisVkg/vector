@@ -31,14 +31,17 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Empty = the version in config.py (one source of truth). RULES_DIR / CATALOGUE_DIR: in the image.
       RULES_VERSION: ${RULES_VERSION:-}
-      # LLM gateway (off unless LLM_ENABLED=true): an OpenAI-compatible server, e.g. LM Studio on a PC
+      # LLM gateway (off unless LLM_ENABLED=true): an OpenAI-compatible server, e.g. Ollama on the
+      # NAS (deploy/llm/, its own stack) or LM Studio on a PC
       LLM_ENABLED: ${LLM_ENABLED:-false}
       LLM_BASE_URL: ${LLM_BASE_URL:-http://127.0.0.1:1234/v1}
       LLM_MODEL: ${LLM_MODEL:-}
       LLM_API_KEY: ${LLM_API_KEY:-}
       LLM_TIMEOUT_S: ${LLM_TIMEOUT_S:-30}
+      LLM_SUGGEST_TIMEOUT_S: ${LLM_SUGGEST_TIMEOUT_S:-90}
+      LLM_EXPLAIN_TIMEOUT_S: ${LLM_EXPLAIN_TIMEOUT_S:-60}
       LLM_PLANNER_MODEL: ${LLM_PLANNER_MODEL:-}
-      LLM_PLANNER_TIMEOUT_S: ${LLM_PLANNER_TIMEOUT_S:-600}
+      LLM_PLANNER_TIMEOUT_S: ${LLM_PLANNER_TIMEOUT_S:-180}
       LLM_ALLOW_HEALTH_DATA: ${LLM_ALLOW_HEALTH_DATA:-false}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-2048}   # answer limit of every model call
       COOKIE_SECURE: ${COOKIE_SECURE:-false}

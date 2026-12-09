@@ -387,6 +387,7 @@
 					{#if whyShown.mode === 'ai'}
 						<p class="ai-text">{whyShown.text}</p>
 					{:else}
+						{#if whyShown.busy}<p class="muted small" role="status">{m.card_why_loading()}</p>{/if}
 						<ul>
 							{#each item.reasons_text as r, i (i)}<li>{r.sentence}</li>{/each}
 						</ul>

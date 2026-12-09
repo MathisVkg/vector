@@ -6,7 +6,7 @@
 	import AdminPanel from '#lib/components/system/AdminPanel.svelte';
 	import GoalTester from '#lib/components/system/GoalTester.svelte';
 	import { shortHash } from '#lib/exercises/format.js';
-	import { label, llmFeatureLabel, patternLabel, seconds } from '#lib/i18n.js';
+	import { label, llmFeatureLabel, message, patternLabel, seconds } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import type { PageProps } from './$types';
 
@@ -18,6 +18,10 @@
 		error: 'danger',
 		skipped: 'warn'
 	};
+
+	/** TASK-018: unix seconds → the local time of day (status checks and calls). */
+	const clockTime = (unix: number) =>
+		new Date(unix * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
 </script>
 
 <div class="page-head">
@@ -103,16 +107,35 @@
 						{#if s.enabled}
 							<dt>{m.llm_reachable()}</dt>
 							<dd>
-								<span class="badge {s.reachable ? 'ok' : 'danger'}">
-									{s.reachable ? m.llm_reachable_yes() : m.llm_reachable_no()}
-								</span>
+								{#if s.checking && s.checked_at === null}
+									<span class="badge">{m.llm_checking()}</span>
+								{:else}
+									<span class="badge {s.reachable ? 'ok' : 'danger'}">
+										{s.reachable ? m.llm_reachable_yes() : m.llm_reachable_no()}
+									</span>
+								{/if}
 								<span class="muted small">{s.base_url_host}</span>
 							</dd>
+							<dt>{m.llm_server()}</dt>
+							<dd>{message(`llm_server_${s.server}`)}</dd>
+							<dt>{m.llm_checked()}</dt>
+							<dd>{s.checked_at ? clockTime(s.checked_at) : m.llm_checked_never()}</dd>
 							<dt>{m.llm_model()}</dt>
 							<dd>
 								<span class="mono">{s.model}</span>
 								{#if s.model_available === false}
 									<span class="badge warn">{m.llm_model_missing()}</span>
+								{/if}
+							</dd>
+							<dt>{m.llm_last_call()}</dt>
+							<dd>
+								{#if s.last_call_at}
+									<span class="badge {s.last_call_ok ? 'ok' : 'warn'}">
+										{s.last_call_ok ? m.llm_call_valid() : m.llm_call_fallback()}
+									</span>
+									{llmFeatureLabel(s.last_call_feature ?? '')} · {clockTime(s.last_call_at)}
+								{:else}
+									{m.llm_checked_never()}
 								{/if}
 							</dd>
 							<dt>{m.llm_latency()}</dt>

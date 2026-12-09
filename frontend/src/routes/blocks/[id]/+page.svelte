@@ -211,7 +211,6 @@
 				rules={data.rules}
 				profile={data.profile}
 				goals={data.goals}
-				assistant={data.assistant}
 				block={b}
 				onchanged={() => (editOpen = false)}
 			/>

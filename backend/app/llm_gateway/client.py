@@ -10,8 +10,14 @@ One feature call (`call`):
 5. logs the call in `llm_calls`.
 
 Anything that goes wrong (off, down, slow, invalid) returns `value=None`: the caller uses its
-deterministic fallback. The whole call, including the wait for the slot, is limited to
-`LLM_TIMEOUT_S`.
+deterministic fallback. The whole call, including the wait for the slot, is limited by the
+feature's timeout (`LLM_SUGGEST_TIMEOUT_S`, `LLM_PLANNER_TIMEOUT_S`, `LLM_EXPLAIN_TIMEOUT_S`;
+`LLM_TIMEOUT_S` for any other call). A call that can't reach the server or times out asks the
+status for a new probe (TASK-018).
+
+Servers: LM Studio and Ollama (TASK-018) both take `response_format: json_schema` (Ollama passes
+the schema on as its `format`), map `max_tokens` to their token limit and answer
+`finish_reason: "length"` when it was hit.
 """
 
 import asyncio
@@ -46,6 +52,17 @@ _semaphores: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semap
 _last_latency_ms: int | None = None
 
 
+@dataclass(frozen=True)
+class LastCall:
+    at: float  # unix time
+    feature: str
+    ok: bool
+    latency_ms: int
+
+
+_last_call: LastCall | None = None
+
+
 def set_transport(transport: httpx.AsyncBaseTransport | None) -> None:
     global _transport
     _transport = transport
@@ -55,11 +72,16 @@ def last_latency_ms() -> int | None:
     return _last_latency_ms
 
 
+def last_call() -> LastCall | None:
+    return _last_call
+
+
 def reset_state() -> None:
     """Forget the transport and the last latency (tests)."""
-    global _last_latency_ms
+    global _last_latency_ms, _last_call
     set_transport(None)
     _last_latency_ms = None
+    _last_call = None
 
 
 def _semaphore() -> asyncio.Semaphore:
@@ -179,7 +201,7 @@ async def call[T: BaseModel](
     `log_input` what is stored in `llm_calls`. `check` returns a rejection reason or None.
     `max_tokens` (default `LLM_MAX_TOKENS`) is always sent; an answer cut at the limit
     (finish_reason "length") is retried once, then the caller falls back."""
-    global _last_latency_ms
+    global _last_latency_ms, _last_call
     settings = get_settings()
     # The planner may use a bigger model and a longer timeout (TASK-011).
     model = (model or settings.LLM_MODEL).strip()
@@ -191,6 +213,7 @@ async def call[T: BaseModel](
 
     start = time.monotonic()
     errors: list[str] = []
+    lost = False  # the server didn't answer in time or at all: re-probe the status
     raw: str | None = None
     value: T | None = None
     schema_ok = False
@@ -235,10 +258,15 @@ async def call[T: BaseModel](
                         attempts = attempts[1:]
     except TimeoutError:
         errors.append(f"timeout after {timeout:g} s")
+        lost = True
     except httpx.HTTPStatusError as exc:
-        errors.append(f"server error {exc.response.status_code}")
-    except (httpx.HTTPError, KeyError, IndexError, TypeError) as exc:
+        errors.append(f"server error {exc.response.status_code}{_server_message(exc.response)}")
+        lost = exc.response.status_code >= 500
+    except httpx.HTTPError as exc:
         errors.append(f"unreachable: {type(exc).__name__}")
+        lost = True
+    except (KeyError, IndexError, TypeError) as exc:
+        errors.append(f"unexpected answer: {type(exc).__name__}")
 
     if value is not None and check is not None and (reason := check(value)):
         errors.append(f"rejected: {reason}")
@@ -266,9 +294,25 @@ async def call[T: BaseModel](
     )
     if not schema_ok:
         value = None
+    _last_call = LastCall(at=time.time(), feature=feature, ok=valid, latency_ms=latency)
+    if lost:
+        from app.llm_gateway import status  # here: status imports this module
+
+        status.call_failed()
     return CallResult(
         value=value, model=model, latency_ms=latency, error=error, truncated=truncated
     )
+
+
+def _server_message(resp: httpx.Response) -> str:
+    """The message of an OpenAI-style error body (`{"error": {"message": ...}}`, Ollama and
+    LM Studio) or of `{"error": "..."}`; empty when there is none."""
+    try:
+        err = resp.json().get("error")
+    except (ValueError, AttributeError):
+        return ""
+    msg = err.get("message") if isinstance(err, dict) else err
+    return f": {str(msg)[:160]}" if msg else ""
 
 
 def _short(exc: Exception) -> str:

@@ -8,7 +8,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronDown, Sparkles, X } from '@lucide/svelte';
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { ApiError, api } from '../../api/client.js';
 	import type { BlockRead, GoalsRead, JobRead, Profile, RulesContent } from '../../api/types.js';
 	import { label, message } from '../../i18n.js';
@@ -35,6 +35,7 @@
 		type SheetField,
 		type SheetForm
 	} from '../../plans/sheet.js';
+	import { assistantStatus } from '../../plans/assistant-status.svelte.js';
 	import { WEEKDAYS } from '../../plans/view.js';
 	import Button from '../ui/Button.svelte';
 	import Chip from '../ui/Chip.svelte';
@@ -46,7 +47,6 @@
 		goals,
 		lastSession = null,
 		admin = false,
-		assistant = false,
 		mode = 'plan',
 		block = null,
 		weekStart,
@@ -58,8 +58,6 @@
 		goals: GoalsRead;
 		lastSession?: string | null;
 		admin?: boolean;
-		/** the model is on and reachable: "Suggest" works */
-		assistant?: boolean;
 		mode?: 'plan' | 'change';
 		block?: BlockRead | null;
 		weekStart?: string;
@@ -122,21 +120,38 @@
 	}
 
 	// --- Suggest ---------------------------------------------------------------------------------
+	// TASK-018: "Suggest" needs the model on and reachable (asked after the sheet renders;
+	// planning never needs it). A CPU model takes about 30 s: the form stays usable, Stop ends
+	// the wait, and fields changed meanwhile keep their values.
+	onMount(() => {
+		if (mode === 'plan') void assistantStatus.load();
+	});
+	const assistant = $derived(assistantStatus.state);
 	let suggesting = $state(false);
 	let suggestNote = $state<string | null>(null);
+	let stopper: AbortController | null = null;
+	function stopSuggest() {
+		stopper?.abort();
+	}
 	async function suggest() {
 		const text = form.goalText.trim();
-		if (!text || !assistant) return;
+		if (!text || assistant !== 'on') return;
 		suggesting = true;
 		suggestNote = null;
+		const ctrl = (stopper = new AbortController());
 		try {
-			const res = await api.suggestGoal(text, {
-				goal_id: form.goalId,
-				sessions_per_week: form.sessions,
-				max_session_min: form.minutes,
-				days: form.days,
-				other_sport_days: form.otherSportDays
-			});
+			const res = await api.suggestGoal(
+				text,
+				{
+					goal_id: form.goalId,
+					sessions_per_week: form.sessions,
+					max_session_min: form.minutes,
+					days: form.days,
+					other_sport_days: form.otherSportDays
+				},
+				ctrl.signal
+			);
+			if (ctrl.signal.aborted) return;
 			if (res.source === 'unavailable') {
 				suggestNote = m.sheet_suggest_failed();
 				return;
@@ -152,8 +167,9 @@
 			sug = out.state;
 			if (!Object.keys(out.state.quotes).length) suggestNote = m.sheet_suggest_nothing();
 		} catch {
-			suggestNote = m.sheet_suggest_failed();
+			if (!ctrl.signal.aborted) suggestNote = m.sheet_suggest_failed();
 		} finally {
+			if (stopper === ctrl) stopper = null;
 			suggesting = false;
 		}
 	}
@@ -306,13 +322,24 @@
 					placeholder={m.sheet_describe_placeholder()}
 					bind:value={form.goalText}></textarea>
 				<div class="row">
-					<Button
-						onclick={suggest}
-						disabled={!assistant || suggesting || form.goalText.trim().length < 3}
-					>
-						<Sparkles aria-hidden="true" />{suggesting ? m.sheet_suggesting() : m.sheet_suggest()}
-					</Button>
-					<small class="muted">{assistant ? m.sheet_suggest_help() : m.sheet_suggest_off()}</small>
+					{#if suggesting}
+						<Button onclick={stopSuggest}>{m.sheet_suggest_stop()}</Button>
+						<small class="muted" role="status">{m.sheet_suggesting()}</small>
+					{:else}
+						<Button
+							onclick={suggest}
+							disabled={assistant !== 'on' || form.goalText.trim().length < 3}
+						>
+							<Sparkles aria-hidden="true" />{m.sheet_suggest()}
+						</Button>
+						<small class="muted">
+							{assistant === 'checking'
+								? m.sheet_suggest_checking()
+								: assistant === 'on'
+									? m.sheet_suggest_help()
+									: m.sheet_suggest_off()}
+						</small>
+					{/if}
 				</div>
 				{#if suggestNote}<p class="muted small" aria-live="polite">{suggestNote}</p>{/if}
 			</div>
