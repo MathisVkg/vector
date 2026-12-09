@@ -278,8 +278,3 @@ def minimum_factor(ctx: RuleContext, muscle: str) -> float:
         if p is not None and muscle in p.muscles:
             f *= p.factor
     return f
-
-
-def volume_minimum(ctx: RuleContext, muscle: str) -> int:
-    """The scaled §6 weekly minimum (rounded down)."""
-    return int(ctx.rules.volume.levels[ctx.level].minimum * minimum_factor(ctx, muscle))

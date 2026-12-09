@@ -35,8 +35,6 @@ export interface ItemErrors {
 	plateRows: number[];
 }
 
-/** Types with details; every other equipment has none. */
-export const DETAIL_TYPES = ['dumbbell', 'kettlebell', 'barbell', 'support'] as const;
 /** Only supports may appear more than once in a setup (e.g. sofa low + chair medium). */
 export const REPEATABLE = new Set(['support']);
 

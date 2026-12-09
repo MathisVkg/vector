@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/api/errors.js';
 	import { goto, invalidate } from '$app/navigation';
 	import {
 		Activity,
@@ -36,6 +37,8 @@
 			sessions_per_week: p?.sessions_per_week ?? 3,
 			max_session_min: p?.max_session_min ?? 60,
 			finisher: p?.finisher ?? 'auto',
+			rest_mode: p?.rest_mode ?? 'planned',
+			timezone: p?.timezone ?? '',
 			bodyweight: p?.bodyweight_kg === null || p === null ? '' : String(p.bodyweight_kg)
 		};
 	}
@@ -56,6 +59,13 @@
 	const consentAt = $derived(data.me.ok ? data.me.data.profile.health_consent_at : null);
 	const joints = $derived(data.catalogue.ok ? data.catalogue.data.vocab.joints : []);
 
+	/** TASK-017: the browser's list of zones (the profile's own first when missing). */
+	function timezones(current: string): string[] {
+		const intl = Intl as unknown as { supportedValuesOf?: (key: string) => string[] };
+		const all = intl.supportedValuesOf?.('timeZone') ?? ['Europe/Brussels', 'UTC'];
+		return current && !all.includes(current) ? [current, ...all] : all;
+	}
+
 	function range(min: number, max: number, step = 1): number[] {
 		const out = [];
 		for (let n = min; n <= max; n += step) out.push(n);
@@ -63,7 +73,7 @@
 	}
 
 	function errorText(err: unknown): string {
-		return err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+		return errorMessage(err);
 	}
 
 	async function saveProfile(event: SubmitEvent) {
@@ -81,6 +91,8 @@
 			sessions_per_week: Number(form.sessions_per_week),
 			max_session_min: Number(form.max_session_min),
 			finisher: form.finisher,
+			rest_mode: form.rest_mode,
+			...(form.timezone ? { timezone: form.timezone } : {}),
 			bodyweight_kg: bodyweight
 		};
 		try {
@@ -266,6 +278,26 @@
 							{/each}
 						</select>
 						<small class="muted">{m.profile_finisher_help()}</small>
+					</label>
+
+					<label>
+						<span>{m.profile_rest()}</span>
+						<select bind:value={form.rest_mode}>
+							{#each ['planned', 'shorter', 'longer'] as const as r (r)}
+								<option value={r}>{label('profile_rest', r)}</option>
+							{/each}
+						</select>
+						<small class="muted">{m.profile_rest_help()}</small>
+					</label>
+
+					<label>
+						<span>{m.profile_timezone()}</span>
+						<select bind:value={form.timezone}>
+							{#each timezones(form.timezone) as tz (tz)}
+								<option value={tz}>{tz}</option>
+							{/each}
+						</select>
+						<small class="muted">{m.profile_timezone_help()}</small>
 					</label>
 
 					<label>

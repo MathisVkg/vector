@@ -1,4 +1,8 @@
 <script lang="ts">
+	import { stateTone } from '#lib/plans/view.js';
+	import { Activation } from '#lib/plans/activate.svelte.js';
+	import ReplacePlanSheet from '#lib/components/plan/ReplacePlanSheet.svelte';
+	import { errorMessage } from '#lib/api/errors.js';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
@@ -81,20 +85,11 @@
 	// TASK-016: one order and one main action (This week → Current block → Your plans)
 	const page = $derived(planPage(data.plans.ok ? data.plans.data : [], today, block));
 	const week = $derived(page.thisWeek);
-	let activating = $state(false);
-	let activateError = $state<string | null>(null);
+	const activation = new Activation(() => invalidate('app:plans'));
+	const activating = $derived(activation.busy);
+	const activateError = $derived(activation.error);
 	async function activateWeek() {
-		if (!week.plan) return;
-		activating = true;
-		activateError = null;
-		try {
-			await api.activatePlan(week.plan.id);
-			await invalidate('app:plans');
-		} catch (err) {
-			activateError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
-		} finally {
-			activating = false;
-		}
+		if (week.plan) await activation.run(week.plan.id);
 	}
 	const blockGoal = $derived(
 		block ? goalLabel(block.goal_id ?? goals?.default_goal ?? 'general_fitness') : ''
@@ -126,7 +121,7 @@
 			weekError =
 				err instanceof ApiError && (err.detail ?? '').includes('JOB_RUNNING')
 					? m.block_job_running()
-					: String(err instanceof ApiError ? err.detail || err.message : err);
+					: errorMessage(err);
 		} finally {
 			weekBusy = false;
 		}
@@ -326,9 +321,7 @@
 	<li class="plan-row">
 		<a href={resolve('/plan/[id]', { id: String(p.id) })}>
 			<span class="when">{m.plan_week_of({ date: dayMonth(p.week_start) })}</span>
-			<Badge tone={p.status === 'active' ? 'accent' : p.status === 'draft' ? 'warn' : 'neutral'}>
-				{label('plan_status', p.status)}
-			</Badge>
+			<Badge tone={stateTone(p.state)}>{label('plan_state', p.state ?? p.status)}</Badge>
 			{#if blockName(p)}<span class="muted small">{blockName(p)}</span>{/if}
 			<span class="muted small meta">
 				{goalOrModeLabel(p.goal_id, p.goal_mode)} · {p.sessions}×
@@ -381,6 +374,8 @@
 {/if}
 
 <DeletePlanSheet bind:open={deleteOpen} plan={deleting} ondeleted={() => invalidate('app:plans')} />
+
+<ReplacePlanSheet {activation} />
 
 <style>
 	.plans {

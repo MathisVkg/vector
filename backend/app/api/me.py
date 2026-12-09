@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import clock
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.profiles.schemas import (
@@ -18,6 +19,7 @@ from app.profiles.schemas import (
     PrefUpdate,
     ProfileRead,
     ProfileUpdate,
+    RestUpdate,
 )
 from app.profiles.tables import (
     EquipmentSetup,
@@ -26,6 +28,7 @@ from app.profiles.tables import (
     SetupItem,
     User,
     UserExercisePref,
+    UserExerciseRest,
     UserLimitation,
 )
 from app.profiles.users import (
@@ -112,9 +115,13 @@ async def update_profile(body: ProfileUpdate, user: CurrentUser, session: Sessio
         "level",
         "sessions_per_week",
         "max_session_min",
+        "rest_mode",
+        "timezone",
     ):
         if field in update and update[field] is None:
             raise _invalid([{"loc": ["body", field], "msg": "may not be null"}])
+    if "timezone" in update and not clock.valid_timezone(update["timezone"]):
+        raise _invalid([{"loc": ["body", "timezone"], "msg": "unknown time zone"}])
     validate_profile(update)
     if "goal_id" in update:  # the goal's mode is the profile's goal mode (TASK-014)
         update["goal_mode"] = get_rules().goals.get(update["goal_id"]).mode.value
@@ -215,6 +222,37 @@ async def set_pref(
     return await _prefs(session, user)
 
 
+async def _rests(session: AsyncSession, user: User) -> dict[str, int]:
+    rows = await session.scalars(
+        select(UserExerciseRest).where(UserExerciseRest.user_id == user.id)
+    )
+    return {r.exercise_id: r.rest_sec for r in rows}
+
+
+@router.get("/rest", response_model=dict[str, int])
+async def get_rests(user: CurrentUser, session: Session) -> dict[str, int]:
+    """TASK-017: exercise id -> the rest (s) the user chose on Today (display and timer only)."""
+    return await _rests(session, user)
+
+
+@router.put("/rest/{exercise_id}", response_model=dict[str, int])
+async def set_rest(
+    exercise_id: str, body: RestUpdate, user: CurrentUser, session: Session
+) -> dict[str, int]:
+    if get_catalogue().get(exercise_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="exercise not found")
+    await session.execute(
+        delete(UserExerciseRest).where(
+            UserExerciseRest.user_id == user.id, UserExerciseRest.exercise_id == exercise_id
+        )
+    )
+    if body.rest_sec is not None:
+        session.add(UserExerciseRest(user_id=user.id, exercise_id=exercise_id,
+                                     rest_sec=body.rest_sec))  # fmt: skip
+    await session.commit()
+    return await _rests(session, user)
+
+
 @router.get("/export")
 async def export(user: CurrentUser, session: Session) -> dict[str, Any]:
     """All of the user's data as JSON (architecture §8)."""
@@ -245,6 +283,7 @@ async def export(user: CurrentUser, session: Session) -> dict[str, Any]:
         "profile": ProfileRead.model_validate(profile).model_dump(mode="json"),
         "limitations": [lim.model_dump() for lim in await _limitations(session, user)],
         "exercise_prefs": await _prefs(session, user),
+        "exercise_rest": await _rests(session, user),
         "setups": [
             {
                 "name": s.name,

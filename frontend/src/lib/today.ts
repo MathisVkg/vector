@@ -67,11 +67,6 @@ export function sessionForDay(plan: PlanRead, date: string): PlanSessionRead | n
 	return sessions.find((s) => s.date === date) ?? sessions.find((s) => s.date > date) ?? null;
 }
 
-/** Strip day selected when the page opens: today on a training day, else the next session. */
-export function defaultSelectedDate(plan: PlanRead, today: string): string | null {
-	return sessionForDay(plan, today)?.date ?? null;
-}
-
 export type SelectionMode =
 	| 'today' // today's own session
 	| 'day' // a training day picked in the strip

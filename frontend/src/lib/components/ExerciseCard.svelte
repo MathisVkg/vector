@@ -39,7 +39,9 @@
 		training = null,
 		planSession = null,
 		logState = 'none',
-		onedit
+		onedit,
+		weekSessions = [],
+		sessionId = null
 	}: {
 		item: PlanItemRead;
 		index: number;
@@ -53,6 +55,9 @@
 		/** active = logging; ready = start the session first; future = its day hasn't come. */
 		logState?: 'active' | 'ready' | 'future' | 'done' | 'none';
 		onedit?: (item: PlanItemRead, set: LocalSet) => void;
+		/** TASK-017: the week's sessions and this card's, for the swap sheet's "also on Fri". */
+		weekSessions?: PlanSessionRead[];
+		sessionId?: number | null;
 	} = $props();
 
 	const card = $derived(cardModel(item, index));
@@ -62,6 +67,8 @@
 	const segments = $derived(
 		card.isFinisher ? (logState === 'active' ? item.sets : 0) : card.setSegments
 	);
+	const restShown = $derived(training ? training.restFor(item) : item.rest_sec);
+	const editable = $derived(Boolean(onedit) && (logState === 'active' || logState === 'done'));
 	const resting = $derived(
 		training?.rest && training.rest.planItemId === item.id ? training.restLeft : null
 	);
@@ -137,6 +144,28 @@
 	const swapCandidates = $derived(canSwap && item.candidates_named.length > 1);
 </script>
 
+{#snippet setLine(s: LocalSet)}
+	<span>
+		{m.card_set_n({ n: String(s.setIndex) })} · {setText(s)}{#if s.rir !== null}
+			<span class="muted"> · RIR {s.rir === 3 ? '3+' : s.rir}</span>{/if}
+	</span>
+	{#if s.status === 'pending'}<span class="pending-mark">{m.card_pending()}</span>{/if}
+{/snippet}
+
+<!-- TASK-017: the rest value itself is the control: tap to cycle 60 / 75 / 90 / 120 s; a dot
+     when it is not the plan's. A chip on the wide card, inline in the phone card's dose line. -->
+{#snippet restChip(kind: string)}
+	<button
+		type="button"
+		class="{kind} rest-chip"
+		class:changed={restShown !== item.rest_sec}
+		aria-label={m.card_rest_cycle({ s: String(restShown), planned: String(item.rest_sec) })}
+		onclick={() => training?.cycleRest(item)}
+	>
+		{restShown} s
+	</button>
+{/snippet}
+
 <div class="flip" class:compact class:flipped>
 	<div class="inner">
 		<!-- front -->
@@ -153,8 +182,13 @@
 					<div class="dose-compact">
 						<span class="big">{card.sets}×{card.target}</span>
 						<span class="meta">
-							{card.perSide ? `${m.card_per_side()} · ` : ''}{card.interval ??
-								[card.rir ? `RIR ${card.rir}` : null, card.rest].filter(Boolean).join(' · ')}
+							{card.perSide
+								? `${m.card_per_side()} · `
+								: ''}{#if card.interval}{card.interval}{:else}{card.rir
+									? `RIR ${card.rir} · `
+									: ''}{#if training && item.rest_sec > 0}{@render restChip(
+										'inline'
+									)}{:else}{restShown} s{/if}{/if}
 						</span>
 					</div>
 				{:else}
@@ -197,7 +231,11 @@
 						<span class="meta-chip">{card.interval}</span>
 					{:else}
 						{#if card.rir}<span class="meta-chip">RIR {card.rir}</span>{/if}
-						<span class="meta-chip">{card.rest}</span>
+						{#if training && item.rest_sec > 0}
+							{@render restChip('meta-chip')}
+						{:else}
+							<span class="meta-chip">{card.rest}</span>
+						{/if}
 					{/if}
 				</div>
 			{/if}
@@ -240,9 +278,7 @@
 					pending={logged.flatMap((s, i) => (s.status === 'pending' ? [i] : []))}
 					label={m.card_sets_done({ done: String(logged.length), total: String(segments) })}
 					segmentLabel={(i) => m.card_edit_set({ n: String(i + 1) })}
-					onsegment={onedit && logState === 'active'
-						? (i: number) => onedit(item, logged[i])
-						: undefined}
+					onsegment={editable ? (i: number) => onedit?.(item, logged[i]) : undefined}
 				/>
 				{#if compact}
 					{#if swapCandidates}
@@ -266,9 +302,19 @@
 				<ol class="logged" aria-label={m.card_logged_sets()}>
 					{#each logged as s (s.clientId)}
 						<li class:pending={s.status === 'pending'}>
-							{m.card_set_n({ n: String(s.setIndex) })} · {setText(s)}{#if s.rir !== null}
-								<span class="muted"> · RIR {s.rir === 3 ? '3+' : s.rir}</span>{/if}
-							{#if s.status === 'pending'}<span class="pending-mark">{m.card_pending()}</span>{/if}
+							{#if editable}
+								<!-- TASK-017: the whole line opens edit / delete (a scroll never clicks) -->
+								<button
+									type="button"
+									class="set-line"
+									aria-label={m.card_edit_set({ n: String(s.setIndex) })}
+									onclick={() => onedit?.(item, s)}
+								>
+									{@render setLine(s)}
+								</button>
+							{:else}
+								{@render setLine(s)}
+							{/if}
 						</li>
 					{/each}
 				</ol>
@@ -368,7 +414,7 @@
 </div>
 
 {#if swapCandidates}
-	<SwapSheet bind:open={swapOpen} {planId} {item} {onswapped} />
+	<SwapSheet bind:open={swapOpen} {planId} {item} {onswapped} {weekSessions} {sessionId} />
 {/if}
 
 {#if card.loads.length && logState === 'active'}
@@ -578,6 +624,70 @@
 
 	.logged li.pending {
 		color: var(--muted);
+	}
+
+	/* TASK-017: a logged set line is a full-width, 44 px tap target */
+	.set-line {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2);
+		box-sizing: border-box;
+		width: calc(100% + 2 * var(--space-2));
+		min-height: 44px;
+		padding: 0 var(--space-2);
+		margin: 0 calc(-1 * var(--space-2));
+		border: 0;
+		border-radius: var(--radius-small);
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+
+	.set-line:hover {
+		background: var(--surface-2, rgba(127, 127, 127, 0.08));
+	}
+
+	.set-line:focus-visible {
+		outline: 2px solid var(--accent);
+		outline-offset: -2px;
+	}
+
+	.rest-chip {
+		position: relative;
+		background: none;
+		font: inherit;
+		cursor: pointer;
+		min-height: 28px;
+	}
+
+	.rest-chip.inline {
+		min-height: 32px;
+		margin: -8px -6px -8px 0;
+		padding: 0 6px;
+		border: 1px dashed var(--border-strong);
+		border-radius: var(--radius-small);
+		color: var(--text-2);
+		touch-action: manipulation;
+	}
+
+	.rest-chip.changed {
+		color: var(--accent);
+		border-color: var(--accent);
+	}
+
+	.rest-chip.changed::after {
+		content: '';
+		position: absolute;
+		top: -3px;
+		right: -3px;
+		width: 7px;
+		height: 7px;
+		border-radius: 50%;
+		background: var(--accent);
 	}
 
 	.pending-mark {

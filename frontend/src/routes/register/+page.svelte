@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/api/errors.js';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
@@ -21,7 +22,7 @@
 			if (err.detail === 'INVITE_EMAIL_MISMATCH') return m.register_invite_email();
 			if (err.detail === 'REGISTER_USER_ALREADY_EXISTS') return m.register_exists();
 			if (err.detail.startsWith('REGISTER_INVALID_PASSWORD')) return m.register_password_weak();
-			return err.detail;
+			return errorMessage(err);
 		}
 		return m.error_network({ path: '/api/auth/register' });
 	}

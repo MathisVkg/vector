@@ -1,6 +1,12 @@
 <script lang="ts">
 	// Fix a logged set (mockup CardStates 4): reps or seconds, load, "how hard", or remove it.
 	import type { PlanItemRead } from '../../api/types.js';
+
+	/** TASK-017: what the sheet needs of the item (History builds it from the set). */
+	type EditItem = Pick<
+		PlanItemRead,
+		'name' | 'block' | 'measure' | 'reps_min' | 'seconds_min' | 'load_hint'
+	>;
 	import { m } from '../../paraglide/messages.js';
 	import { isTimed, type LocalSet } from '../../training/logic.js';
 	import Button from '../ui/Button.svelte';
@@ -17,7 +23,7 @@
 		onremove
 	}: {
 		open?: boolean;
-		item: PlanItemRead | null;
+		item: EditItem | null;
 		set: LocalSet | null;
 		onsave: (values: {
 			reps: number | null;
@@ -32,10 +38,12 @@
 	let seconds = $state(30);
 	let load = $state<number | null>(null);
 	let rir = $state<'0' | '1' | '2' | '3' | 'none'>('none');
+	let confirming = $state(false); // TASK-017: delete asks once more
 
 	// (Re)load the form each time the sheet opens for a set.
 	$effect(() => {
 		if (open && set) {
+			confirming = false;
 			reps = set.reps ?? item?.reps_min ?? 8;
 			seconds = set.seconds ?? item?.seconds_min ?? 30;
 			load = set.load_kg;
@@ -45,6 +53,8 @@
 
 	const timed = $derived(item ? isTimed(item) : false);
 	const loads = $derived(item?.load_hint?.loads_kg ?? []);
+	// History has no load list: a free value (the server checks it)
+	const freeLoad = $derived(!loads.length && set?.load_kg != null);
 	const rirOptions = $derived([
 		{ value: '0' as const, label: '0' },
 		{ value: '1' as const, label: '1' },
@@ -57,13 +67,17 @@
 		onsave({
 			reps: timed ? null : reps,
 			seconds: timed ? seconds : null,
-			load_kg: loads.length ? load : null,
+			load_kg: loads.length || freeLoad ? load : null,
 			rir: rir === 'none' ? null : Number(rir)
 		});
 		open = false;
 	}
 
 	function remove() {
+		if (!confirming) {
+			confirming = true;
+			return;
+		}
 		onremove();
 		open = false;
 	}
@@ -99,6 +113,9 @@
 					</div>
 				</div>
 			{/if}
+			{#if freeLoad && load !== null}
+				<Stepper bind:value={load} min={0} max={500} step={0.5} label={m.edit_load()} unit="kg" />
+			{/if}
 			{#if item.block !== 'finisher'}
 				<div class="field">
 					<span class="label" id="rir-label">{m.edit_how_hard()}</span>
@@ -108,10 +125,18 @@
 		</div>
 	{/if}
 	{#snippet footer()}
-		<div class="actions">
-			<Button variant="danger" onclick={remove}>{m.edit_remove()}</Button>
-			<Button variant="primary" onclick={save}>{m.common_save()}</Button>
-		</div>
+		{#if confirming}
+			<p class="confirm" role="alert">{m.edit_remove_confirm_text()}</p>
+			<div class="actions">
+				<Button onclick={() => (confirming = false)}>{m.common_cancel()}</Button>
+				<Button variant="danger" onclick={remove}>{m.edit_remove_confirm()}</Button>
+			</div>
+		{:else}
+			<div class="actions">
+				<Button variant="danger" onclick={remove}>{m.edit_remove()}</Button>
+				<Button variant="primary" onclick={save}>{m.common_save()}</Button>
+			</div>
+		{/if}
 	{/snippet}
 </Sheet>
 
@@ -138,6 +163,11 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 6px;
+	}
+
+	.confirm {
+		margin: 0 0 var(--space-2);
+		width: 100%;
 	}
 
 	.actions {

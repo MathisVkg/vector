@@ -23,7 +23,8 @@ class LlmCall(Base):
     user_id: Mapped[uuid.UUID | None] = mapped_column(
         GUID, ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
-    feature: Mapped[str] = mapped_column(String(32))  # parse_request | explain_item
+    # goal_suggest | planner_outline | explain_item
+    feature: Mapped[str] = mapped_column(String(32))
     model: Mapped[str] = mapped_column(String(200))
     prompt_version: Mapped[str] = mapped_column(String(64))
     input: Mapped[dict[str, Any]] = mapped_column(JsonType)

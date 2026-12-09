@@ -1,7 +1,8 @@
 <script lang="ts">
+	import { errorMessage } from '../../api/errors.js';
 	// Confirm deleting a plan (any status). With logged sessions, the sheet says how many sessions
 	// and sets go with it, and the red button names the sets.
-	import { ApiError, api } from '../../api/client.js';
+	import { api } from '../../api/client.js';
 	import { m } from '../../paraglide/messages.js';
 	import { deleteInfo } from '../../plans/delete.js';
 	import Button from '../ui/Button.svelte';
@@ -41,7 +42,7 @@
 			open = false;
 			ondeleted();
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		} finally {
 			busy = false;
 		}

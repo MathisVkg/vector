@@ -13,7 +13,7 @@ import json
 import re
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
@@ -23,7 +23,6 @@ from app.llm_gateway import client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import PlanContext
 from app.planner.texts import LIMITS, safe_text
-from app.plans.schema import PlanDraft
 from app.rules.models import Goal
 
 FEATURE = "planner_outline"
@@ -51,16 +50,6 @@ class OutlineResult:
     outline: dict[str, Any]
     meta: dict[str, Any]
     from_model: bool
-
-
-@dataclass
-class WeekResult:
-    """A planned block / compare week before it is stored."""
-
-    draft: PlanDraft
-    meta: dict[str, Any]
-    notes: dict[tuple[int, str], str] = field(default_factory=dict)
-    sessions: dict[int, dict[str, str | None]] = field(default_factory=dict)
 
 
 def planner_model() -> str:

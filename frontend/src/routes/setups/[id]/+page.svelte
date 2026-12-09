@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/api/errors.js';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Pencil, Plus, X } from '@lucide/svelte';
-	import { ApiError, api } from '#lib/api/client.js';
+	import { api } from '#lib/api/client.js';
 	import type { Capabilities, LoadsRead, Stability } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
@@ -124,7 +125,7 @@
 			toast = m.common_saved();
 			await invalidate('app:setups');
 		} catch (err) {
-			saveError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			saveError = errorMessage(err);
 		} finally {
 			saving = false;
 		}

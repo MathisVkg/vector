@@ -26,6 +26,11 @@ export function labelWith(
 		: null;
 }
 
+/** TASK-017: is there a message for this key? */
+export function hasMessage(key: string): boolean {
+	return typeof messages[key] === 'function';
+}
+
 /** A whole message key with parameters (keys built in pure helpers); unknown keys show as is. */
 export function message(key: string, params: Record<string, string> = {}): string {
 	const fn = messages[key];

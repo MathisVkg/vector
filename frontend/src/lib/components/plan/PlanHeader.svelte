@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { stateTone } from '../../plans/view.js';
 	// Plan header (PlanWeek): status badge, mode · level · rules, "Week of …", actions; then the
 	// break / deload notice and the plan's warnings.
 	import { CircleAlert } from '@lucide/svelte';
@@ -35,15 +36,13 @@
 	// TASK-012: strategist plans show their focus
 	const focus = $derived(strategyLine(plan.inputs.strategy as Parameters<typeof strategyLine>[0]));
 
-	const tone = $derived(
-		plan.status === 'active' ? 'accent' : plan.status === 'draft' ? 'warn' : 'neutral'
-	);
+	const tone = $derived(stateTone(plan.state ?? plan.status));
 </script>
 
 <div class="page-head">
 	<div class="title">
 		<div class="row">
-			<Badge {tone}>{label('plan_status', plan.status)}</Badge>
+			<Badge {tone}>{label('plan_state', plan.state ?? plan.status)}</Badge>
 			{#if isTestPlan(plan)}<Badge tone="warn">{m.plan_test_badge()}</Badge>{/if}
 			<span class="muted small">
 				{goalOrModeLabel(planGoalId(plan.inputs), plan.inputs.goal_mode)} · {levelLabel(
@@ -78,6 +77,10 @@
 					: m.plan_modifier_break_sets(modifier.params)}
 		{#if source}<span class="source">{message(source.key, source.params)}</span>{/if}
 	</p>
+{/if}
+
+{#if plan.logs_changed}
+	<p class="muted small logs-changed">{m.plan_logs_changed()}</p>
 {/if}
 
 {#if shownWarnings.length}

@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app import clock
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.plans.schema import Capabilities
@@ -330,7 +331,7 @@ async def start_session(body: StartBody, user: CurrentUser, session: Session) ->
         raise _error(status.HTTP_404_NOT_FOUND, "plan session not found")
     if plan.status != "active":
         raise _error(status.HTTP_409_CONFLICT, {"code": "PLAN_NOT_ACTIVE"})
-    today = date.today()
+    today = await clock.today_for(session, user.id)  # TASK-017: the user's day
     if ps.date > today:
         raise _error(422, {"code": "SESSION_IN_FUTURE", "date": ps.date.isoformat()})
     current = await session.scalar(
@@ -460,10 +461,7 @@ async def log_set(
     return _set_read(row, item.sets)
 
 
-@router.patch("/sets/{set_id}", response_model=SetRead)
-async def edit_set(set_id: int, body: SetPatch, user: CurrentUser, session: Session) -> SetRead:
-    """Fix reps / seconds, load or RIR (also after the session is finished)."""
-    row, log = await _owned_set(session, user, set_id)
+async def _edit(session: AsyncSession, row: SetLog, log: SessionLog, body: SetPatch) -> SetRead:
     data = body.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(row, key, value)
@@ -472,19 +470,74 @@ async def edit_set(set_id: int, body: SetPatch, user: CurrentUser, session: Sess
         if row.reps is not None and row.seconds is not None:
             raise _error(422, {"code": "ONE_MEASURE", "message": "either reps or seconds"})
         _check_values(item, await _capabilities(session, log), row.reps, row.seconds, row.load_kg)
+    _changed(log)
     await session.commit()
     return _set_read(row, item.sets if item else None)
+
+
+async def _delete(session: AsyncSession, row: SetLog, log: SessionLog) -> None:
+    item_id = row.plan_item_id
+    await session.delete(row)
+    await session.flush()
+    await _renumber(session, log.id, item_id)
+    _changed(log)
+    await session.commit()
+
+
+def _changed(log: SessionLog) -> None:
+    """TASK-017: a finished session changed afterwards (plans made earlier show a note)."""
+    if log.status != "in_progress":
+        log.changed_at = datetime.now(UTC)
+
+
+@router.patch("/sets/{set_id}", response_model=SetRead)
+async def edit_set(set_id: int, body: SetPatch, user: CurrentUser, session: Session) -> SetRead:
+    """Fix reps / seconds, load or RIR (also after the session is finished)."""
+    row, log = await _owned_set(session, user, set_id)
+    return await _edit(session, row, log, body)
 
 
 @router.delete("/sets/{set_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_set(set_id: int, user: CurrentUser, session: Session) -> None:
     """Remove a set; the item's remaining sets are renumbered 1..n."""
     row, log = await _owned_set(session, user, set_id)
-    item_id = row.plan_item_id
-    await session.delete(row)
-    await session.flush()
-    await _renumber(session, log.id, item_id)
-    await session.commit()
+    await _delete(session, row, log)
+
+
+# TASK-017: the same by the set's `client_id`, for the offline queue (the client may not know
+# the server id yet). Replaying is safe: an edit sets the same values again, and deleting a set
+# that is already gone is a no-op (204).
+
+
+async def _by_client(
+    session: AsyncSession, user: CurrentUser, log_id: int, client_id: str
+) -> tuple[SetLog | None, SessionLog]:
+    log = await _owned_log(session, user, log_id)
+    row = await session.scalar(
+        select(SetLog).where(SetLog.session_log_id == log.id, SetLog.client_id == client_id)
+    )
+    return row, log
+
+
+@router.patch("/sessions/{log_id}/sets/by-client/{client_id}", response_model=SetRead)
+async def edit_set_by_client(
+    log_id: int, client_id: str, body: SetPatch, user: CurrentUser, session: Session
+) -> SetRead:
+    row, log = await _by_client(session, user, log_id, client_id)
+    if row is None:
+        raise _error(status.HTTP_404_NOT_FOUND, {"code": "SET_NOT_FOUND"})
+    return await _edit(session, row, log, body)
+
+
+@router.delete(
+    "/sessions/{log_id}/sets/by-client/{client_id}", status_code=status.HTTP_204_NO_CONTENT
+)
+async def delete_set_by_client(
+    log_id: int, client_id: str, user: CurrentUser, session: Session
+) -> None:
+    row, log = await _by_client(session, user, log_id, client_id)
+    if row is not None:
+        await _delete(session, row, log)
 
 
 # --- history ----------------------------------------------------------------------------------
@@ -648,7 +701,7 @@ def _activity(a: ActivityLog) -> ActivityRead:
 @router.post("/activities", status_code=status.HTTP_201_CREATED, response_model=ActivityRead)
 async def add_activity(body: ActivityBody, user: CurrentUser, session: Session) -> ActivityRead:
     """Another sport on a day (§7); planned days up to two weeks ahead are allowed."""
-    if body.date > date.today() + timedelta(days=14):
+    if body.date > await clock.today_for(session, user.id) + timedelta(days=14):
         raise _error(422, {"code": "DATE_TOO_FAR", "message": "at most two weeks ahead"})
     row = ActivityLog(user_id=user.id, **body.model_dump())
     session.add(row)
@@ -663,7 +716,7 @@ async def list_activities(
     from_: Annotated[date | None, Query(alias="from")] = None,
     to: date | None = None,
 ) -> list[ActivityRead]:
-    today = date.today()
+    today = await clock.today_for(session, user.id)
     start = from_ or today - timedelta(days=30)
     end = to or today + timedelta(days=14)
     rows = await session.scalars(

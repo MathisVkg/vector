@@ -18,7 +18,7 @@ from app.plans.schema import (
     VolumeLine,
     WeekModifier,
 )
-from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
+from app.plans.tables import USED_STATUSES, Plan, PlanItemRow, PlanSessionRow
 from app.tracking.tables import SessionLog, SetLog
 
 ITEM_FIELDS = tuple(PlanItem.model_fields)
@@ -145,12 +145,16 @@ def to_draft(plan: Plan, rows: list[tuple[PlanSessionRow, list[PlanItemRow]]]) -
 async def previous_plans(
     session: AsyncSession, user_id: uuid.UUID, before: date, limit: int = 8
 ) -> tuple[PreviousPlan, ...]:
-    """Active plans of earlier weeks, newest first: the planner's history (from the logs when
-    the week has completed sessions, else from the plan)."""
+    """Used (active / done / ended) plans of earlier weeks, newest first: the planner's history
+    (from the logs when the week has completed sessions, else from the plan)."""
     plans = (
         await session.scalars(
             select(Plan)
-            .where(Plan.user_id == user_id, Plan.status == "active", Plan.week_start < before)
+            .where(
+                Plan.user_id == user_id,
+                Plan.status.in_(USED_STATUSES),  # TASK-017: done / ended weeks count too
+                Plan.week_start < before,
+            )
             .order_by(Plan.week_start.desc())
             .limit(limit)
         )

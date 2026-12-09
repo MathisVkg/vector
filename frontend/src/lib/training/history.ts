@@ -43,3 +43,15 @@ export function setsLine(sets: SetRead[]): string {
 export function historyLines(h: ExerciseHistory): { date: string; text: string }[] {
 	return h.sessions.map((s) => ({ date: s.date, text: setsLine(s.sets) }));
 }
+
+/** TASK-017: what the edit sheet needs, from a logged set (History has no plan item). */
+export function historyItem(set: SetRead) {
+	return {
+		name: set.name,
+		block: 'main' as const,
+		measure: set.seconds !== null ? ('seconds' as const) : ('reps' as const),
+		reps_min: set.reps,
+		seconds_min: set.seconds,
+		load_hint: null
+	};
+}

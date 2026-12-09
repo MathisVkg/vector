@@ -314,8 +314,14 @@ def focus_view(outline: dict, n: int, focus: WeekFocus | None, meta: dict) -> di
             "preset": focus.preset, "sets_added": len(changed)}  # fmt: skip
 
 
+async def _today(user_id: uuid.UUID):
+    """TASK-017: today in the user's time zone."""
+    async with get_async_sessionmaker()() as s:
+        return await clock.today_for(s, user_id)
+
+
 async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
-    rules, cat, today = get_rules(), get_catalogue(), clock.today()
+    rules, cat, today = get_rules(), get_catalogue(), await _today(user_id)
     await steps("rules", "running", None)
     async with get_async_sessionmaker()() as s:
         profile = await _profile(s, user_id)
@@ -427,7 +433,7 @@ async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]
 
 async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     block_id = int(request["block_id"])
-    rules, cat, today = get_rules(), get_catalogue(), clock.today()
+    rules, cat, today = get_rules(), get_catalogue(), await _today(user_id)
     await steps("rules", "running", None)
     async with get_async_sessionmaker()() as s:
         block = await s.get(PlanBlock, block_id)
@@ -486,7 +492,7 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
 async def _goal_test(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     """Admin: one test week per goal for the same frame (test toggle forced on). The plans are
     marked `goal_test` (hidden in the plan list) and can't be activated."""
-    rules, cat, today = get_rules(), get_catalogue(), clock.today()
+    rules, cat, today = get_rules(), get_catalogue(), await _today(user_id)
     goals = [g for g in request.get("goals") or [] if rules.goals.get(g)]
     if not goals:
         raise ValueError("Pick at least one goal.")

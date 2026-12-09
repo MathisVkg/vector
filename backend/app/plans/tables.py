@@ -15,7 +15,12 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 from app.exercises.tables import JsonType
 
-PLAN_STATUSES = ("draft", "active", "archived")
+# TASK-017: a past week is `done` (every planned session logged) or `ended`; a plan replaced
+# by another of its week goes back to `draft`, or `ended` when it has logs. `archived` is kept
+# for plans replaced before TASK-017.
+PLAN_STATUSES = ("draft", "active", "done", "ended", "archived")
+# statuses whose weeks count as trained weeks (§8 history, §9 breaks, blocks)
+USED_STATUSES = ("active", "done", "ended")
 
 
 class Plan(Base):
@@ -37,7 +42,7 @@ class Plan(Base):
         GUID, ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     week_start: Mapped[date] = mapped_column(Date, index=True)
-    status: Mapped[str] = mapped_column(String(16))  # draft | active | archived
+    status: Mapped[str] = mapped_column(String(16))  # PLAN_STATUSES
     planner: Mapped[str] = mapped_column(String(32))
     rules_version: Mapped[str] = mapped_column(String(32))
     rules_hash: Mapped[str] = mapped_column(String(64))

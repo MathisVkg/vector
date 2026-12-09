@@ -7,7 +7,6 @@ text is accepted only if it passes every check; otherwise the card shows the tem
 
 import json
 import re
-from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
@@ -51,13 +50,6 @@ PROTECTED_JOINT = "Chosen to be easy on a joint you protect."
 
 class Explanation(BaseModel):
     text: str
-
-
-@dataclass(frozen=True)
-class ExplainResult:
-    text: str
-    source: str  # llm | template
-    model: str | None = None
 
 
 def template_text(item: PlanItem, rules: RuleSet) -> str:

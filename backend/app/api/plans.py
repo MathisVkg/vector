@@ -5,7 +5,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock
@@ -21,7 +21,7 @@ from app.planner.base import InvalidRequest, PlanRejected
 from app.planner.goal_suggest import SuggestResult
 from app.planner.outline_call import meta_json
 from app.plans import jobs, store
-from app.plans.parse import ParseResult, parse_request
+from app.plans import status as plan_status
 from app.plans.schema import PlanDraft, PlanItem, PlanSession, RemovedSlot
 from app.plans.service import (
     PlanInvalid,
@@ -57,13 +57,6 @@ class SuggestBody(BaseModel):
 
     text: str = Field(min_length=3, max_length=1000)
     form: dict[str, Any] = {}  # the sheet's current values (goal_id, sessions, minutes, days)
-
-
-class ParseBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    text: str = Field(min_length=1, max_length=500)
-    week_start: date | None = None
 
 
 class ExplainRead(BaseModel):
@@ -131,6 +124,10 @@ class SessionRead(BaseModel):
 class PlanRead(BaseModel):
     id: int
     status: str
+    # TASK-017: what the app shows (draft | planned | active | done | ended | archived)
+    state: str = "draft"
+    # TASK-017: a set of the week before was edited or deleted after this plan was made
+    logs_changed: bool = False
     week_start: date
     planner: str
     rules_version: str
@@ -152,6 +149,7 @@ class PlanRead(BaseModel):
 class PlanListItem(BaseModel):
     id: int
     status: str
+    state: str = "draft"  # TASK-017: see PlanRead.state
     week_start: date
     planner: str
     created_at: datetime
@@ -240,9 +238,13 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
                 focus=s.focus,
             )
         )
+    today = await clock.today_for(session, plan.user_id)
+    completed = sum(1 for _, st in logs.values() if st == "completed")
     return PlanRead(
         id=plan.id,
         status=plan.status,
+        state=plan_status.state(plan.status, plan.week_start, today, len(rows), completed),
+        logs_changed=await _logs_changed(session, plan),
         week_start=plan.week_start,
         planner=plan.planner,
         rules_version=plan.rules_version,
@@ -289,7 +291,13 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
     options = jobs.options_from(body.model_dump(mode="json") | {"goal_mode": None})
     try:
         draft, meta, strategy = await plan_for_goal(
-            session, user.id, profile, options, get_rules(), get_catalogue(), clock.today()
+            session,
+            user.id,
+            profile,
+            options,
+            get_rules(),
+            get_catalogue(),
+            await clock.today_for(session, user.id),
         )
         meta = meta_json(meta)
     except InvalidRequest as exc:
@@ -319,9 +327,14 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
 async def list_plans(
     user: CurrentUser,
     session: Session,
-    status_: Annotated[Literal["draft", "active", "archived"] | None, Query(alias="status")] = None,
+    status_: Annotated[
+        Literal["draft", "active", "done", "ended", "archived"] | None, Query(alias="status")
+    ] = None,
     week: date | None = None,
 ) -> list[PlanListItem]:
+    today = await clock.today_for(session, user.id)
+    if await plan_status.settle(session, user.id, today):  # TASK-017: past weeks done / ended
+        await session.commit()
     query = select(Plan).where(Plan.user_id == user.id)
     if status_:
         query = query.where(Plan.status == status_)
@@ -353,6 +366,9 @@ async def list_plans(
         PlanListItem(
             id=p.id,
             status=p.status,
+            state=plan_status.state(
+                p.status, p.week_start, today, counts.get(p.id, 0), done.get(p.id, 0)
+            ),
             week_start=p.week_start,
             planner=p.planner,
             created_at=p.created_at,
@@ -376,7 +392,7 @@ async def current_plan(user: CurrentUser, session: Session) -> PlanRead:
         select(Plan).where(
             Plan.user_id == user.id,
             Plan.status == "active",
-            Plan.week_start == _monday(clock.today()),
+            Plan.week_start == _monday(await clock.today_for(session, user.id)),
         )
     )
     if plan is None:
@@ -390,23 +406,34 @@ async def get_plan(plan_id: int, user: CurrentUser, session: Session) -> PlanRea
 
 
 @router.post("/plans/{plan_id}/activate", response_model=PlanRead)
-async def activate_plan(plan_id: int, user: CurrentUser, session: Session) -> PlanRead:
-    """Make the plan the active one of its week; the previous active plan is archived."""
+async def activate_plan(
+    plan_id: int, user: CurrentUser, session: Session, replace: bool = False
+) -> PlanRead:
+    """Make the plan the active one of its week. TASK-017: when another plan of the week is
+    active, 409 `ACTIVE_PLAN_EXISTS` unless `?replace=true` ("Replace this week's active
+    plan?"); the old one goes back to draft, or to `ended` when it has logs (kept)."""
     plan = await _owned(session, user, plan_id)
     if (plan.inputs or {}).get("test_skip_break"):
         # TASK-012: a test plan (break rule skipped) is never activated
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "TEST_PLAN"})
     if plan.status != "active":
-        await session.execute(
-            update(Plan)
-            .where(
+        other = await session.scalar(
+            select(Plan).where(
                 Plan.user_id == user.id,
                 Plan.week_start == plan.week_start,
                 Plan.status == "active",
                 Plan.id != plan.id,
             )
-            .values(status="archived")
         )
+        if other is not None:
+            if not replace:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    detail={"code": "ACTIVE_PLAN_EXISTS", "plan_id": other.id},
+                )
+            logged = (await _log_counts(session, [other.id])).get(other.id)
+            other.status = "ended" if logged and logged["logged_sessions"] else "draft"
+            await session.flush()  # the unique "one active per week" index
         plan.status = "active"
         plan.activated_at = datetime.now(UTC)
         await session.commit()
@@ -427,6 +454,22 @@ async def delete_plan(
     await jobs.forget_jobs(session, user.id, plan_ids=[plan.id])
     await session.execute(delete(Plan).where(Plan.id == plan.id))
     await session.commit()
+
+
+async def _logs_changed(session: AsyncSession, plan: Plan) -> bool:
+    """TASK-017: a set of the week before this plan's week was edited or deleted after the plan
+    was made (progression used the old values; the plan is never changed silently)."""
+    changed = await session.scalar(
+        select(SessionLog.id)
+        .where(
+            SessionLog.user_id == plan.user_id,
+            SessionLog.date >= plan.week_start - timedelta(days=7),
+            SessionLog.date < plan.week_start,
+            SessionLog.changed_at > plan.created_at,
+        )
+        .limit(1)
+    )
+    return changed is not None
 
 
 async def _log_counts(session: AsyncSession, plan_ids: list[int]) -> dict[int, dict[str, int]]:
@@ -484,6 +527,8 @@ async def _store_swap(session: AsyncSession, plan: Plan, rows, updated: PlanDraf
             for key, value in store.item_columns(item).items():
                 setattr(irow, key, value)
     plan.volume = {k: v.model_dump(mode="json") for k, v in updated.volume.items()}
+    # TASK-017: the swap's warnings too (emphasis unmet, "appears twice"); they were dropped
+    plan.warnings = [w.model_dump(mode="json") for w in updated.warnings]
     await session.flush()
 
 
@@ -499,14 +544,6 @@ async def suggest_goal(body: SuggestBody, user: CurrentUser) -> SuggestResult:
     """The goal and the form fields the text supports, each with its quote; checked values
     only. `source: unavailable` when the assistant is off or failed (planning works without)."""
     return await goal_suggest.suggest(body.text, get_rules(), body.form, user.id)
-
-
-@router.post("/plans/parse-request", response_model=ParseResult)
-async def parse_plan_request(body: ParseBody, user: CurrentUser) -> ParseResult:
-    """Free text -> generate options + notes (the user confirms before generating). Nothing
-    from the text is stored except in the LLM call log. `source: unavailable` when the
-    assistant is off, down, slow or gave an invalid answer."""
-    return await parse_request(body.text, body.week_start, date.today(), get_rules(), user.id)
 
 
 @router.post("/plans/{plan_id}/items/{item_id}/explain", response_model=ExplainRead)

@@ -42,7 +42,6 @@ import type {
 	ExplainRead,
 	LlmCallRead,
 	LlmStatus,
-	ParseResult,
 	PlanListItem,
 	PlanRead
 } from './types.js';
@@ -133,6 +132,19 @@ async function errorDetail(response: Response): Promise<string | null> {
 	return null;
 }
 
+// TASK-017 (D): the rule set (47 KB, the same for everyone) only changes with a deploy: load it
+// once per page load (a reload gets a new one). A failed request is not kept.
+const cached = new Map<string, Promise<unknown>>();
+function once<T>(key: string, load: () => Promise<T>): Promise<T> {
+	let p = cached.get(key) as Promise<T> | undefined;
+	if (!p) {
+		p = load();
+		p.catch(() => cached.delete(key));
+		cached.set(key, p);
+	}
+	return p;
+}
+
 /** Outcome of one request, so a page can show each failure next to the part it affects. */
 export type Result<T> = { ok: true; data: T } | { ok: false; error: ApiError };
 
@@ -165,7 +177,7 @@ export const api = {
 
 	// catalogue and rules
 	rules: (f?: Fetch) => getJson<RulesInfo>('/rules', f),
-	rulesContent: (f?: Fetch) => getJson<RulesContent>('/rules/content', f),
+	rulesContent: (f?: Fetch) => once('rules', () => getJson<RulesContent>('/rules/content', f)),
 	catalogue: (f?: Fetch) => getJson<CatalogueInfo>('/catalogue', f),
 	exercises(f?: Fetch): Promise<ExerciseSummary[]> {
 		exerciseList ??= getJson<ExerciseSummary[]>('/exercises', f).catch((error: unknown) => {
@@ -185,6 +197,10 @@ export const api = {
 	prefs: (f?: Fetch) => getJson<Record<string, 'like' | 'dislike'>>('/me/prefs', f),
 	setPref: (exerciseId: string, pref: 'like' | 'dislike' | null) =>
 		request<Record<string, 'like' | 'dislike'>>('PUT', `/me/prefs/${enc(exerciseId)}`, { pref }),
+	/** TASK-017: the rest chosen per exercise on Today (s). */
+	rests: (f?: Fetch) => getJson<Record<string, number>>('/me/rest', f),
+	setRest: (exerciseId: string, restSec: number | null) =>
+		request<Record<string, number>>('PUT', `/me/rest/${enc(exerciseId)}`, { rest_sec: restSec }),
 	exportData: () => getJson<unknown>('/me/export'),
 	deleteAccount: (password: string) => request<void>('DELETE', '/me', { password }),
 
@@ -211,12 +227,14 @@ export const api = {
 	plan: (id: number, f?: Fetch) => getJson<PlanRead>(`/plans/${id}`, f),
 	currentPlan: (f?: Fetch) => getJson<PlanRead>('/plans/current', f),
 	generatePlan: (body: GenerateRequest) => request<PlanRead>('POST', '/plans/generate', body),
-	activatePlan: (id: number) => request<PlanRead>('POST', `/plans/${id}/activate`),
+	/** TASK-017: 409 ACTIVE_PLAN_EXISTS when another plan of the week is active (ask, then replace). */
+	activatePlan: (id: number, replace = false) =>
+		request<PlanRead>('POST', `/plans/${id}/activate${replace ? '?replace=true' : ''}`),
 	deletePlan: (id: number, confirm = false) =>
 		request<void>('DELETE', `/plans/${id}${confirm ? '?confirm=true' : ''}`),
 
 	// TASK-014: one Plan flow. A block runs as a job (poll `job(id)`); a week is planned at once.
-	goals: (f?: Fetch) => getJson<GoalsRead>('/goals', f),
+	goals: (f?: Fetch) => getJson<GoalsRead>('/goals', f), // per user (profile_goal): not cached
 	suggestGoal: (text: string, form: Record<string, unknown>) =>
 		request<SuggestResult>('POST', '/plans/suggest', { text, form }),
 	startBlock: (body: BlockRequest) => request<JobRead>('POST', '/blocks', body),
@@ -249,6 +267,11 @@ export const api = {
 		request<SetRead>('POST', `/sessions/${sessionId}/sets`, body),
 	editSet: (id: number, body: Partial<SetValues>) => request<SetRead>('PATCH', `/sets/${id}`, body),
 	deleteSet: (id: number) => request<void>('DELETE', `/sets/${id}`),
+	/** TASK-017: by the set's client id (the offline queue; replaying is safe). */
+	editSetByClient: (logId: number, clientId: string, body: Partial<SetValues>) =>
+		request<SetRead>('PATCH', `/sessions/${logId}/sets/by-client/${enc(clientId)}`, body),
+	deleteSetByClient: (logId: number, clientId: string) =>
+		request<void>('DELETE', `/sessions/${logId}/sets/by-client/${enc(clientId)}`),
 	historySummary: (f?: Fetch) => getJson<HistorySummary>('/history/summary', f),
 	historySessions: (limit = 30, f?: Fetch) =>
 		getJson<SessionSummary[]>(`/history/sessions?limit=${limit}`, f),
@@ -265,11 +288,6 @@ export const api = {
 	deleteActivity: (id: number) => request<void>('DELETE', `/activities/${id}`),
 	swapItem: (planId: number, itemId: number, exerciseId: string) =>
 		request<PlanRead>('POST', `/plans/${planId}/items/${itemId}/swap`, { exercise_id: exerciseId }),
-	parseRequest: (text: string, weekStart?: string) =>
-		request<ParseResult>('POST', '/plans/parse-request', {
-			text,
-			...(weekStart ? { week_start: weekStart } : {})
-		}),
 	explainItem: (planId: number, itemId: number) =>
 		request<ExplainRead>('POST', `/plans/${planId}/items/${itemId}/explain`),
 

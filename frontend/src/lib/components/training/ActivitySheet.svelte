@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { errorMessage } from '../../api/errors.js';
 	// "Log activity" (§7): another sport on a day, e.g. Climbing · today · intensity 2.
-	import { ApiError, api } from '../../api/client.js';
+	import { api } from '../../api/client.js';
 	import type { Activity, Sport } from '../../api/types.js';
 	import { label } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
@@ -42,7 +43,7 @@
 			onadded(await api.addActivity({ date, sport, intensity: Number(intensity), minutes: mins }));
 			open = false;
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		} finally {
 			busy = false;
 		}

@@ -87,6 +87,10 @@ class Profile(Base):
     bodyweight_kg: Mapped[float | None] = mapped_column(Float)
     units: Mapped[str] = mapped_column(String(8), default="metric")
     locale: Mapped[str] = mapped_column(String(8), default="en")
+    # TASK-017: "Rest times" (planned | shorter | longer; display and timer only) and the
+    # user's time zone (None: not set yet, the default Europe/Brussels applies)
+    rest_mode: Mapped[str] = mapped_column(String(8), default="planned", server_default="planned")
+    timezone: Mapped[str | None] = mapped_column(String(64), default=None)
     # Health data (architecture §8): limitations can only be stored while this is set.
     health_consent_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(
@@ -117,6 +121,21 @@ class UserExercisePref(Base):
         ForeignKey("exercises.id", ondelete="CASCADE"), primary_key=True
     )
     pref: Mapped[str] = mapped_column(String(8))  # like | dislike (no row = no preference)
+
+
+class UserExerciseRest(Base):
+    """TASK-017: the rest the user chose for an exercise (tapping the rest chip on Today).
+    Display and timer only: plans and the validator never read it."""
+
+    __tablename__ = "user_exercise_rest"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID, ForeignKey(USER_FK, ondelete="CASCADE"), primary_key=True
+    )
+    exercise_id: Mapped[str] = mapped_column(
+        ForeignKey("exercises.id", ondelete="CASCADE"), primary_key=True
+    )
+    rest_sec: Mapped[int] = mapped_column(Integer)
 
 
 class EquipmentSetup(Base):

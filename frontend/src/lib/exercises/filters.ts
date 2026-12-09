@@ -1,6 +1,6 @@
 // Exercise list filters: pure functions, kept in the URL query so a view can be bookmarked.
 
-import type { EquipmentGroups, ExerciseSummary, Load, Stability, Status } from '../api/types.js';
+import type { ExerciseSummary, Load, Stability, Status } from '../api/types.js';
 
 export const STABILITY_ORDER: readonly Stability[] = ['low', 'medium', 'high'];
 export type SupportLevel = 'none' | Stability;
@@ -118,10 +118,6 @@ export function doableWith(
 		return STABILITY_ORDER.indexOf(support) >= STABILITY_ORDER.indexOf(exercise.support);
 	}
 	return true;
-}
-
-export function needsNoEquipment(groups: EquipmentGroups): boolean {
-	return groups.length === 0;
 }
 
 export function matches(exercise: ExerciseSummary, f: Filters): boolean {

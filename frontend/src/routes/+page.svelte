@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { Activation } from '#lib/plans/activate.svelte.js';
+	import ReplacePlanSheet from '#lib/components/plan/ReplacePlanSheet.svelte';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { CalendarDays, Mountain, Moon } from '@lucide/svelte';
@@ -11,7 +13,6 @@
 		PlanSessionRead,
 		SetValues
 	} from '#lib/api/types.js';
-	import { api, ApiError } from '#lib/api/client.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
 	import ActivitySheet from '#lib/components/training/ActivitySheet.svelte';
@@ -39,20 +40,10 @@
 	let { data }: PageProps = $props();
 
 	// TASK-016: activate this week's draft from Today
-	let activating = $state(false);
-	let activateError = $state<string | null>(null);
-	async function activateReady(id: number) {
-		activating = true;
-		activateError = null;
-		try {
-			await api.activatePlan(id);
-			await invalidate('app:plans');
-		} catch (err) {
-			activateError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
-		} finally {
-			activating = false;
-		}
-	}
+	const activation = new Activation(() => invalidate('app:plans'));
+	const activating = $derived(activation.busy);
+	const activateError = $derived(activation.error);
+	const activateReady = (id: number) => activation.run(id);
 
 	const wide = new MediaQuery('min-width: 800px');
 	const today = localIsoDate(new Date());
@@ -81,6 +72,10 @@
 		untrack(() => data.lastLoads)
 	);
 	onDestroy(() => training.dispose());
+	$effect(() => {
+		training.rests = data.rests;
+		training.restMode = data.restMode;
+	});
 
 	type LogState = 'active' | 'ready' | 'future' | 'done' | 'none';
 	function logStateOf(ps: PlanSessionRead): LogState {
@@ -278,6 +273,8 @@
 		</section>
 	{/if}
 
+	{#if plan.logs_changed}<p class="muted small">{m.plan_logs_changed()}</p>{/if}
+
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<ol class="strip" aria-label={m.today_week()} onkeydown={stripKey}>
 		{#each strip as d (d.date)}
@@ -331,6 +328,8 @@
 								planSession={shown}
 								logState={logStateOf(shown)}
 								onedit={openEdit}
+								weekSessions={plan.sessions}
+								sessionId={shown.id}
 							/>
 						</li>
 					{/each}
@@ -350,6 +349,8 @@
 								planSession={shown}
 								logState={logStateOf(shown)}
 								onedit={openEdit}
+								weekSessions={plan.sessions}
+								sessionId={shown.id}
 							/>
 						</li>
 					{/each}
@@ -430,6 +431,8 @@
 		{/if}
 	{/if}
 {/snippet}
+
+<ReplacePlanSheet {activation} />
 
 <style>
 	.hero {

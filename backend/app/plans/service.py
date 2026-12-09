@@ -24,7 +24,6 @@ from app.planner.base import (
     default_days,
     default_week_start,
 )
-from app.planner.rule_planner import RulePlanner
 from app.planner.strategist import StrategistPlanner
 from app.planner.strategy import (
     Checks,
@@ -51,8 +50,6 @@ from app.tracking.history import pain_flagged, training_log
 from app.validator import Violation, context_for, validate_plan
 from app.validator.emphasis import all_presets, unmet
 from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
-
-PLANNER = RulePlanner()
 
 logger = logging.getLogger(__name__)
 
@@ -204,17 +201,6 @@ async def build_context(
         pain_flagged=pain,
         log=log,
     )
-
-
-def generate(ctx: PlanContext) -> PlanDraft:
-    """Plan and validate. Raises PlanRejected (clean rejection) or PlanInvalid (planner bug)."""
-    draft = PLANNER.plan_week(ctx)
-    if ctx.setup_id is None:
-        draft.warnings.insert(0, PlanWarning(code="no_active_setup"))
-    violations = validate_plan(draft, ctx.rules, ctx.catalogue)
-    if violations:
-        raise PlanInvalid(violations)
-    return draft
 
 
 # --- strategist mode (TASK-012) -------------------------------------------------------------
@@ -533,12 +519,9 @@ def swap(
     why = exclusion(ex, item.pattern, ctx, dose)
     if why is not None:
         raise SwapRefused("SWAP_NOT_ALLOWED", f"{exercise_id} fails the slot filter {why!r}")
-    for s in draft.sessions:
-        for other in s.items:
-            if other.exercise_id == exercise_id and other.slot_id != slot_id:
-                raise SwapRefused(
-                    "SWAP_DUPLICATE", f"{exercise_id} is already used in slot {other.slot_id}"
-                )
+    # TASK-017: the user's choice wins: an exercise already planned elsewhere this week (or in
+    # this session) may be chosen; the plan notes it once (`user_duplicate`). The planner itself
+    # still avoids duplicates when it builds a week.
     new_item = _redo(item, ex, dose, ctx, candidate)
     sessions = []
     for s in draft.sessions:
@@ -551,6 +534,7 @@ def swap(
     updated = draft.model_copy(update={"sessions": sessions})
     if updated.planner == "strategist":
         updated = emphasis_warnings(updated, rules, catalogue)  # the user's choice may miss one
+    updated = duplicate_warning(updated, catalogue)
     violations = validate_plan(updated, rules, catalogue)
     if updated.rules_version != rules.version:
         # TASK-016: a week planned with older rules (e.g. a running 0.4.1 week after the
@@ -571,6 +555,26 @@ def swap(
     return updated.model_copy(
         update={"sessions": ctx_sessions, "volume": volume_lines(ctx_sessions, ctx)}
     )
+
+
+def duplicate_warning(draft: PlanDraft, catalogue: Catalogue) -> PlanDraft:
+    """TASK-017: at most one quiet line for an exercise the user put in two slots of the week
+    ("Jump squat appears twice this week")."""
+    slots: dict[str, set[str]] = {}
+    for s in draft.sessions:
+        for it in s.items:
+            slots.setdefault(it.exercise_id, set()).add(it.slot_id)
+    warnings = [w for w in draft.warnings if w.code != "user_duplicate"]
+    twice = sorted(e for e, used in slots.items() if len(used) > 1)
+    if twice:
+        ex = catalogue.get(twice[0])
+        warnings.append(
+            PlanWarning(
+                code="user_duplicate",
+                params={"exercise_id": twice[0], "name": ex.name if ex else twice[0]},
+            )
+        )
+    return draft.model_copy(update={"warnings": warnings})
 
 
 def _minutes(items, catalogue, rules, max_session_min: int | None = None) -> float:

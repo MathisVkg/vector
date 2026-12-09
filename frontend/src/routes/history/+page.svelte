@@ -1,10 +1,15 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/api/errors.js';
 	// Past sessions: date, template, sets done / prescribed, effort, duration. Tap one to see its
 	// sets (grouped by exercise).
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, ChevronRight, History } from '@lucide/svelte';
-	import { ApiError, api } from '#lib/api/client.js';
-	import type { SessionRead, SessionSummary } from '#lib/api/types.js';
+	import { api } from '#lib/api/client.js';
+	import type { SessionRead, SessionSummary, SetRead, SetValues } from '#lib/api/types.js';
+	import EditSetSheet from '#lib/components/training/EditSetSheet.svelte';
+	import { historyItem } from '#lib/training/history.js';
+	import { fromServer } from '#lib/training/logic.js';
+	import { invalidate } from '$app/navigation';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
@@ -29,7 +34,36 @@
 		try {
 			detail = await api.historySession(s.id);
 		} catch (err) {
-			detailError = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			detailError = errorMessage(err);
+		}
+	}
+
+	// TASK-017: edit or delete a set of a past session (by client id, like Today)
+	let editOpen = $state(false);
+	let editing = $state<SetRead | null>(null);
+	const editItem = $derived(editing ? historyItem(editing) : null);
+	const editSet = $derived(editing ? fromServer(editing) : null);
+	function openEdit(set: SetRead) {
+		editing = set;
+		editOpen = true;
+	}
+	async function saveEdit(values: Partial<SetValues>) {
+		if (!detail || !editing) return;
+		try {
+			await api.editSetByClient(detail.id, editing.client_id, values);
+			detail = await api.historySession(detail.id);
+		} catch (err) {
+			detailError = errorMessage(err);
+		}
+	}
+	async function removeEdit() {
+		if (!detail || !editing) return;
+		try {
+			await api.deleteSetByClient(detail.id, editing.client_id);
+			detail = await api.historySession(detail.id);
+			await invalidate('app:training');
+		} catch (err) {
+			detailError = errorMessage(err);
 		}
 	}
 
@@ -92,8 +126,20 @@
 					<ol>
 						{#each g.sets as set (set.id)}
 							<li>
-								{m.card_set_n({ n: String(set.set_index) })} · {setText(set)}{#if set.rir !== null}
-									<span class="muted"> · RIR {set.rir === 3 ? '3+' : set.rir}</span>{/if}
+								<!-- TASK-017: tap a set to fix or delete it -->
+								<button
+									type="button"
+									class="set-line"
+									aria-label={m.card_edit_set({ n: String(set.set_index) })}
+									onclick={() => openEdit(set)}
+								>
+									<span>
+										{m.card_set_n({ n: String(set.set_index) })} · {setText(
+											set
+										)}{#if set.rir !== null}
+											<span class="muted"> · RIR {set.rir === 3 ? '3+' : set.rir}</span>{/if}
+									</span>
+								</button>
 							</li>
 						{/each}
 					</ol>
@@ -105,6 +151,14 @@
 		</div>
 	{/if}
 </Sheet>
+
+<EditSetSheet
+	bind:open={editOpen}
+	item={editItem}
+	set={editSet}
+	onsave={saveEdit}
+	onremove={removeEdit}
+/>
 
 <style>
 	.back {
@@ -189,6 +243,28 @@
 		list-style: none;
 		color: var(--text-2);
 		font-size: 14px;
+	}
+
+	.set-line {
+		display: flex;
+		align-items: center;
+		box-sizing: border-box;
+		width: calc(100% + 2 * var(--space-2));
+		min-height: 44px;
+		margin: 0 calc(-1 * var(--space-2));
+		padding: 0 var(--space-2);
+		border: 0;
+		border-radius: var(--radius-small);
+		background: none;
+		color: inherit;
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+		touch-action: manipulation;
+	}
+
+	.set-line:hover {
+		background: var(--surface-2, rgba(127, 127, 127, 0.08));
 	}
 
 	.note {

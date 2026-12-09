@@ -37,6 +37,8 @@ class ProfileRead(BaseModel):
     units: Literal["metric"]
     locale: Literal["en"]
     health_consent_at: datetime | None
+    rest_mode: Literal["planned", "shorter", "longer"] = "planned"  # TASK-017 "Rest times"
+    timezone: str | None = None  # TASK-017: None = not set (Europe/Brussels applies)
 
 
 class ProfileUpdate(Strict):
@@ -52,6 +54,14 @@ class ProfileUpdate(Strict):
     bodyweight_kg: float | None = Field(default=None, gt=20, lt=400)
     units: Literal["metric"] | None = None
     locale: Literal["en"] | None = None
+    rest_mode: Literal["planned", "shorter", "longer"] | None = None
+    timezone: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class RestUpdate(Strict):
+    """TASK-017: the rest chosen for an exercise; null = back to the plan's rest."""
+
+    rest_sec: int | None = Field(ge=15, le=600)
 
 
 class ConsentUpdate(Strict):

@@ -1,6 +1,8 @@
 // The training session on Today: start, one-tap logging (optimistic), undo, edit / remove,
 // rest timer, finish, and the offline queue. All rules live in `logic.ts` / `queue.ts`.
+// TASK-017: the rest timer and "a session is open" live in `session.svelte.ts` (whole app).
 
+import { errorMessage } from '../api/errors.js';
 import { ApiError, api } from '../api/client.js';
 import type {
 	FinishBody,
@@ -11,22 +13,23 @@ import type {
 } from '../api/types.js';
 import {
 	acceptTap,
-	addRest,
 	addSet,
 	confirmSet,
+	cycleRest,
 	editSet,
+	effectiveRest,
 	fromServer,
 	prefill,
-	remaining,
 	removeSet,
 	restAfter,
 	setsOf,
-	startRest,
 	UNDO_MS,
 	type LocalSet,
+	type RestMode,
 	type RestTimer
 } from './logic.js';
 import * as q from './queue.js';
+import { openSession } from './session.svelte.js';
 
 export interface UndoInfo {
 	clientId: string;
@@ -46,9 +49,10 @@ function storage(): q.KeyValue | null {
 export class Training {
 	session = $state<SessionRead | null>(null);
 	sets = $state<LocalSet[]>([]);
-	rest = $state<RestTimer | null>(null);
-	restDone = $state(false); // the subtle cue when the rest is over
 	now = $state(Date.now());
+	/** TASK-017: the rest chosen per exercise (s) and the profile's "Rest times". */
+	rests = $state<Record<string, number>>({});
+	restMode = $state<RestMode>('planned');
 	undo = $state<UndoInfo | null>(null);
 	error = $state<string | null>(null);
 	busy = $state(false);
@@ -59,6 +63,7 @@ export class Training {
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity
 	private inFlight = new Set<string>();
 	private queue: q.QueuedSet[] = [];
+	private changes: q.QueuedChange[] = []; // TASK-017: queued edits / deletes
 	private ticker: ReturnType<typeof setInterval> | null = null;
 	private retryTimer: ReturnType<typeof setTimeout> | null = null;
 	private onOnline = () => void this.flush(true);
@@ -67,6 +72,7 @@ export class Training {
 	constructor(current: SessionRead | null, lastLoads: Record<string, number> = {}) {
 		this.lastLoads = { ...lastLoads };
 		this.queue = q.load(storage());
+		this.changes = q.loadChanges(storage());
 		this.adopt(current);
 		if (typeof window !== 'undefined') {
 			window.addEventListener('online', this.onOnline);
@@ -87,6 +93,8 @@ export class Training {
 	/** Restore a session from the server (page reload): its sets plus any still queued here. */
 	private adopt(current: SessionRead | null): void {
 		this.session = current;
+		if (current?.status === 'in_progress') openSession.begin(current.id, current.plan_session_id);
+		else openSession.end(); // nothing in progress on the server: no bar anywhere
 		const server = (current?.sets ?? []).map(fromServer);
 		const pending: LocalSet[] = [];
 		for (const entry of this.queue) {
@@ -125,15 +133,24 @@ export class Training {
 	}
 
 	get pendingCount(): number {
-		return this.sets.filter((s) => s.status === 'pending').length;
+		return this.sets.filter((s) => s.status === 'pending').length + this.changes.length;
+	}
+
+	get rest(): RestTimer | null {
+		return openSession.rest;
+	}
+
+	/** "Rest done", shown for about 3 s after 00:00 */
+	get restDone(): boolean {
+		return openSession.phase === 'done';
 	}
 
 	get restLeft(): number {
-		return remaining(this.rest, this.now);
+		return openSession.left;
 	}
 
 	private fail(err: unknown): void {
-		this.error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+		this.error = errorMessage(err);
 	}
 
 	// --- session ---------------------------------------------------------------------------
@@ -160,8 +177,7 @@ export class Training {
 			await this.flush(true);
 			const done = await api.finishSession(this.session.id, body);
 			this.session = done;
-			this.rest = null;
-			this.stopTicker();
+			openSession.end();
 			return done;
 		} catch (err) {
 			this.fail(err);
@@ -175,8 +191,7 @@ export class Training {
 		if (!this.session) return;
 		try {
 			this.session = await api.abandonSession(this.session.id);
-			this.rest = null;
-			this.stopTicker();
+			openSession.end();
 		} catch (err) {
 			this.fail(err);
 		}
@@ -197,11 +212,8 @@ export class Training {
 		if (values.load_kg !== null) this.lastLoads[item.exercise_id] = values.load_kg;
 		const index = this.setsOf(item.id).length;
 		this.undo = { clientId, index, values, until: now + UNDO_MS };
-		if (restAfter(planSession, item, this.sets) && item.rest_sec > 0) {
-			this.rest = startRest(item.id, item.rest_sec, now);
-			this.restDone = false;
-		}
-		this.startTicker(); // rest countdown and the undo expiry
+		if (restAfter(planSession, item, this.sets)) openSession.startRest(item.id, this.restFor(item));
+		this.startTicker(); // the undo expiry
 		void this.send(session.id, { client_id: clientId, plan_item_id: item.id, ...values });
 		return true;
 	}
@@ -245,17 +257,23 @@ export class Training {
 		for (const entry of q.due(this.queue, Date.now(), force)) {
 			await this.send(entry.sessionId, entry.body);
 		}
+		// edits / deletes after the sets they change
+		const now = Date.now();
+		for (const change of this.changes.filter((c) => force || c.nextAt <= now)) {
+			await this.sendChange(change);
+		}
 	}
 
 	private scheduleRetry(): void {
 		if (this.retryTimer) clearTimeout(this.retryTimer);
-		const next = Math.min(...this.queue.map((e) => e.nextAt));
+		const next = Math.min(...[...this.queue, ...this.changes].map((e) => e.nextAt));
 		if (!Number.isFinite(next)) return;
 		this.retryTimer = setTimeout(() => void this.flush(), Math.max(500, next - Date.now()));
 	}
 
 	private persist(): void {
 		q.save(storage(), this.queue);
+		q.saveChanges(storage(), this.changes);
 	}
 
 	async undoLast(): Promise<void> {
@@ -266,53 +284,108 @@ export class Training {
 
 	async remove(clientId: string): Promise<void> {
 		const set = this.sets.find((s) => s.clientId === clientId);
-		if (!set) return;
+		if (!set || !this.session) return;
 		this.sets = removeSet(this.sets, clientId);
-		if (this.rest && this.rest.planItemId === set.planItemId) this.rest = null;
-		if (set.id === null) {
+		if (this.rest && this.rest.planItemId === set.planItemId) openSession.skip();
+		if (set.id === null && this.queue.some((e) => e.body.client_id === clientId)) {
 			this.queue = q.remove(this.queue, clientId); // never reached the server
 			this.persist();
 			return;
 		}
-		try {
-			await api.deleteSet(set.id);
-		} catch (err) {
-			this.fail(err);
-		}
+		const change = { sessionId: this.session.id, clientId, kind: 'delete' as const, values: {} };
+		if (this.inFlight.has(clientId))
+			this.later(change); // its POST is still on the way
+		else await this.sendChange(change);
 	}
 
 	async edit(clientId: string, values: Partial<SetValues>): Promise<void> {
 		const set = this.sets.find((s) => s.clientId === clientId);
-		if (!set) return;
+		if (!set || !this.session) return;
 		this.sets = editSet(this.sets, clientId, values);
-		if (set.id === null) {
+		if (set.id === null && this.queue.some((e) => e.body.client_id === clientId)) {
 			this.queue = this.queue.map((e) =>
 				e.body.client_id === clientId ? { ...e, body: { ...e.body, ...values } } : e
 			);
 			this.persist();
 			return;
 		}
+		const change = { sessionId: this.session.id, clientId, kind: 'edit' as const, values };
+		if (this.inFlight.has(clientId)) return this.later(change);
+		const ok = await this.sendChange(change);
+		if (!ok) this.sets = editSet(this.sets, clientId, set); // refused: back to the server's
+	}
+
+	/** Queue a change to send after the set's own request (retried with the queue). */
+	private later(change: Pick<q.QueuedChange, 'sessionId' | 'clientId' | 'kind' | 'values'>): void {
+		this.changes = q.enqueueChange(this.changes, change, Date.now() + 1000);
+		this.persist();
+		this.scheduleRetry();
+	}
+
+	/** TASK-017: an edit or delete by client id; network trouble queues it (retried later).
+	 * Returns false when the server refused it. */
+	private async sendChange(
+		change: Pick<q.QueuedChange, 'sessionId' | 'clientId' | 'kind' | 'values'>
+	): Promise<boolean> {
 		try {
-			this.sets = confirmSet(this.sets, await api.editSet(set.id, values));
+			if (change.kind === 'delete') await api.deleteSetByClient(change.sessionId, change.clientId);
+			else {
+				const saved = await api.editSetByClient(change.sessionId, change.clientId, change.values);
+				this.sets = confirmSet(this.sets, saved);
+			}
+			this.changes = this.changes.filter((c) => c.clientId !== change.clientId);
+			this.persist();
+			return true;
 		} catch (err) {
-			this.sets = editSet(this.sets, clientId, set); // back to what the server has
+			if (q.retryable(err)) {
+				this.changes = q.changeFailed(
+					q.enqueueChange(this.changes, change, Date.now()),
+					change.clientId,
+					Date.now()
+				);
+				this.persist();
+				this.scheduleRetry();
+				return true; // kept here, sent later
+			}
+			this.changes = this.changes.filter((c) => c.clientId !== change.clientId);
+			this.persist();
 			this.fail(err);
+			return false;
 		}
 	}
 
-	// --- rest timer ------------------------------------------------------------------------
+	// --- rest timer (TASK-017: the app-wide store) ---------------------------------------------
+
+	/** The rest after a set of this item: the user's choice, else the profile setting. */
+	restFor(item: Pick<PlanItemRead, 'exercise_id' | 'rest_sec'>): number {
+		return effectiveRest(item.rest_sec, this.rests[item.exercise_id], this.restMode);
+	}
+
+	/** Tap on the rest chip: 60 / 75 / 90 / 120 s (and the planned value), remembered per
+	 * exercise on the server. Display and timer only: the plan never changes. */
+	async cycleRest(item: Pick<PlanItemRead, 'exercise_id' | 'rest_sec'>): Promise<void> {
+		const next = cycleRest(item.rest_sec, this.restFor(item), this.restMode);
+		const before = this.rests;
+		const rests = { ...this.rests };
+		if (next.choice === null) delete rests[item.exercise_id];
+		else rests[item.exercise_id] = next.choice;
+		this.rests = rests;
+		try {
+			this.rests = await api.setRest(item.exercise_id, next.choice);
+		} catch (err) {
+			if (!q.retryable(err)) {
+				this.rests = before;
+				this.fail(err);
+			} // offline: the choice holds for now and is not saved
+		}
+	}
 
 	skipRest(): void {
-		this.rest = null;
-		this.restDone = false;
-		this.stopTicker();
+		openSession.skip();
 	}
 
 	moreRest(seconds = 15): void {
-		if (!this.rest) return;
-		this.rest = addRest(this.rest, seconds, Date.now());
-		this.restDone = false;
-		this.startTicker();
+		openSession.change(seconds);
 	}
 
 	private startTicker(): void {
@@ -329,17 +402,6 @@ export class Training {
 	private tick(): void {
 		this.now = Date.now();
 		if (this.undo && this.now > this.undo.until) this.undo = null;
-		if (this.rest && remaining(this.rest, this.now) === 0 && !this.restDone) {
-			this.restDone = true;
-			try {
-				navigator.vibrate?.(200); // where available; no sound by default
-			} catch {
-				// vibration not allowed: the visual cue is enough
-			}
-			setTimeout(() => {
-				if (this.restDone) this.skipRest();
-			}, 4000);
-		}
-		if (!this.rest && !this.undo) this.stopTicker();
+		if (!this.undo) this.stopTicker();
 	}
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage, jobErrorText } from '../../api/errors.js';
 	// Live progress of a planner job (TASK-011): polls every 2 s until it is done, failed or
 	// stopped. Leaving the page is safe: the job keeps running on the server.
 	// TASK-014: Stop (the server cancels between steps and aborts a model call; nothing is
@@ -67,7 +68,7 @@
 		try {
 			await fn();
 		} catch (err) {
-			actionError = err instanceof Error ? err.message : String(err);
+			actionError = errorMessage(err);
 		} finally {
 			busy = false;
 		}
@@ -119,7 +120,7 @@
 		{/each}
 	</ol>
 	{#if job.status === 'failed'}
-		<p class="form-error" role="alert">{m.job_failed({ error: job.error ?? '' })}</p>
+		<p class="form-error" role="alert">{m.job_failed({ error: jobErrorText(job.error) })}</p>
 	{:else if job.status === 'stopped'}
 		<p class="stopped" role="status"><CircleStop aria-hidden="true" />{m.job_stopped()}</p>
 	{/if}

@@ -83,7 +83,12 @@ export interface Profile {
 	units: 'metric';
 	locale: 'en';
 	health_consent_at: string | null;
+	/** TASK-017 "Rest times" and the time zone (null = not set yet). */
+	rest_mode: RestMode;
+	timezone: string | null;
 }
+
+export type RestMode = 'planned' | 'shorter' | 'longer';
 
 export type ProfileUpdate = Partial<Omit<Profile, 'health_consent_at'>>;
 
@@ -407,7 +412,9 @@ export interface RulesContent {
 // --- plans (TASK-007) -----------------------------------------------------------------------
 
 export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
-export type PlanStatus = 'draft' | 'active' | 'archived';
+export type PlanStatus = 'draft' | 'active' | 'done' | 'ended' | 'archived';
+/** TASK-017: what the app shows; an active plan of a later week is "planned". */
+export type PlanState = 'draft' | 'planned' | 'active' | 'done' | 'ended' | 'archived';
 export type PlanBlockName = 'main' | 'accessory' | 'finisher';
 
 export interface ReasonRead {
@@ -481,6 +488,9 @@ export interface VolumeLine {
 export interface PlanRead {
 	id: number;
 	status: PlanStatus;
+	state: PlanState;
+	/** TASK-017: a set of the week before changed after this plan was made. */
+	logs_changed?: boolean;
 	week_start: string;
 	planner: string;
 	rules_version: string;
@@ -522,6 +532,7 @@ export interface BreakSource {
 export interface PlanListItem {
 	id: number;
 	status: PlanStatus;
+	state: PlanState;
 	week_start: string;
 	planner: string;
 	created_at: string;
@@ -558,26 +569,6 @@ export interface GenerateRequest extends GoalFields {
 }
 
 // --- LLM assistant (TASK-009) ---------------------------------------------------------------
-
-export interface ParsedOptions {
-	sessions_per_week: number | null;
-	max_session_min: number | null;
-	goal_mode: GoalMode | null;
-	days: Weekday[] | null;
-	days_since_last_session: number | null;
-}
-
-export interface ParseNote {
-	code: string; // translated as parse_note_<code>
-	params: Record<string, string>;
-	message: string;
-}
-
-export interface ParseResult {
-	options: ParsedOptions;
-	notes: ParseNote[];
-	source: 'llm' | 'unavailable';
-}
 
 export interface ExplainRead {
 	text: string;

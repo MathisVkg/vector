@@ -22,7 +22,7 @@ from app.planner.base import InvalidRequest
 from app.plans import jobs
 from app.plans.schema import WEEKDAYS
 from app.plans.service import resolve_strategy
-from app.plans.tables import Plan, PlanBlock, PlannerJob, PlannerRating
+from app.plans.tables import USED_STATUSES, Plan, PlanBlock, PlannerJob, PlannerRating
 from app.profiles.tables import Profile
 from app.profiles.users import CurrentUser, current_user, default_profile
 from app.rules import get_rules
@@ -238,7 +238,7 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
     ).all()
     counts = await jobs.delete_counts(session, [p.id for p in plans])
     logged = await jobs.logged_plan_ids(session, [p.id for p in plans])
-    kept = sum(1 for p in plans if p.status == "active" or p.id in logged)
+    kept = sum(1 for p in plans if p.status in USED_STATUSES or p.id in logged)
     return BlockRead(
         id=block.id,
         goal=block.goal,
@@ -327,7 +327,7 @@ async def change_goal(
     try:
         strategy = await resolve_strategy(
             session, user.id, profile, jobs.options_from({**options, "week_start": None}),
-            rules, get_catalogue(), clock.today(),
+            rules, get_catalogue(), await clock.today_for(session, user.id),
         )  # fmt: skip
     except InvalidRequest as exc:
         raise HTTPException(
@@ -393,7 +393,7 @@ async def delete_block(
     plans = (await session.scalars(select(Plan).where(Plan.block_id == block.id))).all()
     ids = [p.id for p in plans]
     logged = await jobs.logged_plan_ids(session, ids)
-    keep = [p.id for p in plans if p.status == "active" or p.id in logged]
+    keep = [p.id for p in plans if p.status in USED_STATUSES or p.id in logged]
     drop = [i for i in ids if i not in keep]
     if keep and not confirm:
         counts = await jobs.delete_counts(session, ids)

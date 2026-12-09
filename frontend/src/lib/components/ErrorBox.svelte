@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import type { ApiError } from '../api/client.js';
 	import { loginUrl } from '../auth.js';
+	import { errorMessage } from '../api/errors.js';
 	import { apiErrorText } from '../i18n.js';
 	import { m } from '../paraglide/messages.js';
 
@@ -22,10 +23,7 @@
 		<p><button type="button" onclick={relogin}>{m.login_submit()}</button></p>
 	{:else}
 		<strong>{title ?? m.error_title()}</strong>
-		<p>{apiErrorText(error)}</p>
-		{#if error.detail}
-			<p class="mono small">{error.detail}</p>
-		{/if}
+		<p>{error.detail || error.kind !== 'http' ? errorMessage(error) : apiErrorText(error)}</p>
 		<button type="button" onclick={() => refreshAll()}>{m.common_retry()}</button>
 	{/if}
 </div>

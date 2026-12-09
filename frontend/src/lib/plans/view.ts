@@ -1,4 +1,4 @@
-// Plan view model: blocks of a session, dose text, volume bars, swap options. Pure functions,
+// Plan view model: dose text, volume bars, swap options. Pure functions,
 // so they can be unit tested without the UI or the i18n runtime.
 
 import type {
@@ -10,34 +10,6 @@ import type {
 } from '../api/types.js';
 
 export const WEEKDAYS: readonly Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
-
-export type ViewBlockName = 'warmup' | 'main' | 'accessory' | 'finisher' | 'cooldown';
-
-export interface ViewBlock {
-	name: ViewBlockName;
-	/** Fixed duration for warm-up / cool-down; null for blocks made of items. */
-	durationSec: number | null;
-	items: PlanItemRead[];
-}
-
-const ITEM_BLOCKS: readonly ViewBlockName[] = ['main', 'accessory', 'finisher'];
-
-/** Session blocks in order (§4): warm-up, main + secondary, accessories, finisher, cool-down.
- *  Empty item blocks are left out. */
-export function sessionBlocks(session: PlanSessionRead): ViewBlock[] {
-	const fixed = (name: 'warmup' | 'cooldown'): ViewBlock[] => {
-		const b = session.fixed_blocks.find((f) => f.name === name);
-		return b ? [{ name, durationSec: b.duration_sec, items: [] }] : [];
-	};
-	const middle = ITEM_BLOCKS.map((name) => ({
-		name,
-		durationSec: null,
-		items: session.items
-			.filter((i) => i.block === name)
-			.sort((a, b) => a.order - b.order || a.id - b.id)
-	})).filter((b) => b.items.length > 0);
-	return [...fixed('warmup'), ...middle, ...fixed('cooldown')];
-}
 
 function range(min: number | null, max: number | null): string {
 	if (min === null || max === null) return '';
@@ -79,15 +51,6 @@ export function dayMonth(iso: string): string {
 	const { day, month, year } = dateParts(iso);
 	const name = new Date(year, month - 1, day).toLocaleDateString('en-GB', { month: 'long' });
 	return `${day} ${name}`;
-}
-
-/** TASK-015: the active block's first draft week, shown on the Plan page when no plan is
- * active this week ("Week 1 of your block is ready"). */
-export function readyBlockWeek<W extends { week_index: number; status: string }>(
-	block: { plans: W[] } | null | undefined
-): W | null {
-	const drafts = (block?.plans ?? []).filter((p) => p.status === 'draft');
-	return drafts.sort((a, b) => a.week_index - b.week_index)[0] ?? null;
 }
 
 // --- volume bars ------------------------------------------------------------------------
@@ -163,4 +126,30 @@ export function swapOptions(item: PlanItemRead): SwapOption[] {
 					better: current ? value > (current.parts[part] ?? 0) : false
 				}))
 		}));
+}
+
+/** TASK-017: where an exercise already is in the week, for the swap sheet's small labels. */
+export function usedInWeek(
+	exerciseId: string,
+	sessions: Pick<PlanSessionRead, 'id' | 'weekday' | 'items'>[],
+	sessionId: number | null,
+	slotId: string
+): { here: boolean; days: string[] } {
+	let here = false;
+	const days: string[] = [];
+	for (const s of sessions) {
+		// the same slot in a repeated session (A / B / A) changes with the swap: not a duplicate
+		const hit = s.items.some((i) => i.exercise_id === exerciseId && i.slot_id !== slotId);
+		if (!hit) continue;
+		if (s.id === sessionId) here = true;
+		else if (!days.includes(s.weekday)) days.push(s.weekday);
+	}
+	return { here, days };
+}
+
+/** TASK-017: the badge tone of a plan state (Plan page, list and header). */
+export function stateTone(state: string | undefined): 'accent' | 'warn' | 'neutral' {
+	if (state === 'active' || state === 'planned') return 'accent';
+	if (state === 'draft') return 'warn';
+	return 'neutral';
 }

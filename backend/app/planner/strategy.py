@@ -196,10 +196,6 @@ def profile_to_choice(profile_finisher: str) -> FinisherChoice:
     return {"off": "never", "always": "always"}.get(profile_finisher, "auto")  # type: ignore[return-value]
 
 
-def choice_to_profile(choice: str) -> str:
-    return {"never": "off", "always": "always"}.get(choice, "auto")
-
-
 def default_strategy(form: FormValues, notes: list[Note] | None = None) -> PlanStrategy:
     """The form only: no goal, no emphasis, no preferences."""
     climbing = form.goal_mode == GoalMode.climbing_complement.value

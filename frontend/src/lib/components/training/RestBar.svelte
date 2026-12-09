@@ -1,13 +1,14 @@
 <script lang="ts">
-	// Small sticky bar while a session is in progress: the rest countdown (Skip, +15 s) and
-	// "Finish session". Sits above the phone tab bar.
+	// Small sticky bar while a session is in progress: the rest countdown (−15 s, +15 s, Skip)
+	// and "Finish session". Sits above the phone tab bar. TASK-017: the rest comes from the
+	// app-wide store; at 00:00 it says "Rest done" for about 3 s, then the bar shows the sets.
 	import { m } from '../../paraglide/messages.js';
 	import type { Training } from '../../training/controller.svelte.js';
 	import { formatClock } from '../../training/logic.js';
 
 	let { training, onfinish }: { training: Training; onfinish: () => void } = $props();
 
-	const left = $derived(training.rest ? training.restLeft : null);
+	const left = $derived(training.rest && !training.restDone ? training.restLeft : null);
 
 	// While the bar is shown, toasts (undo) sit above it and the page gets room at the bottom.
 	$effect(() => {
@@ -18,10 +19,18 @@
 </script>
 
 <div class="restbar" class:over={training.restDone} role="region" aria-label={m.session_bar()}>
-	{#if left !== null}
+	{#if training.restDone}
+		<span class="label">{m.card_rest()}</span>
+		<span class="clock" role="status">{m.rest_done()}</span>
+	{:else if left !== null}
 		<span class="label">{m.card_rest()}</span>
 		<span class="clock" role="timer">{formatClock(left)}</span>
-		<button type="button" onclick={() => training.moreRest(15)}>+15 s</button>
+		<button type="button" aria-label={m.rest_less()} onclick={() => training.moreRest(-15)}>
+			−15 s
+		</button>
+		<button type="button" aria-label={m.rest_more()} onclick={() => training.moreRest(15)}>
+			+15 s
+		</button>
 		<button type="button" onclick={() => training.skipRest()}>{m.card_rest_skip()}</button>
 	{:else}
 		<span class="label">{m.session_in_progress()}</span>
@@ -58,7 +67,8 @@
 	}
 
 	.restbar.over {
-		background: var(--accent-soft);
+		/* the soft accent is translucent: lay it over the opaque surface */
+		background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface-raised);
 		border-color: var(--accent);
 	}
 
@@ -92,6 +102,26 @@
 		font-size: 14px;
 		white-space: nowrap;
 		flex: none;
+	}
+
+	/* phones: the clock keeps its width; the region and the timer are labelled anyway */
+	@media (max-width: 420px) {
+		.restbar {
+			gap: 6px;
+			padding-left: 12px;
+		}
+
+		.label {
+			display: none;
+		}
+
+		.clock {
+			flex: 1 0 auto;
+		}
+
+		button {
+			padding: 0 8px;
+		}
 	}
 
 	.finish {

@@ -6,7 +6,7 @@ Code name: `vector`
 
 ## Principles
 
-- **Hybrid design** – deterministic code builds and validates every plan; the LLM only translates (text → parameters, plan → explanation).
+- **Hybrid design** – deterministic code builds and validates every plan; an optional model only suggests a goal from text, writes block week titles and explains exercises.
 - **Nothing invented** – every exercise comes from the curated exercise database.
 - **Always valid** – every plan passes the validator before it is shown; a template-based fallback exists for every LLM step.
 - **Rules plan every week** – `RulePlanner` builds the weeks from a goal profile (rules `goals.yaml`); a model may only suggest the goal and form values from the person's text, each with a quote.
@@ -59,7 +59,7 @@ Checks (from `frontend/`): `corepack pnpm check`, `corepack pnpm lint`, `corepac
 
 Training rules live in `rules/v<major>.<minor>/` (YAML). They are validated at startup; if they are invalid, the backend logs every problem and refuses to start.
 
-**Plans.** The Plan page generates a weekly plan with the deterministic `RulePlanner` (`backend/app/planner/`) from the profile, the active equipment setup and the rules. Every plan passes the validator (`backend/app/validator/`, rules §12) before it is stored as a draft; activate it to make it this week's plan. API: `/api/plans/generate`, `/api/plans`, `/api/plans/current`, `/api/plans/{id}/activate`, `/api/plans/{id}/items/{item_id}/swap`.
+**Plans.** The Plan page plans a week or a block from a goal profile (rules `goals.yaml`) with the deterministic `RulePlanner` (`backend/app/planner/`), the profile and the active equipment setup. Every plan passes the validator (`backend/app/validator/`, rules §12) before it is stored as a draft; activate it to make it its week's plan (one active plan per week; a past week becomes Done or Ended, a later one shows as Planned). "Today" is the user's day in their profile time zone (default Europe/Brussels). API: `/api/plans/generate`, `/api/blocks`, `/api/plans`, `/api/plans/current`, `/api/plans/{id}/activate`, `/api/plans/{id}/items/{item_id}/swap`.
 
 The exercise catalogue lives in `catalogue/` (see `catalogue/README.md`). It is checked against the rules at startup (invalid → the backend refuses to start) and synced into PostgreSQL when its hash changes. Browse it in the web interface (Exercises page) or the API: <http://127.0.0.1:8080/api/catalogue>, `/api/exercises?pattern=squat&equipment=dumbbell` and `/api/exercises/goblet_squat`.
 

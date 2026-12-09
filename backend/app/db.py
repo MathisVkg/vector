@@ -5,7 +5,7 @@ profiles and setups use the async engine, because the FastAPI-Users database ada
 Both point at the same database (`DATABASE_URL`).
 """
 
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator
 from functools import lru_cache
 
 from sqlalchemy import Engine, create_engine, event
@@ -33,15 +33,6 @@ def get_engine() -> Engine:
 @lru_cache
 def get_sessionmaker() -> sessionmaker[Session]:
     return sessionmaker(bind=get_engine(), autoflush=False, expire_on_commit=False)
-
-
-def get_session() -> Iterator[Session]:
-    """FastAPI dependency yielding a database session."""
-    session = get_sessionmaker()()
-    try:
-        yield session
-    finally:
-        session.close()
 
 
 def async_url(url: str) -> str:

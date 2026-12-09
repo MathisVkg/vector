@@ -58,6 +58,9 @@ class SessionLog(Base):
     status: Mapped[str] = mapped_column(String(16))  # in_progress | completed | abandoned
     effort: Mapped[int | None] = mapped_column(Integer)  # overall effort 1–10
     note: Mapped[str | None] = mapped_column(String(500))
+    # TASK-017: a set of a finished session was edited or deleted (the plans made from the
+    # earlier values show a note)
+    changed_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True), default=None)
 
 
 class SetLog(Base):

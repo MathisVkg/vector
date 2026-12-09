@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/api/errors.js';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronRight, Dumbbell, Pencil, Trash2 } from '@lucide/svelte';
@@ -25,8 +26,8 @@
 	function explain(err: unknown): string {
 		if (err instanceof ApiError && err.detail === 'SETUP_NAME_EXISTS')
 			return m.setups_name_exists();
-		if (err instanceof ApiError) return err.detail ?? err.message;
-		return String(err);
+		if (err instanceof ApiError) return errorMessage(err);
+		return errorMessage(err);
 	}
 
 	async function run(action: () => Promise<unknown>): Promise<boolean> {

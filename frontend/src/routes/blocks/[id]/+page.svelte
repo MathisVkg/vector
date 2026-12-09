@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '#lib/api/errors.js';
 	// A 4-week assistant block (TASK-011): title, summary, the four week cards (focus, intent,
 	// volume, deload), links to the generated weeks, "Plan week N", and an assistant report.
 	// TASK-012: strategist blocks show their strategy line.
@@ -7,7 +8,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
-	import { ApiError, api } from '#lib/api/client.js';
+	import { api } from '#lib/api/client.js';
 	import type { BlockRead, JobRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
@@ -40,7 +41,7 @@
 		try {
 			job = await api.nextBlockWeek(data.block.data.id);
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		}
 	}
 
@@ -91,7 +92,7 @@
 			await invalidate('app:plans');
 			await goto(resolve('/plan'));
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		}
 	}
 </script>

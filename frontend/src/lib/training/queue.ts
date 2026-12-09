@@ -75,3 +75,57 @@ export function retryable(err: unknown): boolean {
 export function newClientId(now: number, random: () => number = Math.random): string {
 	return `${now.toString(36)}-${Math.floor(random() * 1e9).toString(36)}`;
 }
+
+// --- TASK-017: edits and deletes of logged sets -------------------------------------------------
+// Keyed by the set's client id (the server may not know its id yet), so a replay is safe: an
+// edit sets the same values again and deleting a set that is gone is a no-op.
+
+export const CHANGES_KEY = 'vector.pendingSetChanges';
+
+export interface QueuedChange {
+	sessionId: number;
+	clientId: string;
+	kind: 'edit' | 'delete';
+	values: Partial<SetCreate>;
+	attempts: number;
+	nextAt: number;
+}
+
+export function loadChanges(storage: KeyValue | null): QueuedChange[] {
+	if (!storage) return [];
+	try {
+		const raw: unknown = JSON.parse(storage.getItem(CHANGES_KEY) ?? '[]');
+		return Array.isArray(raw) ? (raw as QueuedChange[]) : [];
+	} catch {
+		return [];
+	}
+}
+
+export function saveChanges(storage: KeyValue | null, changes: QueuedChange[]): void {
+	storage?.setItem(CHANGES_KEY, JSON.stringify(changes));
+}
+
+/** One entry per set: a later edit merges its values, a delete replaces any edit. */
+export function enqueueChange(
+	changes: QueuedChange[],
+	change: Pick<QueuedChange, 'sessionId' | 'clientId' | 'kind' | 'values'>,
+	now: number
+): QueuedChange[] {
+	const old = changes.find((c) => c.clientId === change.clientId);
+	const rest = changes.filter((c) => c.clientId !== change.clientId);
+	if (old?.kind === 'delete') return changes; // gone already
+	const values = change.kind === 'edit' ? { ...(old?.values ?? {}), ...change.values } : {};
+	return [...rest, { ...change, values, attempts: 0, nextAt: now }];
+}
+
+export function changeFailed(
+	changes: QueuedChange[],
+	clientId: string,
+	now: number
+): QueuedChange[] {
+	return changes.map((c) =>
+		c.clientId === clientId
+			? { ...c, attempts: c.attempts + 1, nextAt: now + backoff(c.attempts + 1) }
+			: c
+	);
+}

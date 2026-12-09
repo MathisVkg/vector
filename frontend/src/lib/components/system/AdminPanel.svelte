@@ -1,6 +1,7 @@
 <script lang="ts">
+	import { errorMessage } from '../../api/errors.js';
 	import { invalidate } from '$app/navigation';
-	import { ApiError, api } from '#lib/api/client.js';
+	import { api } from '#lib/api/client.js';
 	import type { InviteRead, UserListItem } from '#lib/api/types.js';
 	import type { Result } from '#lib/api/client.js';
 	import { Copy, Trash2 } from '@lucide/svelte';
@@ -33,7 +34,7 @@
 			email = '';
 			await invalidate('app:admin');
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		}
 	}
 
@@ -54,7 +55,7 @@
 			await api.revokeInvite(invite.id);
 			await invalidate('app:admin');
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		}
 	}
 </script>

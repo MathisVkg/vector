@@ -61,9 +61,3 @@ export function weekFocusLine(
 export function blockWeekKey(meta: PlannerMeta | null | undefined): string {
 	return meta?.planner === 'strategist' ? 'plan_block_week_strategist' : 'plan_block_week';
 }
-
-/** "single_leg_calf_raise" → "Single leg calf raise" (exercise ids have no message keys). */
-export function idText(id: string): string {
-	const t = id.replace(/_/g, ' ');
-	return t.charAt(0).toUpperCase() + t.slice(1);
-}

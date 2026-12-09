@@ -175,6 +175,69 @@ export function addRest(timer: RestTimer, seconds: number, now: number): RestTim
 	return { ...timer, endsAt: base + seconds * 1000, total: timer.total + seconds };
 }
 
+/** TASK-017: −15 s never goes below "now" (the rest is then over). */
+export function changeRest(timer: RestTimer, seconds: number, now: number): RestTimer {
+	if (seconds >= 0) return addRest(timer, seconds, now);
+	const endsAt = Math.max(now, timer.endsAt + seconds * 1000);
+	return { ...timer, endsAt, total: Math.max(0, timer.total + seconds) };
+}
+
+/** TASK-017: "Rest done" stays this long after 00:00, then the rest disappears. */
+export const REST_DONE_MS = 3000;
+
+export type RestPhase = 'none' | 'running' | 'done';
+
+/** running until the end time, then "done" for REST_DONE_MS, then none. */
+export function restPhase(timer: RestTimer | null, now: number): RestPhase {
+	if (!timer) return 'none';
+	if (now < timer.endsAt) return 'running';
+	return now < timer.endsAt + REST_DONE_MS ? 'done' : 'none';
+}
+
+// --- rest choices (TASK-017; display and timer only, never the plan) ---------------------------
+
+export type RestMode = 'planned' | 'shorter' | 'longer';
+export const REST_STEPS = [60, 75, 90, 120] as const;
+export const REST_MODE_DELTA = 30;
+export const REST_MIN = 30;
+
+/** The planned rest after the profile's "Rest times" setting. */
+export function profileRest(planned: number, mode: RestMode | null | undefined): number {
+	if (planned <= 0) return planned;
+	if (mode === 'shorter') return Math.max(REST_MIN, planned - REST_MODE_DELTA);
+	if (mode === 'longer') return planned + REST_MODE_DELTA;
+	return planned;
+}
+
+/** The rest used for an exercise: its own choice wins over the profile setting. */
+export function effectiveRest(
+	planned: number,
+	choice: number | null | undefined,
+	mode: RestMode | null | undefined
+): number {
+	if (planned <= 0) return planned;
+	return choice ?? profileRest(planned, mode);
+}
+
+/** The values a tap on the rest chip cycles through (60 / 75 / 90 / 120 and the planned one). */
+export function restOptions(planned: number): number[] {
+	return [...new Set([...REST_STEPS, planned])].filter((n) => n > 0).sort((a, b) => a - b);
+}
+
+/**
+ * The next value of the chip and what to remember: `null` when the next value is the default
+ * (the planned rest after the profile setting), so nothing is stored for the exercise.
+ */
+export function cycleRest(
+	planned: number,
+	current: number,
+	mode: RestMode | null | undefined
+): { value: number; choice: number | null } {
+	const options = restOptions(planned);
+	const next = options.find((n) => n > current) ?? options[0];
+	return { value: next, choice: next === profileRest(planned, mode) ? null : next };
+}
+
 export function formatClock(seconds: number): string {
 	const m = Math.floor(seconds / 60);
 	const s = seconds % 60;
@@ -245,4 +308,35 @@ export function setText(v: SetValues): string {
 	const work = v.seconds !== null ? `${v.seconds} s` : `${v.reps ?? 0}`;
 	if (v.load_kg !== null) return `${v.load_kg} kg × ${work}`;
 	return v.seconds !== null ? work : `× ${work}`;
+}
+
+// --- the open session, kept above the routes (TASK-017) -----------------------------------------
+
+export interface OpenSession {
+	id: number; // the session log
+	planSessionId: number | null;
+	rest: RestTimer | null;
+}
+
+export const OPEN_SESSION_KEY = 'vector.openSession';
+
+/** Read the stored open session; anything malformed counts as none. */
+export function parseOpenSession(raw: string | null): OpenSession | null {
+	if (!raw) return null;
+	try {
+		const v = JSON.parse(raw) as Partial<OpenSession>;
+		if (
+			typeof v.id !== 'number' ||
+			(typeof v.planSessionId !== 'number' && v.planSessionId !== null)
+		)
+			return null;
+		const r = v.rest as Partial<RestTimer> | null | undefined;
+		const rest =
+			r && typeof r.planItemId === 'number' && typeof r.endsAt === 'number'
+				? { planItemId: r.planItemId, endsAt: r.endsAt, total: Number(r.total) || 0 }
+				: null;
+		return { id: v.id, planSessionId: v.planSessionId, rest };
+	} catch {
+		return null;
+	}
 }

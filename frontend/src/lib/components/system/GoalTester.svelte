@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage, jobErrorText } from '../../api/errors.js';
 	// The goal tester (admin, TASK-014 E): pick several goals and one frame, plan a test week
 	// per goal (break rule skipped, never in the plan list), compare them side by side
 	// (columns on desktop, tabs on a phone) with the weekly volume and warnings, and rate each.
@@ -66,7 +67,7 @@
 			job = await api.goalTest(testerRequest(form));
 			plans = {};
 		} catch (err) {
-			error = err instanceof Error ? err.message : String(err);
+			error = errorMessage(err);
 		} finally {
 			busy = false;
 		}
@@ -130,7 +131,7 @@
 			});
 			ratings[goalId] = { ...r, saved: true };
 		} catch (err) {
-			error = err instanceof Error ? err.message : String(err);
+			error = errorMessage(err);
 		}
 	}
 
@@ -263,7 +264,7 @@
 					<article class="col" aria-label={goalLabel(c.goal_id)}>
 						<h3>{goalLabel(c.goal_id)}</h3>
 						{#if c.error}
-							<p class="form-error">{c.error}</p>
+							<p class="form-error">{jobErrorText(c.error)}</p>
 						{:else if !plan}
 							<p class="muted small">{m.tester_loading()}</p>
 						{:else}

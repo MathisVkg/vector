@@ -1,8 +1,9 @@
 <script lang="ts">
+	import { Activation } from '#lib/plans/activate.svelte.js';
+	import ReplacePlanSheet from '#lib/components/plan/ReplacePlanSheet.svelte';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { MediaQuery } from 'svelte/reactivity';
-	import { ApiError, api } from '#lib/api/client.js';
 	import type { PlanRead, PlanStrategy } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import ExerciseCard from '#lib/components/ExerciseCard.svelte';
@@ -59,16 +60,16 @@
 		return line ? message(line.key, line.params) : null;
 	});
 
+	const activation = new Activation(async (p) => {
+		updated = p;
+		await invalidate('app:plans');
+		toast = m.plan_activated();
+	});
 	async function activate() {
 		if (!plan) return;
 		error = null;
-		try {
-			updated = await api.activatePlan(plan.id);
-			await invalidate('app:plans');
-			toast = m.plan_activated();
-		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
-		}
+		await activation.run(plan.id);
+		error = activation.error;
 	}
 
 	// Any status can be deleted (TASK-010); the sheet shows the logs that go with it.
@@ -94,7 +95,7 @@
 			<Button variant="danger" onclick={() => (deleteOpen = true)}>
 				{plan.status === 'draft' ? m.plan_delete() : m.plan_delete_title()}
 			</Button>
-			{#if plan.status !== 'active' && !isTestPlan(plan)}
+			{#if plan.status !== 'active' && plan.status !== 'done' && !isTestPlan(plan)}
 				<Button variant="primary" onclick={activate}>{m.plan_activate()}</Button>
 			{/if}
 		{/snippet}
@@ -159,6 +160,8 @@
 								compact={!wide.current}
 								canSwap={plan.status !== 'archived'}
 								onswapped={swapped}
+								weekSessions={plan.sessions}
+								sessionId={s.id}
 							/>
 						</li>
 					{/each}
@@ -179,6 +182,8 @@
 <Toast bind:message={toast} />
 
 <DeletePlanSheet bind:open={deleteOpen} {plan} ondeleted={deleted} />
+
+<ReplacePlanSheet {activation} />
 
 <style>
 	.assistant {

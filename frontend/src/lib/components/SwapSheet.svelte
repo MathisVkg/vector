@@ -1,11 +1,12 @@
 <script lang="ts">
+	import { errorMessage } from '../api/errors.js';
 	// Swap an item for one of its other candidates (existing swap API), in a Sheet.
 	import { ArrowUp, ArrowDown } from '@lucide/svelte';
-	import { ApiError, api } from '../api/client.js';
-	import type { PlanItemRead, PlanRead } from '../api/types.js';
+	import { api } from '../api/client.js';
+	import type { PlanItemRead, PlanRead, PlanSessionRead } from '../api/types.js';
 	import { label } from '../i18n.js';
 	import { m } from '../paraglide/messages.js';
-	import { swapOptions } from '../plans/view.js';
+	import { swapOptions, usedInWeek } from '../plans/view.js';
 	import Button from './ui/Button.svelte';
 	import Sheet from './ui/Sheet.svelte';
 
@@ -13,13 +14,26 @@
 		open = $bindable(false),
 		planId,
 		item,
-		onswapped
+		onswapped,
+		weekSessions = [],
+		sessionId = null
 	}: {
 		open?: boolean;
 		planId: number;
 		item: PlanItemRead;
 		onswapped?: (plan: PlanRead) => void;
+		weekSessions?: PlanSessionRead[];
+		sessionId?: number | null;
 	} = $props();
+
+	// TASK-017: an exercise already in the week may be chosen; its option says where.
+	function usedText(exerciseId: string): string | null {
+		const used = usedInWeek(exerciseId, weekSessions, sessionId, item.slot_id);
+		if (used.here) return m.swap_used_here();
+		if (used.days.length)
+			return m.swap_used_on({ days: used.days.map((d) => label('weekday', d)).join(', ') });
+		return null;
+	}
 
 	let busy = $state(false);
 	let error = $state<string | null>(null);
@@ -33,7 +47,7 @@
 			open = false;
 			onswapped?.(plan);
 		} catch (err) {
-			error = err instanceof ApiError ? (err.detail ?? err.message) : String(err);
+			error = errorMessage(err);
 		} finally {
 			busy = false;
 		}
@@ -51,6 +65,9 @@
 				<div class="text">
 					<strong>{opt.name}</strong>
 					<span class="muted small">{m.plan_score({ score: opt.score.toFixed(2) })}</span>
+					{#if usedText(opt.exerciseId)}
+						<span class="used small">{usedText(opt.exerciseId)}</span>
+					{/if}
 					<div class="why">
 						{#each opt.why as w (w.part)}
 							<span class="part" class:up={w.better}>
@@ -92,6 +109,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 2px;
+	}
+
+	.used {
+		color: var(--warning, var(--muted));
 	}
 
 	.why {

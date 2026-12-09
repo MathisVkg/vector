@@ -64,8 +64,8 @@ class Settings(BaseSettings):
     LLM_API_KEY: SecretStr = SecretStr("")
     # Total time for one feature call, including the wait for the one-at-a-time slot.
     LLM_TIMEOUT_S: float = Field(30.0, gt=0, le=600)
-    # Planner calls (strategy and block outline): may use a bigger model than the
-    # explanations (default: LLM_MODEL) and get more time.
+    # The block outline call (a block's week titles and notes): may use a bigger model than the
+    # explanations and the goal suggestion (default: LLM_MODEL) and get more time.
     LLM_PLANNER_MODEL: str = ""
     LLM_PLANNER_TIMEOUT_S: float = Field(600.0, gt=0, le=3600)
     # Send limitation details (health data) to the model. Off: only "a joint you protect".

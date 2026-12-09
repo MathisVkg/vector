@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { errorMessage } from '../../api/errors.js';
 	// The Plan sheet (TASK-014): one form for a week or a 4-week block. What the form shows is
 	// what gets planned: the goal's profile + these fields (no review card). "Suggest" fills
 	// fields from the goal text; each suggested field shows a chip with its quote. Notes from
@@ -215,13 +216,12 @@
 	let error = $state<string | null>(null);
 
 	function explain(err: unknown): string {
-		if (!(err instanceof ApiError)) return String(err);
-		const d = err.detail ?? '';
+		const d = err instanceof ApiError ? (err.detail ?? '') : '';
 		if (d.includes('JOB_RUNNING')) return m.block_job_running();
 		if (d.includes('PLAN_REJECTED')) {
 			return d.includes('time_budget') ? m.plan_rejected_time() : m.plan_rejected_volume();
 		}
-		return d || err.message;
+		return errorMessage(err); // TASK-017: never the raw code
 	}
 
 	async function submit(event: SubmitEvent) {
