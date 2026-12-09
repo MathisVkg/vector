@@ -26,7 +26,7 @@ import uuid
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, WithJsonSchema, create_model
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema, create_model
 
 from app.config import get_settings
 from app.llm_gateway import client
@@ -90,6 +90,10 @@ STRENGTH_WORDS = {
 }  # fmt: skip
 
 
+def _all_required(schema: dict[str, Any]) -> None:
+    schema["required"] = list(schema.get("properties", {}))
+
+
 @lru_cache
 def answer_model(goal_ids: tuple[str, ...], presets: tuple[str, ...]) -> type[BaseModel]:
     """The strict answer schema: the goal id and the extra focus are enums of the rules.
@@ -97,13 +101,17 @@ def answer_model(goal_ids: tuple[str, ...], presets: tuple[str, ...]) -> type[Ba
     TASK-018: the quotes and day lists carry `maxLength` / `maxItems` in the JSON schema only
     (the server's grammar stops a runaway string; on a CPU, 700 tokens of reasoning inside a
     quote took 2 minutes). The limits are those of the checks, so no accepted answer changes;
-    Pydantic doesn't enforce them, and a longer quote is still dropped by `check_answer`."""
+    Pydantic doesn't enforce them, and a longer quote is still dropped by `check_answer`.
+    Every property is also listed as `required` in the schema (values may still be null / []):
+    with optional fields, Ollama's grammar let the model skip them, and it never wrote the
+    session length or the extra focus. Pydantic keeps its defaults, so parsing is unchanged."""
     # the limit sits on the string itself (inside `anyOf`), where grammar converters read it
     short = Annotated[str, WithJsonSchema({"type": "string", "maxLength": EVIDENCE_MAX})]
     quote = (short | None, Field(default=None, description="Exact words from the text."))
     days = (list[Weekday], Field(default=[], json_schema_extra={"maxItems": 7}))
     return create_model(
         "GoalSuggestion",
+        __config__=ConfigDict(json_schema_extra=_all_required),
         goal_id=(Literal[goal_ids], ...),  # type: ignore[valid-type]
         goal_quote=(
             str,
