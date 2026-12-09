@@ -24,15 +24,15 @@ import json
 import re
 import uuid
 from functools import lru_cache
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, WithJsonSchema, create_model
 
 from app.config import get_settings
 from app.llm_gateway import client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, check_days
-from app.planner.strategy import normalize, quote_ok
+from app.planner.strategy import EVIDENCE_MAX, normalize, quote_ok
 from app.plans.schema import WEEKDAYS
 from app.rules.models import RuleSet
 
@@ -92,19 +92,33 @@ STRENGTH_WORDS = {
 
 @lru_cache
 def answer_model(goal_ids: tuple[str, ...], presets: tuple[str, ...]) -> type[BaseModel]:
-    """The strict answer schema: the goal id and the extra focus are enums of the rules."""
-    quote = (str | None, Field(default=None, description="Exact words from the text."))
+    """The strict answer schema: the goal id and the extra focus are enums of the rules.
+
+    TASK-018: the quotes and day lists carry `maxLength` / `maxItems` in the JSON schema only
+    (the server's grammar stops a runaway string; on a CPU, 700 tokens of reasoning inside a
+    quote took 2 minutes). The limits are those of the checks, so no accepted answer changes;
+    Pydantic doesn't enforce them, and a longer quote is still dropped by `check_answer`."""
+    # the limit sits on the string itself (inside `anyOf`), where grammar converters read it
+    short = Annotated[str, WithJsonSchema({"type": "string", "maxLength": EVIDENCE_MAX})]
+    quote = (short | None, Field(default=None, description="Exact words from the text."))
+    days = (list[Weekday], Field(default=[], json_schema_extra={"maxItems": 7}))
     return create_model(
         "GoalSuggestion",
         goal_id=(Literal[goal_ids], ...),  # type: ignore[valid-type]
-        goal_quote=(str, Field(description="Exact words from the text.")),
-        other_sport_days=(list[Weekday], []),
+        goal_quote=(
+            str,
+            Field(
+                description="Exact words from the text.",
+                json_schema_extra={"maxLength": GOAL_QUOTE_MAX},
+            ),
+        ),  # fmt: skip
+        other_sport_days=days,
         other_sport_days_quote=quote,
         sessions_per_week=(int | None, None),
         sessions_per_week_quote=quote,
         max_session_min=(int | None, None),
         max_session_min_quote=quote,
-        training_days=(list[Weekday], []),
+        training_days=days,
         training_days_quote=quote,
         extra_focus=(Literal[presets] | None, None),  # type: ignore[valid-type]
         extra_focus_quote=quote,
