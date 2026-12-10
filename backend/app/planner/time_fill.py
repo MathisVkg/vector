@@ -13,7 +13,7 @@ stall). Changed and added items carry the `time_fill` reason code.
 from app.planner.base import PlanContext
 from app.planner.rule_planner import _dedupe, _Pick, _Run, held_sets
 from app.plans.schema import PlanDraft, PlanItem, Reason
-from app.rules.models import Role, Slot
+from app.rules.models import Match, Role, Slot
 from app.validator.rules_math import (
     dose_for,
     session_seconds,
@@ -55,6 +55,7 @@ class TimeFill:
     def fill(self, draft: PlanDraft) -> PlanDraft:
         for idx in range(len(draft.sessions)):
             if self._seconds(draft, idx) >= self.tf.below * self.budget:
+                draft = self._fill_goal_items(draft, idx)
                 continue
             for role in self.tf.set_roles:
                 draft = self._fill_sets(draft, idx, role.value)
@@ -67,7 +68,21 @@ class TimeFill:
                 draft, added = self._add_item(draft, idx)
                 if not added:
                     break
+            draft = self._fill_goal_items(draft, idx)
         return refresh_estimates(draft, self.ctx, self.run)
+
+    def _fill_goal_items(self, draft: PlanDraft, idx: int) -> PlanDraft:
+        """0.5.0: the goal's own items ("when time allows", e.g. wrist work) while the session
+        is below `target` (not only below `below`) and under the item cap."""
+        while (
+            self._goal_items()
+            and self._seconds(draft, idx) < self.tf.target * self.budget
+            and len(draft.sessions[idx].items) < self.cap
+        ):
+            draft, added = self._add_item(draft, idx, self._goal_items())
+            if not added:
+                break
+        return draft
 
     # --- helpers --------------------------------------------------------------------------
 
@@ -109,7 +124,7 @@ class TimeFill:
                     continue
                 if held_sets(it):
                     continue  # 0.4.1: kept at maintenance on purpose
-                dose = dose_for(self.run.rctx, it.dosing_profile)
+                dose = dose_for(self.run.rctx, it.dosing_profile, it.slot_pattern)
                 if dose is None or it.sets + 1 > sets_range(dose, it.role, self.run.modifier).max:
                     continue
                 items = list(draft.sessions[idx].items)
@@ -124,21 +139,25 @@ class TimeFill:
 
     # --- 2. a new accessory -----------------------------------------------------------------
 
-    def _add_item(self, draft: PlanDraft, idx: int) -> tuple[PlanDraft, bool]:
+    def _add_item(self, draft: PlanDraft, idx: int, options=None) -> tuple[PlanDraft, bool]:
         session = draft.sessions[idx]
         items = list(session.items)
         have = {it.pattern for it in items if it.role != "finisher"}
         taken = {it.slot_id for s in draft.sessions for it in s.items}
-        for option in self.tf.new_items:
+        here = {it.exercise_id for it in items}
+        if options is None:
+            options = [*self._goal_items(), *self.tf.new_items]
+        for option in options:
             pattern = option.pattern.value
-            if pattern in have:
+            ids = set(getattr(option, "ids", ()))
+            if pattern in have or (ids and ids & here):
                 continue
             n = 1
             while f"{session.template}F{n}" in taken:
                 n += 1
             slot = Slot(id=f"{session.template}F{n}", pattern=option.pattern, role=Role.accessory,
                         dosing=option.dosing)  # fmt: skip
-            item = self._new_item(slot, session.template, len(items))
+            item = self._new_item(slot, session.template, len(items), ids)
             if item is None:
                 continue
             fin = [i for i, it in enumerate(items) if it.role == "finisher"]
@@ -150,19 +169,42 @@ class TimeFill:
             self.run.used.pop(item.exercise_id, None)
         return draft, False
 
-    def _new_item(self, slot: Slot, template: str, order: int) -> PlanItem | None:
+    def _goal_items(self) -> list:
+        """0.5.0: the goal's own time-fill items (goals.yaml `fill_items`), tried first."""
+        st = self.ctx.strategy
+        goal = self.ctx.rules.goals.get(getattr(st, "goal_id", None)) if st else None
+        return list(goal.fill_items) if goal is not None else []
+
+    def _new_item(
+        self, slot: Slot, template: str, order: int, ids: set[str] | None = None
+    ) -> PlanItem | None:
         """Chosen and dosed like a template slot (§10 filters, the strategy's filters, the
-        climbing / running day rules, progression from the logs)."""
+        climbing / running day rules, progression from the logs). 0.5.0 `ids`: only these
+        exercises (a goal's fill item), never a grip-heavy one the day before a climbing day."""
         run = self.run
         warnings = len(run.warnings)
-        if dose_for(run.rctx, slot.dosing) is None:
+        if dose_for(run.rctx, slot.dosing, slot.pattern.value) is None:
             return None
+        if ids and run.layout is not None:
+            run.layout.restrict[slot.id] = [("goal.fill_items", Match(ids=tuple(sorted(ids))))]
         pick = _Pick(template=template, slot=slot, slot_index=order)
         ok = run._fill(pick)
         del run.warnings[warnings:]  # a fill that finds nothing is not a plan warning
         if not ok or pick.item is None:
             return None
         it = pick.item
+        grip = self.ctx.rules.recovery.climbing_day.grip_heavy
+        ex = self.ctx.catalogue.get(it.exercise_id)
+        if ids and (
+            it.exercise_id not in ids
+            or (
+                grip is not None
+                and template in run.before_climb
+                and set(ex.muscles.primary) & set(grip.primary_muscles)
+            )
+        ):
+            run.used.pop(it.exercise_id, None)
+            return None
         if it.sets < self.tf.new_item_min_sets:
             if run.modifier is not None:  # a lighter week: no new item rather than one set
                 run.used.pop(it.exercise_id, None)

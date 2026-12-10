@@ -130,6 +130,7 @@ class GoalRead(BaseModel):
     required_patterns: list[str]
     other_sport: dict[str, Any]
     extra_focus_allowed: bool  # an extra focus fits next to the goal's own presets
+    min_session_min: int | None = None  # 0.5.0: shortest session the goal can plan
 
 
 class GoalsRead(BaseModel):
@@ -293,6 +294,7 @@ async def list_goals(user: CurrentUser, session: Session) -> GoalsRead:
                 required_patterns=[p.value for p in g.required_patterns],
                 other_sport=g.other_sport.model_dump(mode="json"),
                 extra_focus_allowed=len(g.presets) < cap,
+                min_session_min=g.min_session_min,
             )  # fmt: skip
             for g in rules.goals.goals
         ],

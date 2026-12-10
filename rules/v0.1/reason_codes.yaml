@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.4.2
+version: 0.5.0
 
 codes:
   - code: fits_equipment
@@ -144,3 +144,16 @@ codes:
     key: reason.goal_finisher
     meaning: the finisher is one of the goal's own finishers (hangs, core holds), not plyometrics
     sentence: A finisher chosen for your goal.
+  # --- 0.5.0: new goals, dosing variants and sport days (TASK-019) ---
+  - code: harder_variant
+    key: reason.harder_variant
+    meaning: strength dosing - the weights are light for the rep range, so the next harder rung of the exercise's ladder was planned
+    sentence: A harder variant, because your weights are light for strength work.
+  - code: light_load_tempo
+    key: reason.light_load_tempo
+    meaning: strength dosing - light weights and no harder variant, so a slower lowering and a pause (tempo note)
+    sentence: Lower slowly and pause, so your weights stay a challenge.
+  - code: sport_day
+    key: reason.sport_day
+    meaning: the day before an other-sport day (team or racket sports) - no jumps, lighter legs
+    sentence: Kept easier on your legs before your sport day.

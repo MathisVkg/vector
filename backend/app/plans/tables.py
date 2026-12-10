@@ -107,6 +107,8 @@ class PlanItemRow(Base):
     reasons: Mapped[list[Any]] = mapped_column(JsonType)
     candidates: Mapped[list[Any]] = mapped_column(JsonType)  # top 3 ids with scores
     progression: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)  # §8
+    # 0.5.0 (TASK-019): the dosing's tempo note {eccentric, pause}; null on older plans
+    tempo: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
     # Accepted LLM "Why this one" text (TASK-009); cleared when the exercise is swapped.
     explanation: Mapped[str | None] = mapped_column(Text, default=None)
     explanation_model: Mapped[str | None] = mapped_column(String(200), default=None)

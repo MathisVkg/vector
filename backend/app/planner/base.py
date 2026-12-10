@@ -119,6 +119,8 @@ class PlanContext:
     strategy: Any = None
     running_days: frozenset[date] = frozenset()
     week_focus: "WeekFocus | None" = None
+    # 0.5.0: other-sport days of a team / racket goal (recovery.yaml sport_days)
+    sport_days: frozenset[date] = frozenset()
 
 
 @dataclass(frozen=True)

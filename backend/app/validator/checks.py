@@ -25,6 +25,7 @@ from app.validator.rules_math import (
     rir_range,
     session_seconds,
     sets_range,
+    strategy_variants,
     trims_of,
     volume_maximum,
     weekly_volume,
@@ -66,6 +67,9 @@ def context_for(plan: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> RuleCo
         emphasis=tuple((i.strategy or {}).get("emphasis", []))
         if plan.planner == "strategist"
         else (),
+        dosing_variants=strategy_variants(rules, i.strategy)
+        if plan.planner == "strategist"
+        else (),
     )
 
 
@@ -100,7 +104,7 @@ def check_exercises(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                         f"pattern {it.pattern!r} can't fill a {it.slot_pattern!r} slot",
                     )
                 )
-            dose = dose_for(ctx, it.dosing_profile) if it.dosing_profile else None
+            dose = dose_for(ctx, it.dosing_profile, it.slot_pattern) if it.dosing_profile else None
             why = exclusion(ex, it.pattern, ctx, dose)
             if why == "measure":
                 out.append(
@@ -389,7 +393,7 @@ def check_dose(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 if total not in fin.duration:
                     v(f"finisher {total} s outside {fin.duration.min}-{fin.duration.max} s")
                 continue
-            dose = dose_for(ctx, it.dosing_profile) if it.dosing_profile else None
+            dose = dose_for(ctx, it.dosing_profile, it.slot_pattern) if it.dosing_profile else None
             if dose is None:
                 v(f"no dose for profile {it.dosing_profile!r}")
                 continue

@@ -1,0 +1,191 @@
+# exercises/isolation.yaml – exercise catalogue, pattern `isolation`
+# Curation round 04 (TASK-019, docs/catalogue-curation-04.md); see catalogue/README.md.
+# Single-joint accessories: biceps, triceps, side delts and forearms. Used only by the presets
+# and goals that ask for them (arms_and_delts, wrist work for racket sports and climbing), never
+# by the A / B / C templates. No bodyweight option without equipment: the pattern has a fallback
+# chain in rules selection.yaml (isolation -> shoulder).
+
+version: 0.1.0
+pattern: isolation
+exercises:
+
+- id: dumbbell_biceps_curl
+  name: Dumbbell biceps curl
+  pattern: isolation
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell]]
+  muscles:
+    primary: [biceps]
+    secondary: [forearms]
+  joint_stress:
+    elbow: 1
+  substitutes: [hammer_curl]
+  instructions:
+  - Stand tall with a dumbbell in each hand, arms straight, palms facing forward.
+  - Bend the elbows and curl the weights up to your shoulders without moving the upper arms.
+  - Lower slowly to straight arms. Don't swing the body.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+
+- id: hammer_curl
+  name: Hammer curl
+  pattern: isolation
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell]]
+  muscles:
+    primary: [biceps]
+    secondary: [forearms]
+  joint_stress:
+    elbow: 1
+  substitutes: [dumbbell_biceps_curl]
+  instructions:
+  - Stand tall with a dumbbell in each hand, palms facing your body.
+  - Curl the weights up with the palms still facing each other, upper arms still.
+  - Lower slowly to straight arms.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Forearms kept secondary (brachioradialis), so it is not a grip-heavy item before
+    a climbing day.
+
+- id: dumbbell_overhead_triceps_extension
+  name: Overhead dumbbell triceps extension
+  pattern: isolation
+  difficulty: 2
+  unilateral: false
+  measure: reps
+  load: dumbbell_single
+  equipment: [[dumbbell]]
+  muscles:
+    primary: [triceps]
+  joint_stress:
+    elbow: 2
+    shoulder: 1
+  substitutes: [dumbbell_floor_skull_crusher]
+  instructions:
+  - Stand or sit tall and hold one dumbbell overhead with both hands under the top plates.
+  - Keep the upper arms close to your head and lower the weight behind it by bending the elbows.
+  - Straighten the arms to lift it back up. Keep the ribs down; don't arch the back.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Check that the plates are tight before holding the handle overhead.
+
+- id: dumbbell_floor_skull_crusher
+  name: Floor skull crusher
+  pattern: isolation
+  difficulty: 2
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell]]
+  muscles:
+    primary: [triceps]
+  joint_stress:
+    elbow: 2
+  substitutes: [dumbbell_overhead_triceps_extension]
+  instructions:
+  - Lie on your back on the floor, a dumbbell in each hand, arms straight above your chest.
+  - Bend only the elbows and lower the weights beside your head.
+  - Straighten the arms to lift them back. The floor stops the shoulders from over-stretching.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: The lying extension on the floor instead of a bench (no bench in the owner's setup).
+
+- id: dumbbell_lateral_raise
+  name: Dumbbell lateral raise
+  pattern: isolation
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell]]
+  muscles:
+    primary: [side_delts]
+    secondary: [upper_back]
+  joint_stress:
+    shoulder: 1
+  instructions:
+  - Stand tall with light dumbbells at your sides, a slight bend in the elbows.
+  - Raise the arms out to the sides up to shoulder height, leading with the elbows.
+  - Lower slowly. Use a weight you can lift without shrugging or swinging.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+
+- id: dumbbell_wrist_curl
+  name: Dumbbell wrist curl
+  pattern: isolation
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell], [support]]
+  support: low
+  muscles:
+    primary: [forearms]
+  joint_stress:
+    wrist: 1
+  substitutes: [dumbbell_reverse_wrist_curl]
+  instructions:
+  - Sit on a chair, forearms on your thighs, palms up, hands with light dumbbells past the knees.
+  - Let the weights roll down to your fingers, then curl the wrists up as far as they go.
+  - Lower slowly. Keep the forearms on your thighs.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Forearm flexors (grip). A grip-heavy item (forearms primary), so never the day
+    before a climbing day.
+
+- id: dumbbell_reverse_wrist_curl
+  name: Reverse wrist curl
+  pattern: isolation
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  load: dumbbell_pair
+  equipment: [[dumbbell], [support]]
+  support: low
+  muscles:
+    primary: [forearms]
+  joint_stress:
+    wrist: 1
+  substitutes: [dumbbell_wrist_curl]
+  instructions:
+  - Sit on a chair, forearms on your thighs, palms down, light dumbbells in your hands past the knees.
+  - Lift the backs of the hands up as far as they go, then lower slowly.
+  - Use a light weight; the wrist extensors are small muscles.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: The forearm-extensor accessory of rules §3.3 (climbing) and the racket goal.
+    Forearms primary, so the §7 grip rule keeps it off the day before a climbing day.

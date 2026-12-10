@@ -31,8 +31,14 @@
 #                            never shown as a focus, not counted in max_presets
 #   two_session_rules      – 0.4.1: goal rules at 2 sessions a week (default: the file's
 #                            `two_session_rules`)
+#   dosing_variant         – 0.5.0: dosing.yaml `variants` entry (strength / hypertrophy /
+#                            conditioning); none = the mode's §5 dosing
+#   fill_items             – 0.5.0: extra time-fill items tried first (§4.2), e.g. wrist work
+#                            "when time allows"; `ids` limits the exercises
+#   min_session_min        – 0.5.0: shortest session the goal can plan (sweep exception; the
+#                            form offers no shorter one for this goal)
 
-version: 0.4.2
+version: 0.5.0
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -104,6 +110,9 @@ goals:
     finisher: auto
     # 0.4.2: hang and core-hold intervals instead of plyometrics
     finishers: [hollow_body_hold, rkc_plank, plank, dead_hang]
+    # 0.5.0: the forearm-extensor accessory (§3.3) when time allows
+    fill_items:
+      - { pattern: isolation, dosing: accessory, ids: [dumbbell_reverse_wrist_curl] }
     # 0.4.1: a grip item every week (pull-up bar), legs at maintenance (more room for pulling,
     # shoulders and core)
     rules: [climbing_grip, legs_maintenance]
@@ -132,6 +141,9 @@ goals:
       - { id: dumbbell_hip_thrust, level: normal }
     finisher: auto
     other_sport: { type: climbing, ask_days: true, required: false }
+    # 0.5.0: the forearm-extensor accessory (§3.3) when time allows
+    fill_items:
+      - { pattern: isolation, dosing: accessory, ids: [dumbbell_reverse_wrist_curl] }
     block:
       - { volume_level: normal }
       - { volume_level: normal }
@@ -187,6 +199,183 @@ goals:
       - { id: scapular_pull_up, level: normal }
       - { id: prone_y_t_w, level: normal }
     finisher: auto
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  # --- 0.5.0 (TASK-019): six more goals --------------------------------------------------------
+  - id: get_stronger
+    label_key: goal.get_stronger.label
+    description_key: goal.get_stronger.description
+    model_hint: "Getting stronger (more strength, heavier or harder exercises, fewer reps)."
+    group: general
+    mode: general_fitness
+    presets: []
+    dosing_variant: strength
+    required_patterns: [squat, hinge, h_push, h_pull, v_pull]
+    favoured:
+      - { id: bulgarian_split_squat, level: strong }
+      - { id: single_leg_rdl, level: strong }
+      - { id: pull_up, level: strong, ladder: true }
+      - { id: chin_up, level: strong }
+      - { id: archer_push_up, level: strong, ladder: true }
+      - { id: deficit_push_up, level: strong }
+      - { id: one_arm_dumbbell_row, level: strong }
+      - { id: pistol_squat, level: strong, ladder: true }
+      - { id: goblet_squat, level: normal }
+      - { id: dumbbell_floor_press, level: normal }
+    finisher: never
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: build_muscle
+    label_key: goal.build_muscle.label
+    description_key: goal.build_muscle.description
+    model_hint: "Building muscle: bigger muscles, arms, chest or shoulders, more size."
+    group: general
+    mode: general_fitness
+    presets: [arms_and_delts]
+    dosing_variant: hypertrophy
+    required_patterns: [squat, hinge, h_push, h_pull, v_pull]
+    favoured:
+      - { id: dumbbell_bench_press, level: strong }
+      - { id: dumbbell_floor_press, level: strong }
+      - { id: one_arm_dumbbell_row, level: strong }
+      - { id: bulgarian_split_squat, level: strong }
+      - { id: dumbbell_romanian_deadlift, level: strong }
+      - { id: chin_up, level: strong }
+      - { id: dumbbell_biceps_curl, level: normal }
+      - { id: hammer_curl, level: normal }
+      - { id: dumbbell_overhead_triceps_extension, level: normal }
+      - { id: dumbbell_floor_skull_crusher, level: normal }
+      - { id: dumbbell_lateral_raise, level: normal }
+      - { id: rear_delt_fly, level: normal }
+    excluded: { groups: [plyometric] }
+    finisher: never
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: get_fitter
+    label_key: goal.get_fitter.label
+    description_key: goal.get_fitter.description
+    model_hint: "Getting fitter or losing weight / fat: cardio, conditioning, burning energy, getting in shape."
+    group: general
+    mode: general_fitness
+    presets: [conditioning]
+    dosing_variant: conditioning
+    required_patterns: [squat, hinge, h_push, h_pull]
+    favoured:
+      - { id: dumbbell_thruster, level: strong }
+      - { id: goblet_squat, level: strong }
+      - { id: kettlebell_swing, level: strong }
+      - { id: renegade_row, level: strong }
+      - { id: push_up, level: strong }
+      - { id: reverse_lunge, level: strong }
+      - { id: dumbbell_reverse_lunge, level: strong }
+      - { id: burpee, level: normal }
+      - { id: mountain_climber, level: normal }
+      - { id: bear_crawl, level: normal }
+      - { id: dumbbell_complex, level: normal }
+    finisher: always
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: alongside_team_sports
+    label_key: goal.alongside_team_sports.label
+    description_key: goal.alongside_team_sports.description
+    model_hint: "Strength training next to a team sport (football / soccer, basketball, handball, hockey, rugby, volleyball): legs, change of direction, injury prevention."
+    group: sport
+    mode: general_fitness
+    presets: [lateral_power, single_leg_priority]
+    required_patterns: [lunge, hinge, core_rot]
+    favoured:
+      - { id: copenhagen_plank, level: strong }
+      - { id: single_leg_rdl, level: strong }
+      - { id: bulgarian_split_squat, level: strong }
+      - { id: lateral_lunge, level: strong }
+      - { id: dumbbell_hip_thrust, level: strong }
+      - { id: single_leg_calf_raise, level: strong }
+      - { id: lateral_bound, level: normal }
+      - { id: side_plank, level: normal }
+    finisher: never
+    other_sport: { type: team_sport, ask_days: true, required: false }
+    # upper body at maintenance (minimum sets, held); the day before a sport day: no jumps and
+    # lower-body mains at their minimum (recovery.yaml sport_days)
+    rules: [upper_body_maintenance]
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: alongside_racket_sports
+    label_key: goal.alongside_racket_sports.label
+    description_key: goal.alongside_racket_sports.description
+    model_hint: "Strength training next to a racket sport (tennis, padel, badminton, squash, table tennis): shoulder health, rotation, legs."
+    group: sport
+    mode: general_fitness
+    # shoulder_health first: its shoulder slots exist when rotation_core restricts two of them
+    presets: [shoulder_health, rotation_core]
+    required_patterns: [h_pull, lunge, core_rot]
+    favoured:
+      - { id: reverse_fly_external_rotation, level: strong }
+      - { id: cuban_press, level: strong }
+      - { id: prone_y_t_w, level: strong }
+      - { id: dumbbell_wood_chop, level: strong }
+      - { id: lateral_lunge, level: strong }
+      - { id: split_squat, level: strong }
+      - { id: side_lying_external_rotation, level: normal }
+      - { id: dumbbell_reverse_wrist_curl, level: normal }
+      - { id: dumbbell_wrist_curl, level: normal }
+      - { id: bodyweight_single_leg_rdl, level: normal }
+    finisher: never
+    other_sport: { type: racket_sport, ask_days: true, required: false }
+    # at most one overhead-press main a week; the day before a sport day: no jumps
+    rules: [overhead_main_limit]
+    # wrist and forearm work when time allows
+    fill_items:
+      - { pattern: isolation, dosing: accessory,
+          ids: [dumbbell_reverse_wrist_curl, dumbbell_wrist_curl] }
+    block:
+      - { volume_level: normal }
+      - { volume_level: normal }
+      - { volume_level: high }
+      - { volume_level: low }
+
+  - id: preparing_for_skiing
+    label_key: goal.preparing_for_skiing.label
+    description_key: goal.preparing_for_skiing.description
+    model_hint: "Getting ready for the ski or snowboard season: leg endurance, knee stability, side-to-side legs."
+    group: sport
+    mode: general_fitness
+    presets: [leg_endurance, single_leg_priority]
+    required_patterns: [squat, lunge, hinge, core_rot]
+    favoured:
+      - { id: wall_sit, level: strong }
+      - { id: goblet_squat, level: strong }
+      - { id: bulgarian_split_squat, level: strong }
+      - { id: cossack_squat, level: strong }
+      - { id: lateral_lunge, level: strong }
+      - { id: dumbbell_step_up, level: strong }
+      - { id: single_leg_rdl, level: strong }
+      - { id: side_plank, level: normal }
+    finisher: auto
+    # leg intervals (seconds-measured, not already in the session)
+    finishers: [high_knees, jumping_jack, wall_sit, mountain_climber]
+    rules: [upper_body_maintenance]
+    # sweep exception: 30-min sessions can't hold the 3-s tempo leg sets (form: 45+)
+    min_session_min: 45
     block:
       - { volume_level: normal }
       - { volume_level: normal }

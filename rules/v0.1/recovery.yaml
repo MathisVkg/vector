@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §7
 # Minimum rest days per weekly layout are in templates.yaml (§3.2).
 
-version: 0.4.2
+version: 0.5.0
 
 spacing:
   no_consecutive_full_body_days: true          # §7 [HARD]
@@ -49,8 +49,26 @@ running_day:
   sport: running
   days_before: 1
   single_leg_main_patterns: [squat, lunge, hinge]
-  plyo_exercises: [jump_squat, tuck_jump, split_jump, box_jump, star_jump, plyo_push_up]
+  # 0.5.0: the lateral bound counts too (lateral_power's jump; the running goal already limited
+  # it with the plyometric group)
+  plyo_exercises: [jump_squat, tuck_jump, split_jump, box_jump, star_jump, plyo_push_up,
+                   lateral_bound]
   reason_code: emphasis_swap
+
+# 0.5.0 (TASK-019) – other-sport days of the team and racket goals (asked on the form): the day
+# before, no plyometric item (the running_day list; hard – the slot takes another exercise or is
+# left out) and, for team sports, lower-body mains at the minimum of their set range ("no heavy
+# legs"; reason maintenance_sets, not raised by the time fill or the high week).
+sport_days:
+  - sport: team_sport
+    days_before: 1
+    no_plyometrics: true
+    lower_body_main_sets: minimum
+    reason_code: sport_day
+  - sport: racket_sport
+    days_before: 1
+    no_plyometrics: true
+    reason_code: sport_day
 
 # §7 – pain flag on an exercise in the last session
 pain_flag:

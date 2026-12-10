@@ -196,11 +196,14 @@ async def call[T: BaseModel](
     model: str | None = None,
     timeout: float | None = None,
     max_tokens: int | None = None,
+    warmup: bool = False,
 ) -> CallResult[T]:
     """One feature call. `system` is the rendered prompt, `user` the facts or the user's text,
     `log_input` what is stored in `llm_calls`. `check` returns a rejection reason or None.
     `max_tokens` (default `LLM_MAX_TOKENS`) is always sent; an answer cut at the limit
-    (finish_reason "length") is retried once, then the caller falls back."""
+    (finish_reason "length") is retried once, then the caller falls back.
+    TASK-019 `warmup`: a background call that only loads the model: logged as
+    `<feature>_warmup` (no user), it leaves the last-call status and the re-probe alone."""
     global _last_latency_ms, _last_call
     settings = get_settings()
     # The planner may use a bigger model and a longer timeout (TASK-011).
@@ -280,8 +283,8 @@ async def call[T: BaseModel](
     )  # fmt: skip
     await _log(
         LlmCall(
-            user_id=user_id,
-            feature=feature,
+            user_id=None if warmup else user_id,
+            feature=f"{feature}_warmup" if warmup else feature,
             model=model,
             prompt_version=prompt.version,
             input=log_input,
@@ -294,6 +297,10 @@ async def call[T: BaseModel](
     )
     if not schema_ok:
         value = None
+    if warmup:
+        return CallResult(
+            value=value, model=model, latency_ms=latency, error=error, truncated=truncated
+        )
     _last_call = LastCall(at=time.time(), feature=feature, ok=valid, latency_ms=latency)
     if lost:
         from app.llm_gateway import status  # here: status imports this module

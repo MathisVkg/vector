@@ -32,6 +32,8 @@ class Layout:
     keep: set[str] = field(default_factory=set)  # 0.4.1: slots of goal rules (never trimmed)
     # 0.4.1: added slots filled only when the week has no item of the match yet
     optional: dict[str, Match] = field(default_factory=dict)
+    # 0.5.0: slots of `optional` requirements ("when time allows"): never protected
+    soft: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
 
 
@@ -95,22 +97,26 @@ def strategy_layout(
     blocked: Iterable[int] = (),
     short: bool = False,
     every_session: Sequence[str] = (),
+    sport_blocked: Iterable[int] = (),
 ) -> Layout:
     """The week's templates after the preset changes. `order` is the template of every session
     in week order; `blocked` the session indexes next to a climbing day (no `v_pull` main is
     swapped into their template, §7). `short`: the short template variants (0.4.0).
-    `every_session`: patterns the goal needs in every session (goals.yaml, 0.4.0)."""
+    `every_session`: patterns the goal needs in every session (goals.yaml, 0.4.0).
+    `sport_blocked` (0.5.0): session indexes the day before an other-sport day with no jumps
+    (recovery.yaml sport_days): a `not_before_sport` add never goes there."""
     base = rules.templates.resolved(mode, short=short)
     names = list(dict.fromkeys(order))
     slots: dict[str, list[Slot]] = {n: list(base[n]) for n in names}
     lay = Layout(templates={})
     avoid = rules.recovery.climbing_day.avoid
     blocked_names = {order[i] for i in blocked if 0 <= i < len(order)}
+    no_jump_names = {order[i] for i in sport_blocked if 0 <= i < len(order)}
     occurrences = {n: sum(1 for o in order if o == n) for n in names}
     counter = {"n": 0}
 
     def add_slot(name: str, pattern: str, role: str, dosing: str, why: str,
-                 keep: bool = False) -> Slot:  # fmt: skip
+                 keep: bool = False, soft: bool = False) -> Slot:  # fmt: skip
         counter["n"] += 1
         sid = f"{name}E{counter['n']}"
         slot = Slot(id=sid, pattern=Pattern(pattern), role=Role(role), dosing=dosing)
@@ -120,6 +126,8 @@ def strategy_layout(
         lay.changed.add(sid)
         if keep:
             lay.keep.add(sid)
+        if soft:
+            lay.soft.add(sid)
         lay.notes.append(f"{why}: added {pattern} to session {name}")
         return slot
 
@@ -147,12 +155,14 @@ def strategy_layout(
     def restricted(slot_id: str) -> bool:
         return slot_id in lay.restrict
 
-    def add_target(add) -> str:
+    def add_target(add, among: Sequence[str] | None = None) -> str:
         """0.4.2: where a weekly add goes: the last template, or the one with the fewest slots
-        (the session with the most time left; ties: the later one)."""
+        (the session with the most time left; ties: the later one). 0.5.0: `among` limits the
+        templates (spread adds, sport days)."""
+        pool = list(among) if among else names
         if add.session == "fewest_items":
-            return min(reversed(names), key=lambda n: len(slots[n]))
-        return names[-1]
+            return min(reversed(pool), key=lambda n: len(slots[n]))
+        return pool[-1]
 
     for pname, preset in active_presets(rules, emphasis):
         # 0.3.1: preset slot changes (e.g. posterior_chain: C4 → hinge), before the requirements
@@ -195,6 +205,19 @@ def strategy_layout(
                             break
                 if done:
                     have += occurrences[n]
+        # 0.5.0: at most `max` sessions with a main of the pattern (later ones swapped)
+        for mx in preset.max_main_sessions:
+            have = 0
+            for n in names:
+                idx = [i for i, s in enumerate(slots[n])
+                       if s.role is Role.main and s.pattern == mx.pattern]  # fmt: skip
+                if not idx:
+                    continue
+                if have + occurrences[n] <= mx.max:
+                    have += occurrences[n]
+                    continue
+                for i in idx:
+                    replace(n, i, f"{pname}.{mx.id}", pattern=mx.swap_to)
         # every_session requirements
         for q in preset.every_session:
             key = f"{pname}.{q.id}"
@@ -203,6 +226,17 @@ def strategy_layout(
             for si, n in enumerate(names):
                 if not pick_level:
                     count = len(pattern_slots(n, patterns, q.role))
+                    if "restrict" in q.fix and q.restrict_patterns and q.add is not None:
+                        # 0.5.0: the session's own slot of `restrict_patterns` becomes the
+                        # pattern (rotation_core: the front core slot becomes rotation)
+                        convert = {p.value for p in q.restrict_patterns}
+                        for i in pattern_slots(n, convert, q.role):
+                            if count >= q.min:
+                                break
+                            if slots[n][i].role is not Role(q.add.role):
+                                continue
+                            replace(n, i, key, pattern=q.add.patterns[0])
+                            count += 1
                     if preset.internal:  # 0.4.1: the template's own slot serves the goal rule
                         lay.keep.update(
                             slots[n][i].id for i in pattern_slots(n, patterns, q.role)[: q.min]
@@ -214,8 +248,8 @@ def strategy_layout(
                                 if q.add.alternate
                                 else _add_pattern(q.add.patterns, slots[n])
                             )
-                            add_slot(n, pat, q.add.role,
-                                     q.add.dosing, key, keep=preset.internal)  # fmt: skip
+                            add_slot(n, pat, q.add.role, q.add.dosing, key,
+                                     keep=preset.internal, soft=q.optional)  # fmt: skip
                     continue
                 found = 0
                 if "restrict" in q.fix:
@@ -224,6 +258,10 @@ def strategy_layout(
                             break
                         sid = slots[n][i].id
                         if restricted(sid) and not preset.internal:  # goal rules stack (soft)
+                            # 0.5.0: a slot restricted by the same rule of another preset
+                            # serves both (single-leg work of leg_endurance and single_leg)
+                            if any(m == q.match for _k, m in lay.restrict[sid]):
+                                found += 1
                             continue
                         lay.restrict.setdefault(sid, []).append((key, q.match))
                         if preset.internal:
@@ -242,8 +280,13 @@ def strategy_layout(
                         lay.keep.add(s.id)
                         found += 1
                 while found < q.min and "add" in q.fix and q.add is not None:
-                    s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
-                                 q.add.dosing, key, keep=preset.internal)  # fmt: skip
+                    pat = (
+                        q.add.patterns[si % len(q.add.patterns)].value
+                        if q.add.alternate  # 0.5.0: lateral_power, a lunge / squat in turn
+                        else _add_pattern(q.add.patterns, slots[n])
+                    )
+                    s = add_slot(n, pat, q.add.role, q.add.dosing, key,
+                                 keep=preset.internal, soft=q.optional)  # fmt: skip
                     lay.restrict.setdefault(s.id, []).append((key, q.match))
                     found += 1
         # weekly requirements
@@ -283,12 +326,23 @@ def strategy_layout(
                             found += occurrences[n]
             backup = bool(q.restrict_patterns) and found >= q.min  # the restrict may not fit
             if (found < q.min or backup) and "add" in q.fix and q.add is not None:
-                n = add_target(q.add)
-                s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
-                             q.add.dosing, key, keep=preset.internal)  # fmt: skip
-                lay.restrict.setdefault(s.id, []).append((key, q.match))
-                if backup:
-                    lay.optional[s.id] = q.match
+                # 0.5.0: `min - found` slots, each in another session (wall sit twice a week);
+                # a plyometric add never the day before an other-sport day
+                need = 1 if backup else q.min - found
+                pool = [n for n in names if not (q.not_before_sport and n in no_jump_names)]
+                done: list[str] = []
+                for _ in range(need):
+                    free = [n for n in pool if n not in done] or pool
+                    if not free:
+                        break
+                    n = add_target(q.add, free)
+                    done.append(n)
+                    s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                                 q.add.dosing, key, keep=preset.internal,
+                                 soft=q.optional)  # fmt: skip
+                    lay.restrict.setdefault(s.id, []).append((key, q.match))
+                    if backup:
+                        lay.optional[s.id] = q.match
     # 0.4.0: the goal's patterns of every session (e.g. first pull-up: v_pull)
     for p in every_session:
         if p not in {x.value for x in Pattern} or p == "conditioning":
@@ -326,6 +380,20 @@ def blocked_sessions(rules: RuleSet, week_start: date, days, climbing_days) -> s
     return out
 
 
+def sport_blocked_sessions(rules: RuleSet, week_start: date, days, sport_days, sport) -> set[int]:
+    """0.5.0: session indexes the day(s) before an other-sport day whose rule has no jumps
+    (recovery.yaml sport_days)."""
+    rule = rules.recovery.sport_day(sport)
+    if rule is None or not rule.no_plyometrics or not sport_days:
+        return set()
+    out: set[int] = set()
+    for i, day in enumerate(days):
+        when = week_start + timedelta(days=WEEKDAYS.index(day))
+        if any(0 < (d - when).days <= rule.days_before for d in sport_days):
+            out.add(i)
+    return out
+
+
 def plan_layout(plan, rules: RuleSet, mode: GoalMode) -> Layout | None:
     """The layout a strategist plan was built from (None for other plans)."""
     st = plan.inputs.strategy
@@ -342,6 +410,10 @@ def plan_layout(plan, rules: RuleSet, mode: GoalMode) -> Layout | None:
                          plan.inputs.climbing_days),
         short=rules.session.is_short(plan.inputs.max_session_min),
         every_session=st.get("required_every_session", []),
+        sport_blocked=sport_blocked_sessions(
+            rules, plan.week_start, [s.weekday for s in sessions], plan.inputs.sport_days,
+            (st.get("external_activity") or {}).get("type"),
+        ),
     )  # fmt: skip
 
 
@@ -381,6 +453,8 @@ def unmet(
             if have < need:
                 out.append((pname, m.id))
         for q in preset.every_session:
+            if q.optional:
+                continue  # 0.5.0: when time allows, no warning
             ok = True
             prev: set[str] | None = None
             for s in sessions:
@@ -398,6 +472,8 @@ def unmet(
             if not ok:
                 out.append((pname, q.id))
         for q in preset.weekly:
+            if q.optional:
+                continue
             hits = sum(
                 1
                 for s in sessions

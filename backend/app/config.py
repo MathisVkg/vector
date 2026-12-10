@@ -15,7 +15,7 @@ def _default_dir(name: str) -> Path:
     return next((c for c in candidates if c.is_dir()), candidates[-1])
 
 
-DEFAULT_RULES_VERSION = "0.4.2"
+DEFAULT_RULES_VERSION = "0.5.0"
 
 
 def default_rules_dir() -> Path:
@@ -65,8 +65,11 @@ class Settings(BaseSettings):
     # Total time for one call, including the wait for the one-at-a-time slot. TASK-018: each
     # feature has its own (a CPU server is slow); LLM_TIMEOUT_S is for any other call.
     LLM_TIMEOUT_S: float = Field(30.0, gt=0, le=600)
-    LLM_SUGGEST_TIMEOUT_S: float = Field(90.0, gt=0, le=3600)  # goal suggestion
+    LLM_SUGGEST_TIMEOUT_S: float = Field(120.0, gt=0, le=3600)  # goal suggestion (TASK-019: 120)
     LLM_EXPLAIN_TIMEOUT_S: float = Field(60.0, gt=0, le=3600)  # "why this exercise"
+    # TASK-019: one background goal suggestion when the server is found (app start, server
+    # back), so the model is loaded before a person asks
+    LLM_WARMUP: bool = True
     # The block outline call (a block's week titles and notes): may use a bigger model than the
     # explanations and the goal suggestion (default: LLM_MODEL) and gets the most time.
     LLM_PLANNER_MODEL: str = ""

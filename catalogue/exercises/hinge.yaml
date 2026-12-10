@@ -295,6 +295,34 @@ exercises:
     url: https://github.com/yuhonas/free-exercise-db/blob/main/exercises/One-Arm_Kettlebell_Swings.json
   status: curated
 
+- id: towel_leg_curl
+  name: Towel leg curl
+  pattern: hinge
+  difficulty: 3
+  unilateral: false
+  measure: reps
+  load: bodyweight
+  muscles:
+    primary: [hamstrings]
+    secondary: [glutes]
+  joint_stress:
+    knee: 1
+    lower_back: 1
+  instructions:
+  - Lie on your back on a smooth floor, heels on a towel (or in socks), knees bent.
+  - Lift your hips into a bridge and keep them up.
+  - Slide the heels away until the legs are almost straight, then pull them back in. Lower the hips
+    at the end of the set.
+  source:
+    dataset: vector
+    source_id: null
+    license: project
+    url: null
+  status: curated
+  review_notes: Curation 04 (TASK-019) – hamstrings (knee flexion) without a machine; a hinge-pattern
+    accessory like the bridges. Needs a smooth floor (wood, tiles); on a carpet, use a plate or a
+    plastic bag under the heels. Hard on the hamstrings – start with a few slow reps.
+
 - id: barbell_romanian_deadlift
   name: Barbell Romanian deadlift
   pattern: hinge

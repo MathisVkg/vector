@@ -269,7 +269,8 @@ def strategy_request(options: GenerateOptions, strategy: PlanStrategy) -> Genera
 
 
 def with_strategy(ctx: PlanContext, strategy: PlanStrategy, week_focus=None) -> PlanContext:
-    """Attach the strategy: its external activity days become climbing / running days."""
+    """Attach the strategy: its external activity days become climbing / running / (0.5.0)
+    sport days."""
     act = strategy.external_activity
     dates: set[date] = set()
     for day in act.days:
@@ -282,7 +283,10 @@ def with_strategy(ctx: PlanContext, strategy: PlanStrategy, week_focus=None) -> 
         log = replace(log, climbing_days=frozenset(log.climbing_days | dates))
     elif act.type == "running" and dates:
         running = frozenset(dates)
-    return replace(ctx, strategy=strategy, log=log, running_days=running, week_focus=week_focus)
+    # 0.5.0: team / racket sport days (recovery.yaml sport_days)
+    sport = frozenset(dates) if act.type in ("team_sport", "racket_sport") else frozenset()
+    return replace(ctx, strategy=strategy, log=log, running_days=running, week_focus=week_focus,
+                   sport_days=sport)  # fmt: skip
 
 
 def emphasis_warnings(draft: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> PlanDraft:
@@ -514,7 +518,7 @@ def swap(
     if exercise_id == item.exercise_id:
         return draft
     ctx = context_for(draft, rules, catalogue)
-    dose = dose_for(ctx, item.dosing_profile) if item.dosing_profile else None
+    dose = dose_for(ctx, item.dosing_profile, item.slot_pattern) if item.dosing_profile else None
     candidate = exercise_id in {c.exercise_id for c in item.candidates}
     why = exclusion(ex, item.pattern, ctx, dose)
     if why is not None:

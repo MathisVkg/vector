@@ -151,7 +151,7 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
         it = sessions[si][k]
         if not it.dosing_profile or trims_of(it.reasons) or held_sets(it):
             return
-        dose = dose_for(run.rctx, it.dosing_profile)
+        dose = dose_for(run.rctx, it.dosing_profile, it.slot_pattern)
         if dose is None:
             return
         new_sets = min(it.sets + extra, sets_range(dose, it.role, run.modifier).max + over)
@@ -284,7 +284,7 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
                     continue  # 0.4.0: this balance counts other roles only
                 if not it.dosing_profile or trims_of(it.reasons):
                     continue
-                dose = dose_for(run.rctx, it.dosing_profile)
+                dose = dose_for(run.rctx, it.dosing_profile, it.slot_pattern)
                 if dose is None or it.sets + 1 > sets_range(dose, it.role, run.modifier).max:
                     continue
                 options.append((-1, add_rank[it.role], it.sets, si, it.order, it))
@@ -293,7 +293,7 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
                     continue
                 if it.role == "main" and it.pattern in b.denominator and it.dosing_profile:
                     # 0.4.0: last, a main loses one set (never below 2, one trim at most)
-                    dose = dose_for(run.rctx, it.dosing_profile)
+                    dose = dose_for(run.rctx, it.dosing_profile, it.slot_pattern)
                     if dose is not None and not trims_of(it.reasons):
                         low = sets_range(dose, it.role, run.modifier, trims=1).min
                         if it.sets > low:
@@ -301,7 +301,11 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
                     continue
                 if it.role not in rank or it.pattern not in b.denominator:
                     continue
-                dose = dose_for(run.rctx, it.dosing_profile) if it.dosing_profile else None
+                dose = (
+                    dose_for(run.rctx, it.dosing_profile, it.slot_pattern)
+                    if it.dosing_profile
+                    else None
+                )
                 low = sets_range(dose, it.role, run.modifier).min if dose else it.sets
                 kind = 0 if it.sets > low else 1  # trim before drop
                 if kind == 1 and _last_of_required(draft, si, it, ctx.strategy):

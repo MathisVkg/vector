@@ -4,7 +4,7 @@
 # A value is a single number or a [min, max] pair. RIR = reps in reserve.
 # Levels: beginner | intermediate, or `all` for both.
 
-version: 0.4.2
+version: 0.5.0
 units: { rest: seconds, duration: seconds }
 
 # §5.1 – general_fitness
@@ -22,6 +22,8 @@ general_fitness:
     all: { sets: [2, 3], reps: [8, 15], seconds: [20, 45], rir: 2, rest: 45 }
   hang:              # 0.4.2: short hangs (Preparing for climbing's dead hang)
     all: { sets: [2, 3], seconds: [10, 20], rir: 2, rest: 60 }
+  power:             # 0.5.0: low-volume plyometrics (lateral_power: lateral bound)
+    all: { sets: 2, reps: [4, 6], rir: 3, rest: 60, note: "low volume, full recovery" }
 
 # §5.2 – climbing_complement
 # The spec lists differences only, for intermediate. Beginners use the §5.1 beginner main
@@ -47,3 +49,59 @@ climbing_complement:
     all: { sets: [2, 3], reps: [8, 15], seconds: [20, 45], rir: 2, rest: 45 }
   hang:              # same as §5.1
     all: { sets: [2, 3], seconds: [10, 20], rir: 2, rest: 60 }
+  power:             # same as §5.1
+    all: { sets: 2, reps: [4, 6], rir: 3, rest: 60, note: "low volume, full recovery" }
+
+# 0.5.0 (TASK-019, §5.3) – dosing variants. A goal (goals.yaml `dosing_variant`) or a preset
+# (emphasis.yaml `dosing_variant`) uses them: a variant's profile replaces the mode's profile of
+# the same name (the others stay); `patterns` limits it to slots of these patterns. The §4 time
+# estimate uses the variant's rest and tempo.
+variants:
+  # Get stronger. Home dumbbells are light for 4–8 reps: a loaded main / secondary whose load
+  # fit is below 1 moves to the next harder rung of its ladder (single-leg, harder bodyweight
+  # variant) first; without one it gets a slower lowering and a pause (tempo note).
+  strength:
+    prefer_harder_when_light: true
+    light_tempo: { eccentric: 3, pause: 1 }
+    profiles:
+      main:
+        beginner:     { sets: [3, 4], reps: [6, 10], rir: 2,      rest: 150 }
+        intermediate: { sets: [3, 4], reps: [4, 8],  rir: [1, 2], rest: 150 }
+      secondary:
+        all: { sets: [2, 3], reps: [6, 10], rir: [1, 2], rest: 90 }
+      accessory:
+        all: { sets: 2, reps: [8, 12], rir: 2, rest: 90 }
+  # Build muscle: more sets, the §6 target band's upper half on the volume bars.
+  hypertrophy:
+    volume_target: upper_half
+    profiles:
+      main:
+        beginner:     { sets: [2, 3], reps: [8, 12], rir: 2,      rest: 90 }
+        intermediate: { sets: [3, 4], reps: [6, 12], rir: [1, 2], rest: 90 }
+      secondary:
+        all: { sets: [2, 3], reps: [8, 15], rir: [1, 2], rest: 60 }
+      accessory:
+        all: { sets: [2, 3], reps: [12, 20], rir: [0, 1], rest: 60 }
+  # Get fitter: short rests (no paired accessories, see §5.3); the finisher every session
+  # comes from the goal (`finisher: always`).
+  conditioning:
+    profiles:
+      main:
+        beginner:     { sets: [2, 3], reps: [8, 12], rir: 2, rest: 60 }
+        intermediate: { sets: 3,      reps: [8, 12], rir: 2, rest: 60 }
+      secondary:
+        all: { sets: [2, 3], reps: [10, 15], rir: 2, rest: 30 }
+      accessory:
+        all: { sets: 2, reps: [12, 20], seconds: [30, 45], rir: 2, rest: 30 }
+  # Ski preparation (preset leg_endurance): lower-body slots only. Mains with a 3-s lowering,
+  # secondaries and accessories higher reps or isometric holds (wall sit).
+  leg_endurance:
+    patterns: [squat, lunge, hinge]
+    profiles:
+      main:
+        beginner:     { sets: [2, 3], reps: [10, 15], rir: 2, rest: 90, tempo: { eccentric: 3 } }
+        intermediate: { sets: [2, 3], reps: [10, 15], rir: 2, rest: 90, tempo: { eccentric: 3 } }
+      secondary:
+        all: { sets: [2, 3], reps: [12, 20], seconds: [30, 60], rir: 2, rest: 45 }
+      accessory:
+        all: { sets: 2, reps: [12, 20], seconds: [30, 60], rir: 2, rest: 45 }

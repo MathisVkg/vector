@@ -207,11 +207,19 @@ def check_session(r: RuleSet, out: list[Issue]) -> None:
             )
         if step.action == "reject" and i != len(steps) - 1:
             out.append(Issue(f, f"{key}.action", "reject must be the last step"))
-        if step.action == "sets_delta" and step.role is Role.main and not step.only_short:
+        if (
+            step.action == "sets_delta"
+            and step.role is Role.main
+            and not step.only_short
+            and not step.only_variants
+        ):
             out.append(Issue(f, f"{key}.role", "main slots are reduced in short sessions only "
                                                "(only_short; main_min_sets, §4)"))  # fmt: skip
         if step.only_short and s.short_sessions is None:
             out.append(Issue(f, f"{key}.only_short", "no short_sessions defined"))
+        for name in (*step.also_variants, *step.only_variants):  # 0.5.0
+            if name not in r.dosing.variants:
+                out.append(Issue(f, f"{key}.also_variants", f"unknown dosing variant {name!r}"))
     if steps[-1].action != "reject":
         out.append(Issue(f, "reduction_order", "the last step must be reject"))
 
@@ -252,6 +260,18 @@ def check_dosing(r: RuleSet, out: list[Issue]) -> None:
                     out.append(
                         Issue("dosing.yaml", f"{mode.value}.{name}", f"missing levels {missing}")
                     )
+    # 0.5.0: a variant replaces profiles of the modes (every level) and never invents one
+    known = {n for mode in GoalMode for n in r.dosing.profiles(mode)}
+    for vname, variant in r.dosing.variants.items():
+        for name, profile in variant.profiles.items():
+            key = f"variants.{vname}.profiles.{name}"
+            if name not in known:
+                out.append(Issue("dosing.yaml", key, f"no mode has the profile {name!r}"))
+            if "all" in profile and len(profile) > 1:
+                out.append(Issue("dosing.yaml", key, "use either `all` or per-level keys"))
+            elif "all" not in profile:
+                if missing := _missing((lv.value for lv in Level), profile):
+                    out.append(Issue("dosing.yaml", key, f"missing levels {missing}"))
 
 
 # --- volume.yaml ------------------------------------------------------------
@@ -656,6 +676,12 @@ def check_emphasis(r: RuleSet, out: list[Issue]) -> None:
                                 f"{mode.value} / {level.value}",
                             )
                         )
+        if preset.dosing_variant and preset.dosing_variant not in r.dosing.variants:
+            out.append(Issue(f, f"{key}.dosing_variant",
+                             f"unknown dosing variant {preset.dosing_variant!r}"))  # fmt: skip
+        for mx in preset.max_main_sessions:  # 0.5.0
+            if mx.pattern is mx.swap_to:
+                out.append(Issue(f, f"{key}.{mx.id}.swap_to", "swaps a pattern into itself"))
         for m in preset.main_sessions:
             if m.pattern in m.swap_from:
                 out.append(Issue(f, f"{key}.{m.id}.swap_from", "swaps a pattern into itself"))
@@ -796,6 +822,17 @@ def check_goals(r: RuleSet, out: list[Issue]) -> None:
             elif presets[p].internal:
                 out.append(Issue(f, f"{key}.presets", f"{p!r} is a goal rule (use `rules`)"))
         check_rules(f"{key}.rules", goal.rules)
+        if goal.dosing_variant and goal.dosing_variant not in r.dosing.variants:  # 0.5.0
+            out.append(Issue(f, f"{key}.dosing_variant",
+                             f"unknown dosing variant {goal.dosing_variant!r}"))  # fmt: skip
+        for item in goal.fill_items:
+            if r.dosing.lookup(goal.mode, item.dosing, Level.beginner) is None:
+                out.append(Issue(f, f"{key}.fill_items",
+                                 f"unknown dosing profile {item.dosing!r}"))  # fmt: skip
+        if goal.other_sport.type in ("team_sport", "racket_sport") and (
+            r.recovery.sport_day(goal.other_sport.type) is None
+        ):
+            out.append(Issue(f, f"{key}.other_sport", "no recovery.yaml sport_days rule"))
         check_rules(f"{key}.two_session_rules", goal.two_session_rules or ())
         for a in goal.presets:
             for b in goal.presets:

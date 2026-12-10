@@ -42,6 +42,8 @@ class RuleContext:
     limitations: dict[str, str] = field(default_factory=dict)  # joint -> mild / severe
     pain_flagged: frozenset[str] = frozenset()
     emphasis: tuple[str, ...] = ()  # strategist presets (0.3.1: they scale §6 minimums)
+    # 0.5.0: dosing variants in lookup order (the presets', then the goal's; dosing.yaml)
+    dosing_variants: tuple[str, ...] = ()
 
     def exercise(self, exercise_id: str) -> Exercise | None:
         return self.catalogue.get(exercise_id)
@@ -101,8 +103,31 @@ def measure_fits(ex: Exercise, dose: Dose) -> bool:
 # --- §5 dosing and §9 modifiers ------------------------------------------------------------
 
 
-def dose_for(ctx: RuleContext, profile: str) -> Dose | None:
-    return ctx.rules.dosing.lookup(ctx.goal_mode, profile, ctx.level)
+def dose_for(ctx: RuleContext, profile: str, pattern: str | None = None) -> Dose | None:
+    """The §5 dose of a profile for a slot of `pattern` (0.5.0: the dosing variants first)."""
+    return ctx.rules.dosing.lookup(ctx.goal_mode, profile, ctx.level, pattern, ctx.dosing_variants)
+
+
+def dosing_variants(rules: RuleSet, goal_variant: str | None, presets: Iterable[str]) -> tuple:
+    """0.5.0: the variants a strategy doses with: its active presets' (pattern-scoped, e.g.
+    leg_endurance), then the goal's (`dosing_variant`). Unknown names are left out."""
+    from app.validator.emphasis import active_presets  # no import cycle at module load
+
+    names = [p.dosing_variant for _, p in active_presets(rules, presets) if p.dosing_variant]
+    if goal_variant:
+        names.append(goal_variant)
+    return tuple(n for n in dict.fromkeys(names) if n in rules.dosing.variants)
+
+
+def strategy_variants(rules: RuleSet, strategy) -> tuple:
+    """The dosing variants of a strategy (a `PlanStrategy` or its stored dict)."""
+    if strategy is None:
+        return ()
+    if isinstance(strategy, dict):
+        presets = [*strategy.get("emphasis", []), *strategy.get("goal_rules", [])]
+        return dosing_variants(rules, strategy.get("dosing_variant"), presets)
+    presets = [*strategy.emphasis, *strategy.goal_rules]
+    return dosing_variants(rules, getattr(strategy, "dosing_variant", None), presets)
 
 
 def scale_sets(sets: int, factor: float, role: str) -> int:
@@ -182,8 +207,12 @@ def item_seconds(item: PlanItem, ex: Exercise | None, rules: RuleSet) -> int:
         per_rep = (ex.sec_per_rep if ex and ex.sec_per_rep else None) or (
             rules.session.set_time.default_sec_per_rep
         )
+        extra = 0
         if item.progression is not None and item.progression.rung == "tempo":
-            per_rep += sum(tempo_seconds(rules))  # slower lowering and a pause (§8.2)
+            extra = sum(tempo_seconds(rules))  # slower lowering and a pause (§8.2)
+        if item.tempo is not None:  # 0.5.0: the dosing's tempo note (the larger one counts)
+            extra = max(extra, item.tempo.eccentric + item.tempo.pause)
+        per_rep += extra
         work = (item.reps_max or 0) * per_rep
     return item.sets * (work * sides + item.rest_sec)
 
@@ -251,14 +280,23 @@ def volume_maximum(ctx: RuleContext, muscle: str) -> float:
 
 
 def volume_lines(sessions: Iterable[PlanSession], ctx: RuleContext) -> dict[str, VolumeLine]:
-    """The plan's volume summary: sets per muscle against the §6 minimum / target / maximum."""
+    """The plan's volume summary: sets per muscle against the §6 minimum / target / maximum.
+    0.5.0: a dosing variant with `volume_target: upper_half` (hypertrophy) shows the upper half
+    of the target band."""
     level = ctx.rules.volume.levels[ctx.level]
     volume = weekly_volume(sessions, ctx)
+    upper = any(
+        (v := ctx.rules.dosing.variants.get(n)) is not None and v.volume_target == "upper_half"
+        for n in ctx.dosing_variants
+    )
     out = {}
     for muscle in sorted(volume):
         f = minimum_factor(ctx, muscle)
         maximum = int(volume_maximum(ctx, muscle))
         t_min = max(int(level.minimum * f), min(int(level.target.min * f), maximum))
+        if upper:
+            t_min = max(t_min, min((level.target.min + level.target.max) * f // 2, maximum))
+            t_min = int(t_min)
         out[muscle] = VolumeLine(
             sets=round(volume[muscle], 1),
             minimum=int(level.minimum * f),

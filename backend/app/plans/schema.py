@@ -59,6 +59,13 @@ class Progression(Model):
     stall_sessions: int = 0  # sessions in a row without progress (§8.4)
 
 
+class ItemTempo(Model):
+    """0.5.0: a tempo note of the dosing (display; the §4 estimate counts it per rep)."""
+
+    eccentric: int = Field(ge=0)  # seconds lowering
+    pause: int = Field(default=0, ge=0)  # seconds pause at the bottom
+
+
 class PlanItem(Model):
     block: Block
     order: int
@@ -79,6 +86,9 @@ class PlanItem(Model):
     load_kg: float | None = None  # prescribed from the logs (progression, §8); None = pick
     load_hint: LoadHint | None = None
     progression: Progression | None = None  # §8 state; None = first time (no logs)
+    # 0.5.0: the dosing's tempo note (leg_endurance, strength with light weights); left out of
+    # the JSON when None (older plans and snapshots unchanged)
+    tempo: ItemTempo | None = Field(default=None, exclude_if=lambda v: v is None)
     reasons: list[Reason] = []
     candidates: list[Candidate] = []
 
@@ -180,6 +190,9 @@ class PlanInputs(Model):
     # TASK-016 (§9): what the break rule was decided from: {"source": logs | entered |
     # previous_plan | unknown, "days": n | null}. Left out when not recorded (old plans)
     break_source: dict | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 0.5.0: other-sport days of a team / racket goal around the week (recovery.yaml
+    # sport_days); left out when empty
+    sport_days: list[date] = Field(default=[], exclude_if=lambda v: not v)
 
 
 class PlanDraft(Model):

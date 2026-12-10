@@ -240,7 +240,7 @@
 				</div>
 			{/if}
 
-			{#if item.load_kg !== null || item.progression?.target_reps || item.progression?.rung === 'tempo'}
+			{#if item.load_kg !== null || item.progression?.target_reps || item.progression?.rung === 'tempo' || item.tempo}
 				<p class="suggest">
 					{#if item.load_kg !== null}{m.card_suggested({ kg: String(item.load_kg) })}{/if}
 					{#if item.progression?.target_reps}
@@ -253,6 +253,14 @@
 							down: String(item.progression.tempo_eccentric_s ?? 3),
 							pause: String(item.progression.tempo_pause_s ?? 1)
 						})}
+					{:else if item.tempo}
+						<!-- 0.5.0: the dosing's tempo note (leg endurance, strength with light weights) -->
+						{item.load_kg !== null || item.progression?.target_reps ? ' · ' : ''}{item.tempo.pause
+							? m.card_tempo({
+									down: String(item.tempo.eccentric),
+									pause: String(item.tempo.pause)
+								})
+							: m.card_tempo_down({ down: String(item.tempo.eccentric) })}
 					{/if}
 				</p>
 			{/if}

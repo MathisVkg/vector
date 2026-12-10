@@ -89,7 +89,7 @@ async def save_draft(
 
 def item_columns(item: PlanItem) -> dict:
     data = item.model_dump(mode="json")
-    return {k: data[k] for k in ITEM_FIELDS}
+    return {k: data.get(k) for k in ITEM_FIELDS}  # 0.5.0: `tempo` is left out when None
 
 
 async def plan_rows(

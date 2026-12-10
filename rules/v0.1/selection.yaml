@@ -1,7 +1,7 @@
 # selection.yaml – exercise selection
 # Source: docs/training-rules-v0.1.md §10
 
-version: 0.4.2
+version: 0.5.0
 
 # §10.1 – filters, all [HARD]
 filters:
@@ -76,6 +76,7 @@ slot_fallbacks:
   chains:
     v_pull: [h_pull, shoulder]
     h_pull: [shoulder]
+    isolation: [shoulder]           # 0.5.0: no bodyweight isolation exercise
 
 # §10.4 – support surfaces, ordered from least to most stable.
 # The minimum stability per exercise is catalogue data (later task).

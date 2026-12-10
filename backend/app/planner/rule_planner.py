@@ -16,6 +16,7 @@ from app.planner.base import PlanContext, PlanRejected, check_days
 from app.plans.schema import (
     WEEKDAYS,
     Candidate,
+    ItemTempo,
     LoadHint,
     PlanDraft,
     PlanInputs,
@@ -35,6 +36,7 @@ from app.validator.emphasis import (
     active_presets,
     all_presets,
     blocked_sessions,
+    sport_blocked_sessions,
     strategy_layout,
 )
 from app.validator.rules_math import (
@@ -46,6 +48,7 @@ from app.validator.rules_math import (
     scale_sets,
     session_seconds,
     sets_range,
+    strategy_variants,
     volume_lines,
     volume_maximum,
     weekly_volume,
@@ -58,12 +61,16 @@ FINISHER_INTERVAL = "intervals"  # session.yaml finisher.formats: 30 s work / 30
 
 
 MAINTENANCE = "maintenance_sets"  # 0.4.1: held at the minimum; no set is added (fill, high)
+SPORT_DAY = "sport_day"  # 0.5.0: the day before a team / racket sport day (held too)
+HARDER_VARIANT = "harder_variant"  # 0.5.0 strength dosing: light weights, a harder rung
+LIGHT_TEMPO = "light_load_tempo"  # 0.5.0 strength dosing: light weights, no harder rung
 GOAL_FINISHER = "goal_finisher"  # 0.4.2: one of the goal's finishers (goals.yaml `finishers`)
 
 
 def held_sets(it) -> bool:
-    """An item kept at its minimum sets on purpose (legs at maintenance, 0.4.1)."""
-    return any(r.code == MAINTENANCE for r in it.reasons)
+    """An item kept at its minimum sets on purpose (legs at maintenance, 0.4.1; the day
+    before a sport day, 0.5.0)."""
+    return any(r.code in (MAINTENANCE, SPORT_DAY) for r in it.reasons)
 
 
 @dataclass
@@ -78,6 +85,7 @@ class _Pick:
     trimmed: bool = False  # §4 reduction order touched it
     reasons: list[Reason] = field(default_factory=list)
     prescription: "progression.Prescription | None" = None  # §8 from the logs
+    light: bool = False  # 0.5.0 strength dosing: light weights, no harder rung (tempo note)
     emphasis: bool = False  # strategist: chosen or changed for the strategy (emphasis_swap)
     climbing_blocked: bool = False  # 0.3.1: left out the day before climbing
 
@@ -107,6 +115,7 @@ class _Run:
             limitations=dict(ctx.limitations),
             pain_flagged=ctx.pain_flagged,
             emphasis=tuple(ctx.strategy.emphasis) if ctx.strategy is not None else (),
+            dosing_variants=strategy_variants(ctx.rules, ctx.strategy),
         )
         self.minutes = req.max_session_min
         self.short = ctx.rules.session.is_short(req.max_session_min)  # 0.4.0 short variants
@@ -151,6 +160,12 @@ class _Run:
         self.plyo: set[str] = set(run_rule.plyo_exercises) if run_rule else set()
         self.before_climb: set[str] = set()  # templates the day before a climbing day
         self.before_run: set[str] = set()  # templates the day before a run
+        self.before_sport: set[str] = set()  # 0.5.0: the day before a team / racket sport day
+        self.sport_rule = (
+            self.rules.recovery.sport_day(self.strategy.external_activity.type)
+            if self.strategy is not None and self.strategy.external_activity is not None
+            else None
+        )
         self._best_fit = 0.0
 
     def _ladder_prefer(self, ids, gate: bool = False) -> set[str]:
@@ -218,9 +233,22 @@ class _Run:
                                  self.ctx.log.climbing_days),
                 short=self.short,
                 every_session=self.strategy.required_every_session,
+                sport_blocked=sport_blocked_sessions(
+                    self.rules, self.ctx.request.week_start, days, self.ctx.sport_days,
+                    self.sport_rule.sport if self.sport_rule else None,
+                ),
             )  # fmt: skip
             templates = self.layout.templates
             self.before_climb, self.before_run = self._days_before(order, days)
+            if self.sport_rule is not None:
+                blocked = sport_blocked_sessions(
+                    self.rules,
+                    self.ctx.request.week_start,
+                    days,
+                    self.ctx.sport_days,
+                    self.sport_rule.sport,
+                )
+                self.before_sport = {order[i] for i in blocked}
         self.multiplicity = Counter(order)
         self.modifier = self._modifier()
 
@@ -291,6 +319,11 @@ class _Run:
                     "running_days": sorted(
                         d
                         for d in self.ctx.running_days
+                        if req.week_start - timedelta(days=1) <= d <= req.week_start + timedelta(7)
+                    ),
+                    "sport_days": sorted(
+                        d
+                        for d in self.ctx.sport_days
                         if req.week_start - timedelta(days=1) <= d <= req.week_start + timedelta(7)
                     ),
                 }
@@ -554,7 +587,7 @@ class _Run:
 
     def _fill(self, pick: _Pick) -> bool:
         slot = pick.slot
-        dose = dose_for(self.rctx, slot.dosing) if slot.dosing else None
+        dose = dose_for(self.rctx, slot.dosing, slot.pattern.value) if slot.dosing else None
         if dose is None:
             raise PlanRejected("no_dose", "error.no_dose", {"slot": slot.id})
         patterns = [
@@ -585,6 +618,7 @@ class _Run:
                 best_ex = pick.prescription.exercise
                 if all(e.id != best_ex.id for e, _ in ranked):
                     ranked = [(best_ex, self._candidate(pick, best_ex)), *ranked[:-1]]
+            best_ex, ranked = self._strength_fit(pick, best_ex, pattern, dose, ranked)
             if pick.climbing_blocked:
                 code = self.rules.recovery.climbing_day.reason_code or "climbing_recovery"
                 pick.reasons.append(Reason(code=code))
@@ -648,9 +682,12 @@ class _Run:
             passing = [e for e in passing if where.get(self.used.get(e.id, ""), here) != here]
             if not passing:
                 return [], joints
-            self.warnings.append(
-                PlanWarning(code="duplicate_exercise", params={"slot": pick.slot.id})
-            )
+            asked = self.layout.restrict.get(pick.slot.id, []) if self.layout else []
+            if not any(m.ids and {e.id for e in passing} <= set(m.ids) for _, m in asked):
+                # 0.5.0: no warning when a rule asks for this exercise (wall sit twice a week)
+                self.warnings.append(
+                    PlanWarning(code="duplicate_exercise", params={"slot": pick.slot.id})
+                )
         liked = [e for e in passing if self.ctx.prefs.get(e.id) != "dislike"]
         if liked:
             passing = liked
@@ -758,6 +795,14 @@ class _Run:
         grip = self.rules.recovery.climbing_day.grip_heavy
         if grip is not None and pick.template in self.before_climb:
             keep([e for e in out if not set(e.muscles.primary) & set(grip.primary_muscles)])
+        if (
+            self.sport_rule is not None
+            and self.sport_rule.no_plyometrics
+            and pick.template in self.before_sport
+        ):
+            out = [e for e in out if e.id not in self.plyo]  # 0.5.0: hard (no jumps)
+            if not out:
+                return out
         limit = min(
             (p.max_plyo_items for _, p in self.presets if p.max_plyo_items is not None),
             default=None,
@@ -777,6 +822,38 @@ class _Run:
                     pick.emphasis = True
                 out = matching
         return out
+
+    def _strength_variant(self, pattern: str):
+        """0.5.0: the strength variant dosing this slot (`prefer_harder_when_light`), if any."""
+        for name in self.rctx.dosing_variants:
+            v = self.rules.dosing.variants.get(name)
+            if v is None or (v.patterns and pattern not in {p.value for p in v.patterns}):
+                continue
+            return v if v.prefer_harder_when_light else None
+        return None
+
+    def _strength_fit(self, pick: _Pick, ex: Exercise, pattern: str, dose: Dose, ranked):
+        """0.5.0 strength dosing: a loaded main / secondary whose load fit is below 1 (the
+        weights are light for strength reps) and without logs moves to the next harder rung
+        of its ladder (reason harder_variant); without one, the item gets the variant's tempo
+        note (`_item`, reason light_load_tempo)."""
+        pick.light = False
+        role = pick.slot.role.value
+        variant = self._strength_variant(pick.slot.pattern.value)
+        if variant is None or role not in ("main", "secondary") or self.ctx.log.last(ex.id):
+            return ex, ranked
+        fit = scoring.load_fit(ex, role, self.level, self.ctx.capabilities, self.rules)
+        if ex.load not in scoring.LOADED or fit >= 1.0:
+            return ex, ranked
+        harder = self._harder(ex, pattern, dose)
+        if harder is not None and self.ctx.prefs.get(harder.id) != "dislike":
+            pick.reasons.append(Reason(code=HARDER_VARIANT))
+            pick.prescription = self._prescribe(harder, pattern, dose)
+            if all(e.id != harder.id for e, _ in ranked):
+                ranked = [(harder, self._candidate(pick, harder)), *ranked[:-1]]
+            return harder, ranked
+        pick.light = variant.light_tempo is not None
+        return ex, ranked
 
     def _candidate(self, pick: _Pick, ex: Exercise) -> Candidate:
         parts, score = self._score(pick, ex, self._history(pick.slot.id))
@@ -845,13 +922,27 @@ class _Run:
         # 6. fixed picks within the §5 ranges: top of the set range for main and secondary,
         # bottom for accessories; the rep / second range as given; rest = lower bound.
         sets = dose.sets.max if role in ("main", "secondary") else dose.sets.min
-        if pattern in UPPER_BODY and any(p.upper_body_sets == "minimum" for _, p in self.presets):
+        upper_min = [p for _, p in self.presets if p.upper_body_sets == "minimum"]
+        if pattern in UPPER_BODY and upper_min:
             sets = dose.sets.min  # running_support: upper body at the minimum (§17)
         held = (
             role == "secondary"
             and pattern in LOWER_BODY
             and any(p.lower_body_secondary_sets == "minimum" for _, p in self.presets)
+        ) or (  # 0.5.0: upper body held at maintenance (team sports, skiing)
+            pattern in UPPER_BODY
+            and role != "finisher"
+            and any(p.hold_upper_body for p in upper_min)
         )
+        sport_legs = (
+            self.sport_rule is not None
+            and self.sport_rule.lower_body_main_sets == "minimum"
+            and pick.template in self.before_sport
+            and role == "main"
+            and pattern in LOWER_BODY
+        )
+        if sport_legs:
+            sets = dose.sets.min  # 0.5.0: no heavy legs the day before a team-sport day
         if held:
             sets = dose.sets.min  # 0.4.1: legs at maintenance (preparing for climbing)
         mod = self.modifier
@@ -870,6 +961,13 @@ class _Run:
         reasons += self._mode_reasons(pick.slot)
         if held:
             reasons.append(Reason(code=MAINTENANCE))
+        if sport_legs:
+            reasons.append(Reason(code=self.sport_rule.reason_code or SPORT_DAY))
+        tempo = dose.tempo
+        if getattr(pick, "light", False):
+            variant = self._strength_variant(pick.slot.pattern.value)
+            tempo = variant.light_tempo if variant is not None else tempo
+            reasons.append(Reason(code=LIGHT_TEMPO))
         target = self.ladder_target.get(ex.id)
         if target is not None and self.rules.emphasis.ladder_reason_code:
             name = self.ctx.catalogue.get(target).name
@@ -913,6 +1011,9 @@ class _Run:
             load_kg=load_kg,
             load_hint=LoadHint(load_type=ex.load, loads_kg=list(loads)) if loads else None,
             progression=state,
+            tempo=ItemTempo(eccentric=tempo.eccentric, pause=tempo.pause)
+            if tempo is not None and not seconds
+            else None,
             reasons=_dedupe(reasons),
             candidates=[c for _, c in ranked],
         )
@@ -963,6 +1064,8 @@ class _Run:
         every-session preset patterns not at all."""
         mine = {p.slot.pattern.value, p.item.pattern if p.item else ""}
         lay = self.layout
+        if lay is not None and p.slot.id in lay.soft:
+            return False  # 0.5.0: "when time allows"
         if lay is not None and p.slot.id in lay.keep:
             return True  # 0.4.1: a goal rule's slot (grip, core) is kept too
         st = self.strategy
@@ -997,6 +1100,7 @@ class _Run:
                 pat.value
                 for _n, preset in active_presets(self.rules, all_presets(st))
                 for req in preset.every_session
+                if not req.optional
                 for pat in req.match.patterns
             }
         if mine & every - others(True):
@@ -1177,8 +1281,12 @@ class _Run:
         protect = self.layout.protect if self.layout is not None else set()
         keep = self.layout.keep if self.layout is not None else set()
 
+        soft = self.layout.soft if self.layout is not None else set()
+
         def rank(p: _Pick) -> tuple:
             pat = p.slot.pattern.value
+            if p.slot.id in soft:
+                return (-1, -p.slot_index)  # 0.5.0: "when time allows" items go first
             if p.slot.role is Role.finisher:
                 return (0, 0)
             # 0.4.1: a goal rule's slot (grip, core) replaces a lower-value accessory
@@ -1239,10 +1347,27 @@ class _Run:
 
     def _time_budget(self, template: str, picks: list[_Pick], removed: list[RemovedSlot]) -> None:
         budget = self.ctx.request.max_session_min * 60
+        soft = self.layout.soft if self.layout is not None else set()
+        for p in sorted(picks, key=lambda q: -q.slot_index):  # 0.5.0: "when time allows" first
+            if self._seconds(picks) <= budget:
+                break
+            if p.item is None or p.slot.id not in soft:
+                continue
+            removed.append(
+                RemovedSlot(slot_id=p.slot.id, pattern=p.slot.pattern.value,
+                            reason="time_budget_trim")
+            )  # fmt: skip
+            self.used.pop(p.item.exercise_id, None)
+            p.item = None
         for step in self.rules.session.reduction_order:
             if self._seconds(picks) <= budget:
                 return
-            if self.mode in step.not_in_modes or (step.only_short and not self.short):
+            variant = bool(set(step.also_variants) & set(self.rctx.dosing_variants))
+            if self.mode in step.not_in_modes or (
+                step.only_short and not self.short and not variant
+            ):
+                continue
+            if step.only_variants and not set(step.only_variants) & set(self.rctx.dosing_variants):
                 continue
             action = step.action
             if action == "reject":
@@ -1284,6 +1409,10 @@ class _Run:
                 )
                 if not hit:
                     continue
+                if (step.only_variants or (variant and not self.short)) and (
+                    self._seconds(picks) <= budget
+                ):
+                    break  # 0.5.0: a step run for a dosing variant takes only what it needs
                 if action == "remove":
                     if self.layout is not None and p.slot.pattern.value in self.layout.protect:
                         continue  # a preset protects this pattern (e.g. shoulder_health)

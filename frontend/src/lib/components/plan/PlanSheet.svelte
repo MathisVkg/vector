@@ -27,6 +27,7 @@
 		emptySuggest,
 		formFromBlock,
 		formProblems,
+		minMinutes,
 		goalById,
 		groupedGoals,
 		markEdited,
@@ -105,6 +106,9 @@
 	function pickGoal(id: string) {
 		form.goalId = id;
 		edit('goalId');
+		// 0.5.0: a goal with a minimum session length (Preparing for skiing: 45 min)
+		const least = minMinutes(goalById(goals.goals, id));
+		if (form.minutes < least) form.minutes = least;
 	}
 
 	function setSessions(n: number) {
@@ -243,7 +247,7 @@
 	async function submit(event: SubmitEvent) {
 		event.preventDefault();
 		error = null;
-		const problems = formProblems(form);
+		const problems = formProblems(form, goal);
 		if (
 			problems.length &&
 			!(mode === 'change' && problems.every((p) => p.key === 'plan_week_not_monday'))
@@ -403,9 +407,14 @@
 				<span>{m.profile_max_session_min()} {@render chip('minutes')}</span>
 				<select bind:value={form.minutes} onchange={() => edit('minutes')}>
 					{#each range(rules.rule_set.inputs.max_session_min.min, rules.rule_set.inputs.max_session_min.max, 5) as n (n)}
-						<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
+						<option value={n} disabled={n < minMinutes(goal)}>
+							{m.profile_minutes({ n: String(n) })}
+						</option>
 					{/each}
 				</select>
+				{#if minMinutes(goal)}
+					<small class="muted">{m.sheet_min_minutes({ n: String(minMinutes(goal)) })}</small>
+				{/if}
 			</label>
 		</div>
 
@@ -606,6 +615,34 @@
 		.goal {
 			padding: 6px var(--space-3);
 		}
+
+		/* TASK-019: 12 goals – the goal list scrolls inside its column, so the sheet fits a
+		   1080p screen without scrolling (Sheet.svelte wide: max-height min(94vh, 64rem);
+		   minus its header and the sticky Plan button) */
+		.left {
+			max-height: calc(min(94vh, 64rem) - 11.5rem);
+			overflow-y: auto;
+			overscroll-behavior: contain;
+			padding-right: var(--space-2);
+			scrollbar-gutter: stable;
+		}
+
+		.left legend {
+			position: sticky;
+			top: 0;
+			z-index: 1;
+			width: 100%;
+			background: var(--surface);
+			padding-bottom: var(--space-1);
+		}
+
+		.goal small {
+			display: -webkit-box;
+			-webkit-line-clamp: 2;
+			line-clamp: 2;
+			-webkit-box-orient: vertical;
+			overflow: hidden;
+		}
 	}
 
 	fieldset {
@@ -666,6 +703,7 @@
 
 	.goal input {
 		margin-top: 4px;
+		flex-shrink: 0; /* TASK-019: a two-line description must not squeeze the radio */
 	}
 
 	.goal span {

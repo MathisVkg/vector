@@ -4,6 +4,11 @@ The status is kept in memory and answered at once, never by asking the model ser
 request: a background loop probes the server (`GET {base}/models`, 1.5 s timeout) every 60 s,
 and a failed model call asks for a new probe straight away. Before the first probe has finished
 the answer says `checking: true` (the frontend asks again a moment later).
+
+TASK-019: when a probe finds the server reachable and the one before did not (the first probe
+after the backend starts, or the server came back), one background goal suggestion warms the
+model up (`goal_suggest.warm_up`; logged as `goal_suggest_warmup`, not a user call), so the
+person's first Suggest does not wait for the model to load.
 """
 
 import asyncio
@@ -46,6 +51,7 @@ class LlmStatus(BaseModel):
 # The last probe, with the settings it was made for (a settings change means a new probe).
 _probe: tuple[tuple[str, str, bool], dict[str, Any]] | None = None
 _task: "asyncio.Task[None] | None" = None
+_warmup: "asyncio.Task[None] | None" = None
 
 
 def host_of(url: str) -> str:
@@ -72,8 +78,9 @@ def model_matches(model: str, models: list[str]) -> bool:
 
 def reset_cache() -> None:
     """Forget the probe (tests, settings changes)."""
-    global _probe, _task
+    global _probe, _task, _warmup
     _probe = None
+    _warmup = None
     _task = None
 
 
@@ -106,7 +113,23 @@ async def refresh() -> None:
         except (TimeoutError, httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
             pass
     found["checked_at"] = time.time()
+    was = bool(_probe is not None and _probe[0] == key and _probe[1]["reachable"])
     _probe = (key, found)
+    if found["reachable"] and not was and settings.LLM_WARMUP:
+        start_warmup()
+
+
+def start_warmup() -> None:
+    """TASK-019: one background goal suggestion (never blocks; one at a time)."""
+    global _warmup
+    if _warmup is not None and not _warmup.done():
+        return
+    from app.planner import goal_suggest  # here: goal_suggest imports the gateway
+
+    try:
+        _warmup = asyncio.get_running_loop().create_task(goal_suggest.warm_up())
+    except RuntimeError:
+        return
 
 
 def request_refresh() -> None:

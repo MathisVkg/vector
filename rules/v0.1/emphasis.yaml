@@ -26,7 +26,7 @@
 # dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
 # to meet one. Changed slots and restricted picks get the reason code below.
 
-version: 0.4.2
+version: 0.5.0
 
 max_presets: 2
 reason_code: emphasis_swap
@@ -178,6 +178,78 @@ presets:
     conflicts: [running_support]
     finisher: always
 
+  # --- 0.5.0 (TASK-019): presets of the new goals (also offered as an extra focus) ---------
+  lateral_power:                  # team sports: change of direction, adductors, low-volume jumps
+    bonus:
+      ids: [lateral_lunge, goblet_lateral_lunge, cossack_squat, copenhagen_plank, lateral_bound]
+    every_session:
+      # a lateral item every session: an added accessory, a lunge and a squat slot in turn
+      # (lateral lunge / cossack squat); single-leg work comes with single_leg_priority
+      - id: lateral_every_session
+        match: { ids: [lateral_lunge, goblet_lateral_lunge, cossack_squat] }
+        fix: [add]
+        add: { patterns: [lunge, squat], role: accessory, dosing: accessory, alternate: true }
+    weekly:
+      # adductors: the lateral items (adductors primary) and the Copenhagen plank (favoured)
+      - id: adductor_items
+        match: { muscles: [hip_adductors] }
+        min: 2
+      # one low-volume jump a week, never the day before an other-sport day (with
+      # max_plyo_items: 2). Optional: no warning when no session can take it
+      - id: lateral_jump
+        match: { ids: [lateral_bound] }
+        min: 1
+        fix: [add]
+        add: { patterns: [conditioning], role: accessory, dosing: power, session: fewest_items }
+        optional: true
+        not_before_sport: true
+    max_plyo_items: 2
+
+  rotation_core:                  # racket sports: trunk rotation and the throwing shoulder
+    bonus: { patterns: [core_rot] }
+    every_session:
+      # the session's front core slot becomes a rotation item (one core item serves the
+      # preset and the 2-session core rule), else a rotation accessory is added
+      - id: rotation_every_session
+        match: { patterns: [core_rot] }
+        fix: [restrict, add]
+        restrict_patterns: [core_ext]
+        add: { patterns: [core_rot], role: accessory, dosing: core }
+    weekly:
+      # external rotation twice a week: two shoulder slots restricted to items that train the
+      # rotator cuff (side-lying external rotation, reverse fly with ER, Cuban press)
+      - id: external_rotation
+        match: { patterns: [shoulder], muscles: [rotator_cuff] }
+        min: 2
+        fix: [restrict]
+
+  leg_endurance:                  # ski preparation
+    dosing_variant: leg_endurance # dosing.yaml: lower-body slots, tempo mains, holds
+    bonus: { patterns: [squat, lunge], unilateral: true }
+    every_session:
+      # single-leg knee-stability work every session (the same rule as single_leg_priority:
+      # with both presets one slot serves both)
+      - id: single_leg_every_session
+        match: { patterns: [squat, lunge, hinge], unilateral: true }
+        fix: [restrict, add]
+        add: { patterns: [lunge], role: accessory, dosing: accessory }
+    weekly:
+      # an isometric leg hold twice a week: added squat accessories (in two sessions)
+      - id: wall_sit
+        match: { ids: [wall_sit] }
+        min: 2
+        fix: [add]
+        add: { patterns: [squat], role: accessory, dosing: accessory, session: fewest_items }
+
+  arms_and_delts:                 # build muscle: arm and side-delt isolation when time allows
+    bonus: { patterns: [isolation] }
+    every_session:
+      - id: isolation_every_session
+        match: { patterns: [isolation], muscles: [biceps, triceps, side_delts] }
+        fix: [add]
+        add: { patterns: [isolation], role: accessory, dosing: accessory }
+        optional: true            # dropped first by the item cap and the time budget
+
   # --- 0.4.1 (TASK-015): goal rules (goals.yaml `rules` / `two_session_rules`) -------------
   # `internal`: never a user focus, not counted in max_presets; their added slots are kept by
   # the item cap and the time budget (a lower-value accessory goes instead)
@@ -225,6 +297,19 @@ presets:
         fix: [restrict, add]
         restrict_patterns: [core_ext]   # the session's front core slot becomes side core
         add: { patterns: [core_rot], role: accessory, dosing: core }
+
+  # --- 0.5.0 (TASK-019): goal rules of the new goals ----------------------------------------
+  upper_body_maintenance:         # team sports, skiing: upper body at the minimum of its range
+    internal: true
+    upper_body_sets: minimum
+    hold_upper_body: true
+    quiet_volume_muscles: [chest, front_delts, side_delts, rear_delts, triceps, lats, upper_back,
+                           biceps]
+
+  overhead_main_limit:            # racket sports: at most one overhead-press main a week
+    internal: true
+    max_main_sessions:
+      - { id: one_overhead_main, pattern: v_push, max: 1, swap_to: h_push }
 
 # 0.3.1 (TASK-013) – parts of a strategy that can't work in a situation. Applied when the
 # strategy is resolved: dropped presets / required patterns get a note on the review card;

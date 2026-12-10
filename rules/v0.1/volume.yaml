@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §6
 # Counted as hard sets per muscle group per week.
 
-version: 0.4.2
+version: 0.5.0
 
 counting:
   primary: 1.0     # a set counts 1 for its primary muscles

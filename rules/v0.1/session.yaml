@@ -1,7 +1,7 @@
 # session.yaml – session structure, time budget and finisher
 # Source: docs/training-rules-v0.1.md §4, §4.1
 
-version: 0.4.2
+version: 0.5.0
 units: { duration: seconds, rest: seconds }
 
 # §4 – blocks in session order
@@ -45,8 +45,11 @@ reduction_order:
   - { step: 5, action: sets_delta,  role: secondary, delta: -1, min_sets: 2, reason_code: time_budget_trim }
   - { step: 6, action: remove_one,  role: accessory, reason_code: time_budget_trim }
   # 0.4.0 (short sessions only): mains one set down, never below main_min_sets
-  - { step: 7, action: sets_delta,  role: main,      delta: -1, only_short: true, reason_code: time_budget_trim }
-  - { step: 8, action: reject,      message_key: error.time_budget_too_short }
+  # 0.5.0: also with the strength / hypertrophy / leg-endurance dosing (long sets or rests)
+  - { step: 7, action: sets_delta,  role: main,      delta: -1, only_short: true, also_variants: [strength, hypertrophy, leg_endurance], reason_code: time_budget_trim }
+  # 0.5.0: these variants start mains at 4 sets – a second set down, never below main_min_sets
+  - { step: 8, action: sets_delta,  role: main,      delta: -1, only_variants: [strength, hypertrophy], reason_code: time_budget_trim }
+  - { step: 9, action: reject,      message_key: error.time_budget_too_short }
 
 # §4 – main slots are never reduced below 2 sets
 main_min_sets: 2

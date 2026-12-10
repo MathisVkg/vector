@@ -62,7 +62,12 @@ export function goalById(goals: GoalRead[], id: string): GoalRead | undefined {
 	return goals.find((g) => g.id === id);
 }
 
-/** The goal asks for the other sport's days (climbing, running). */
+/** 0.5.0: the shortest session a goal can plan (0: any the rules allow). */
+export function minMinutes(goal: GoalRead | undefined): number {
+	return goal?.min_session_min ?? 0;
+}
+
+/** The goal asks for the other sport's days (climbing, running, team and racket sports). */
 export function asksSportDays(goal: GoalRead | undefined): boolean {
 	return Boolean(goal && goal.other_sport.type !== 'none' && goal.other_sport.ask_days);
 }
@@ -148,8 +153,14 @@ export function applySuggestion(
 }
 
 /** Problems that stop planning (message keys with params), or [] when the form can plan. */
-export function formProblems(form: SheetForm): { key: string; params: Record<string, string> }[] {
+export function formProblems(
+	form: SheetForm,
+	goal?: GoalRead
+): { key: string; params: Record<string, string> }[] {
 	const out: { key: string; params: Record<string, string> }[] = [];
+	if (form.minutes < minMinutes(goal)) {
+		out.push({ key: 'sheet_min_minutes', params: { n: String(minMinutes(goal)) } });
+	}
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(form.weekStart) || !isMonday(form.weekStart)) {
 		out.push({ key: 'plan_week_not_monday', params: {} });
 	}

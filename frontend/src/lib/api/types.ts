@@ -455,6 +455,8 @@ export interface PlanItemRead {
 	load_kg: number | null;
 	load_hint: { load_type: Load; loads_kg: number[] } | null;
 	progression?: Progression | null;
+	/** 0.5.0: the dosing's tempo note (seconds lowering, pause). */
+	tempo?: { eccentric: number; pause: number } | null;
 	reasons: { code: string; params: Record<string, string> }[];
 	reasons_text: ReasonRead[];
 	candidates: { exercise_id: string; score: number; parts: Record<string, number> }[];
@@ -866,8 +868,14 @@ export interface GoalRead {
 	mode: GoalMode;
 	presets: string[];
 	required_patterns: string[];
-	other_sport: { type: 'none' | 'climbing' | 'running'; ask_days: boolean; required: boolean };
+	other_sport: {
+		type: 'none' | 'climbing' | 'running' | 'team_sport' | 'racket_sport';
+		ask_days: boolean;
+		required: boolean;
+	};
 	extra_focus_allowed: boolean;
+	/** 0.5.0: shortest session the goal can plan (the form offers no shorter one). */
+	min_session_min?: number | null;
 }
 
 export interface GoalsRead {

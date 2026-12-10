@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.planner.base import InvalidRequest, check_days, default_days
 from app.plans.schema import WEEKDAYS, Weekday
@@ -31,7 +31,9 @@ from app.rules.models import Goal, GoalMode, RuleSet
 from app.validator.emphasis import active_presets, dropped_presets
 
 StrategyMode = Literal["general_fitness", "climbing_complement"]
-Activity = Literal["none", "climbing", "running", "cycling", "team_sport", "other"]
+Activity = Literal[
+    "none", "climbing", "running", "cycling", "team_sport", "racket_sport", "other"
+]  # fmt: skip
 FinisherChoice = Literal["auto", "always", "never"]
 # emphasis.yaml preset names (a test checks they match the rules)
 PresetName = Literal[
@@ -43,6 +45,10 @@ PresetName = Literal[
     "shoulder_health",
     "core_priority",
     "conditioning",
+    "lateral_power",  # 0.5.0
+    "rotation_core",
+    "leg_endurance",
+    "arms_and_delts",
 ]
 PatternName = Literal[
     "squat", "hinge", "lunge", "h_push", "v_push", "h_pull", "v_pull", "core_ext", "core_rot",
@@ -144,6 +150,8 @@ class PlanStrategy(BaseModel):
     difficulty_offset: int = 0
     finisher: FinisherChoice = "auto"
     ramp: list[RampWeek] = []
+    # 0.5.0: the goal's dosing (dosing.yaml variants); left out of the JSON when None
+    dosing_variant: str | None = Field(default=None, exclude_if=lambda v: v is None)
     summary: str = ""
     notes: Annotated[list[Note], BeforeValidator(_old_notes)] = []
     fallback: bool = False
@@ -286,6 +294,7 @@ def strategy_for_goal(form: FormValues, checks: Checks) -> PlanStrategy:
         excluded_exercises=excluded,
         limits=limits,
         difficulty_offset=goal.difficulty_offset,
+        dosing_variant=goal.dosing_variant,
         finisher=finisher,  # type: ignore[arg-type]
         ramp=[
             RampWeek(sets_factor=w.sets_factor, rir_delta=w.rir_delta or 0, finisher=w.finisher)

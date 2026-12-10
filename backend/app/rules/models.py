@@ -36,6 +36,7 @@ class Pattern(StrEnum):
     core_rot = "core_rot"
     shoulder = "shoulder"
     calves = "calves"  # 0.3.0: emphasis presets only (no template slot)
+    isolation = "isolation"  # 0.5.0: presets and goals only (curls, extensions, wrist curls)
     conditioning = "conditioning"
 
 
@@ -309,6 +310,11 @@ class ReductionStep(Frozen):
     delta: StrictInt | None = None
     not_in_modes: tuple[GoalMode, ...] = ()
     only_short: bool = False  # 0.4.0: a step of short sessions only (session.yaml short_sessions)
+    # 0.5.0: an `only_short` step also applies to plans dosed with these variants (dosing.yaml
+    # `variants`, e.g. strength: 4 sets with long rests)
+    also_variants: tuple[str, ...] = ()
+    # 0.5.0: a step only for plans dosed with these variants (mains a second set down)
+    only_variants: tuple[str, ...] = ()
     min_sets: StrictInt | None = Field(default=None, ge=1)  # 0.4.0: sets_delta never below this
     message_key: str | None = None
     reason_code: str | None = None
@@ -414,6 +420,14 @@ class SessionFile(Frozen):
 # --- dosing.yaml (§5) -------------------------------------------------------
 
 
+class DoseTempo(Frozen):
+    """0.5.0: a tempo note on an item (display): seconds lowering and pause per rep. The §4
+    time estimate adds them to every rep."""
+
+    eccentric: StrictInt = Field(ge=0)
+    pause: StrictInt = Field(default=0, ge=0)
+
+
 class Dose(Frozen):
     sets: Range
     reps: Range | None = None
@@ -421,6 +435,7 @@ class Dose(Frozen):
     rir: Range
     rest: Range
     note: str | None = None
+    tempo: DoseTempo | None = None  # 0.5.0 (dosing variants, e.g. leg_endurance)
 
     @model_validator(mode="after")
     def _has_target(self) -> "Dose":
@@ -432,11 +447,39 @@ class Dose(Frozen):
 DoseProfile = dict[Literal["all", "beginner", "intermediate"], Dose]
 
 
+def _level_dose(entry: DoseProfile | None, level: Level) -> Dose | None:
+    if entry is None:
+        return None
+    return entry.get(level.value) or entry.get("all")
+
+
+class DosingVariant(Frozen):
+    """0.5.0 (TASK-019): a goal's (or a preset's) dosing. Its profiles replace the mode's
+    profiles of the same name; the others stay. `patterns`: only slots of these patterns use it
+    (empty = every slot)."""
+
+    patterns: tuple[Pattern, ...] = ()
+    profiles: dict[str, DoseProfile] = Field(min_length=1)
+    # strength: a loaded main / secondary whose load fit is below 1 (the weights are light for
+    # the rep range) moves to the next harder ladder rung first; without one it gets `light_tempo`
+    prefer_harder_when_light: bool = False
+    light_tempo: DoseTempo | None = None
+    # hypertrophy: the volume bars' target band is the upper half of the §6 target
+    volume_target: Literal["upper_half"] | None = None
+    note: str = ""
+
+    def lookup(self, profile: str, level: Level, pattern: str | None) -> Dose | None:
+        if self.patterns and pattern not in {p.value for p in self.patterns}:
+            return None
+        return _level_dose(self.profiles.get(profile), level)
+
+
 class DosingFile(Frozen):
     version: str
     units: SecondsUnits
     general_fitness: dict[str, DoseProfile]
     climbing_complement: dict[str, DoseProfile]
+    variants: dict[Name, DosingVariant] = {}  # 0.5.0
 
     @model_validator(mode="after")
     def _all_is_exclusive(self) -> "DosingFile":
@@ -449,11 +492,22 @@ class DosingFile(Frozen):
     def profiles(self, mode: GoalMode) -> dict[str, DoseProfile]:
         return getattr(self, mode.value)
 
-    def lookup(self, mode: GoalMode, profile: str, level: Level) -> Dose | None:
-        entry = self.profiles(mode).get(profile)
-        if entry is None:
-            return None
-        return entry.get(level.value) or entry.get("all")
+    def lookup(
+        self,
+        mode: GoalMode,
+        profile: str,
+        level: Level,
+        pattern: str | None = None,
+        variants: tuple[str, ...] = (),
+    ) -> Dose | None:
+        """The dose of a profile; 0.5.0: the first variant (in order) with this profile for the
+        slot's pattern wins over the mode's."""
+        for name in variants:
+            v = self.variants.get(name)
+            dose = v.lookup(profile, level, pattern) if v is not None else None
+            if dose is not None:
+                return dose
+        return _level_dose(self.profiles(mode).get(profile), level)
 
 
 # --- volume.yaml (§6) -------------------------------------------------------
@@ -568,6 +622,18 @@ class RunningDay(Frozen):
     reason_code: str | None = None
 
 
+class SportDay(Frozen):
+    """0.5.0 (TASK-019): the day before an other-sport day of a goal (team or racket sports):
+    no plyometric item (running_day `plyo_exercises`; hard: the slot gets another exercise or
+    is left out) and, optionally, lower-body mains at the minimum of their set range."""
+
+    sport: Literal["team_sport", "racket_sport"]
+    days_before: StrictInt = Field(ge=1)
+    no_plyometrics: bool = True
+    lower_body_main_sets: Literal["minimum"] | None = None
+    reason_code: str | None = None
+
+
 class PainSubstitute(Frozen):
     same_pattern: bool
     joint_stress: Literal["lower"]
@@ -586,6 +652,11 @@ class RecoveryFile(Frozen):
     climbing_suggestion: ClimbingSuggestion
     climbing_day: ClimbingDay
     running_day: RunningDay | None = None  # 0.3.0
+    sport_days: tuple[SportDay, ...] = ()  # 0.5.0
+
+    def sport_day(self, sport: str | None) -> SportDay | None:
+        return next((d for d in self.sport_days if d.sport == sport), None)
+
     pain_flag: PainFlag
 
 
@@ -958,6 +1029,12 @@ class Requirement(Frozen):
     # when the week has no matching item yet. Every session: a slot of these patterns (of the
     # add role) is turned into the add pattern and restricted, before a slot is added
     restrict_patterns: tuple[Pattern, ...] = ()
+    # 0.5.0: a nice-to-have ("when time allows"): its slots are not protected from the item
+    # cap or the time budget, and an unmet minimum gives no warning
+    optional: bool = False
+    # 0.5.0: a weekly add of a plyometric item goes only to a session that is not the day
+    # before an other-sport day (recovery.yaml sport_days `no_plyometrics`)
+    not_before_sport: bool = False
 
     @model_validator(mode="after")
     def _add_needs_slot(self) -> "Requirement":
@@ -975,6 +1052,16 @@ class Balance(Frozen):
     roles: tuple[Literal["main", "secondary", "accessory"], ...] = ()  # 0.4.0: empty = all
 
 
+class MaxMainSessions(Frozen):
+    """0.5.0: at most `max` sessions with a main of `pattern`; the later ones become
+    `swap_to` mains (e.g. racket sports: one overhead-press main a week)."""
+
+    id: Name
+    pattern: Pattern
+    max: StrictInt = Field(ge=0)
+    swap_to: Pattern
+
+
 class PresetSlotChange(Frozen):
     """0.3.1: a template slot's pattern changed by a preset (e.g. posterior_chain: C4 → hinge)."""
 
@@ -987,12 +1074,18 @@ class Preset(Frozen):
     slot_changes: tuple[PresetSlotChange, ...] = ()
     bonus: Match | None = None
     main_sessions: tuple[MainSessions, ...] = ()
+    max_main_sessions: tuple[MaxMainSessions, ...] = ()  # 0.5.0
     every_session: tuple[Requirement, ...] = ()
     weekly: tuple[Requirement, ...] = ()
     balance: tuple[Balance, ...] = ()
     finisher: Literal["always", "off"] | None = None
     max_plyo_items: StrictInt | None = Field(default=None, ge=0)
     upper_body_sets: Literal["minimum"] | None = None
+    # 0.5.0: those upper-body items are held there (reason maintenance_sets: no time fill or
+    # high-week set), like legs at maintenance
+    hold_upper_body: bool = False
+    # 0.5.0: the preset's dosing variant (dosing.yaml `variants`), e.g. leg_endurance
+    dosing_variant: Name | None = None
     # 0.4.1: lower-body secondaries at the minimum of their set range (legs at maintenance)
     lower_body_secondary_sets: Literal["minimum"] | None = None
     # 0.4.2: §6 minimum warnings of these muscles are kept but marked suppressed (lighter on
@@ -1085,7 +1178,8 @@ class Limit(Frozen):
 
 
 class OtherSport(Frozen):
-    type: Literal["none", "climbing", "running"] = "none"
+    # 0.5.0: team_sport, racket_sport (recovery.yaml sport_days)
+    type: Literal["none", "climbing", "running", "team_sport", "racket_sport"] = "none"
     ask_days: bool = False
     required: bool = False
 
@@ -1096,6 +1190,15 @@ class GoalWeek(Frozen):
     sets_factor: float | None = Field(default=None, gt=0, le=1)
     rir_delta: StrictInt | None = Field(default=None, ge=0)
     finisher: Literal["auto", "never", "always"] | None = None
+
+
+class GoalFillItem(Frozen):
+    """0.5.0: an extra time-fill item of a goal (tried before session.yaml's), e.g. a wrist
+    curl "when time allows"; `ids`: only these exercises (none fits: no item)."""
+
+    pattern: Pattern
+    dosing: str
+    ids: tuple[Name, ...] = ()
 
 
 class Goal(Frozen):
@@ -1123,6 +1226,12 @@ class Goal(Frozen):
     # (None: the file's `two_session_rules`)
     rules: tuple[str, ...] = ()
     two_session_rules: tuple[str, ...] | None = None
+    # 0.5.0 (TASK-019): the goal's dosing (dosing.yaml `variants`; None: the mode's §5 dosing)
+    dosing_variant: Name | None = None
+    # 0.5.0: extra time-fill items, tried before session.yaml's (§4.2)
+    fill_items: tuple[GoalFillItem, ...] = ()
+    # 0.5.0: frames the goal can't plan (the sweep's known exceptions): the form prevents them
+    min_session_min: StrictInt | None = None
 
 
 class GoalsFile(Frozen):

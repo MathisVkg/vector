@@ -21,6 +21,7 @@ suggestion is `unavailable`; planning never needs it.
 """
 
 import json
+import logging
 import re
 import uuid
 from functools import lru_cache
@@ -35,6 +36,8 @@ from app.planner.base import InvalidRequest, check_days
 from app.planner.strategy import EVIDENCE_MAX, normalize, quote_ok
 from app.plans.schema import WEEKDAYS
 from app.rules.models import RuleSet
+
+logger = logging.getLogger(__name__)
 
 FEATURE = "goal_suggest"
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -65,7 +68,17 @@ SPORT_GOAL_WORDS = {
     "preparing_for_climbing": ("climb", "boulder"),
     "alongside_climbing": ("climb", "boulder"),
     "alongside_running": ("run", "jog", "marathon", "race", "km", "trail", "5k", "10k"),
-}
+    # TASK-019 (0.5.0): the new sport goals
+    "alongside_team_sports": (
+        "football", "soccer", "basketball", "handball", "hockey", "rugby", "volleyball",
+        "futsal", "team", "match", "league", "club",
+    ),
+    "alongside_racket_sports": (
+        "tennis", "padel", "badminton", "squash", "racket", "racquet", "pickleball",
+        "ping",
+    ),
+    "preparing_for_skiing": ("ski", "snowboard", "slope", "piste"),
+}  # fmt: skip
 
 
 def sport_named(goal_id: str, text: str) -> bool:
@@ -280,11 +293,11 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
 
 
 def brief(text: str, rules: RuleSet, form: dict[str, Any]) -> dict[str, Any]:
-    """What the model gets: the text, the goal list, the form values and the limits (no
-    health data)."""
+    """What the model gets: the goal list, the limits, the form values and the text (no
+    health data). TASK-019: the fixed parts first, so the model server's prompt cache keeps
+    them between calls; only the form and the text change."""
     inputs = rules.rule_set.inputs
     return {
-        "text": text,
         "goals": [
             {
                 "id": g.id,
@@ -295,15 +308,47 @@ def brief(text: str, rules: RuleSet, form: dict[str, Any]) -> dict[str, Any]:
             for g in rules.goals.goals
         ],  # fmt: skip
         "focus_options": sorted(n for n, p in rules.emphasis.presets.items() if not p.internal),
-        "form": {
-            k: form.get(k)
-            for k in ("goal_id", "sessions_per_week", "max_session_min", "days", "other_sport_days")
-        },  # fmt: skip
         "limits": {
             "sessions_per_week": [inputs.sessions_per_week.min, inputs.sessions_per_week.max],
             "max_session_min": [inputs.max_session_min.min, inputs.max_session_min.max],
         },
+        "form": {
+            k: form.get(k)
+            for k in ("goal_id", "sessions_per_week", "max_session_min", "days", "other_sport_days")
+        },  # fmt: skip
+        "text": text,
     }
+
+
+WARMUP_TEXT = "general fitness"
+
+
+async def warm_up() -> None:
+    """TASK-019: one goal suggestion in the background after the model server is found (app
+    start, server back), so it loads the model before a person asks. Not a user call: logged as
+    `goal_suggest_warmup` with no user; never raises."""
+    from app.rules import get_rules
+
+    try:
+        rules = get_rules()
+        prompt = load_prompt(FEATURE)
+        if not client.configured():
+            return
+        facts = brief(WARMUP_TEXT, rules, {})
+        res = await client.call(
+            feature=FEATURE,
+            prompt=prompt,
+            system=prompt.render(),
+            user=json.dumps(facts, ensure_ascii=False, separators=(",", ":")),
+            schema=model_for(rules),
+            log_input=facts,
+            user_id=None,
+            timeout=get_settings().LLM_SUGGEST_TIMEOUT_S,
+            warmup=True,
+        )
+        logger.info("LLM warm-up %s in %d ms", "done" if res.value else "failed", res.latency_ms)
+    except Exception:  # a warm-up must never break anything
+        logger.exception("LLM warm-up failed")
 
 
 async def suggest(
