@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §7
 # Minimum rest days per weekly layout are in templates.yaml (§3.2).
 
-version: 0.5.0
+version: 0.5.1
 
 spacing:
   no_consecutive_full_body_days: true          # §7 [HARD]
@@ -69,6 +69,25 @@ sport_days:
     days_before: 1
     no_plyometrics: true
     reason_code: sport_day
+
+# 0.5.1 (TASK-019b) – the day before the week's key sport day: the match (team sports) or the
+# long run (running), taken as the week's last day of that sport. That session has at most one
+# lower-body item at 2 sets, without tempo, jumps or high groin load (adductor items); the other
+# leg slots move to the session furthest from the next sport day. The strategy keeps gym days
+# off that day when it can, then with 1 rest day between gym sessions (sport days don't count);
+# days the user picked win.
+sport_day_light:
+  sports: [team_sport, running]
+  key_day: last_in_week
+  days_before: 1
+  max_lower_items: 1
+  lower_sets: 2
+  lower_patterns: [squat, lunge, hinge, calves]
+  no_tempo: true
+  no_plyometrics: true
+  avoid_primary_muscles: [hip_adductors]
+  relaxed_min_rest_days: 1
+  reason_code: sport_day_light
 
 # §7 – pain flag on an exercise in the last session
 pain_flag:

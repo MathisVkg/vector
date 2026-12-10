@@ -3,7 +3,7 @@
 # Exercise ladders (goblet squat -> split squat ...) belong to the exercise catalogue,
 # not here. This file only defines the mechanisms.
 
-version: 0.5.0
+version: 0.5.1
 
 # §8.1 – double progression (loaded exercises)
 double_progression:

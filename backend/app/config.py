@@ -15,7 +15,7 @@ def _default_dir(name: str) -> Path:
     return next((c for c in candidates if c.is_dir()), candidates[-1])
 
 
-DEFAULT_RULES_VERSION = "0.5.0"
+DEFAULT_RULES_VERSION = "0.5.1"
 
 
 def default_rules_dir() -> Path:

@@ -147,10 +147,16 @@ class TimeFill:
         here = {it.exercise_id for it in items}
         if options is None:
             options = [*self._goal_items(), *self.tf.new_items]
+        light = self.ctx.rules.recovery.sport_day_light
+        light_lower = (
+            {p.value for p in light.lower_patterns}
+            if light is not None and session.template in self.run.light
+            else set()
+        )  # 0.5.1: no leg item is added the day before the key sport day
         for option in options:
             pattern = option.pattern.value
             ids = set(getattr(option, "ids", ()))
-            if pattern in have or (ids and ids & here):
+            if pattern in have or (ids and ids & here) or pattern in light_lower:
                 continue
             n = 1
             while f"{session.template}F{n}" in taken:

@@ -171,6 +171,16 @@ def numbers_in(quote: str) -> set[int]:
     return out
 
 
+def sentence_of(quote: str, text: str) -> str | None:
+    """0.5.1: the sentence of `text` (split at . ! ? ; and line ends) that contains the quote;
+    None when the quote spans sentences or isn't there. At most GOAL_QUOTE_MAX characters."""
+    q = normalize(quote).strip(" .,!?;:")
+    for part in re.split(r"[.!?;\n]+", text):
+        if q and q in normalize(part) and len(part.strip()) <= GOAL_QUOTE_MAX:
+            return part.strip()
+    return None
+
+
 def days_in(quote: str) -> set[str]:
     """The weekdays a quote names ("weekend" = Saturday and Sunday)."""
     words = set(_words(quote))
@@ -260,6 +270,12 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
                 drop("range")
                 continue
         if name in ("other_sport_days", "training_days"):
+            if not set(value) <= days_in(quote) and name == "other_sport_days":
+                # 0.5.1 (F1): the sentence of the text that holds the quote ("Football on
+                # Tuesday and Thursday, matches on Saturday" quoted in part)
+                sentence = sentence_of(quote, text)
+                if sentence and set(value) <= days_in(sentence):
+                    quote = sentence
             if not set(value) <= days_in(quote):
                 drop("value_not_in_quote")
                 continue

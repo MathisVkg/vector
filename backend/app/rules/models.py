@@ -634,6 +634,31 @@ class SportDay(Frozen):
     reason_code: str | None = None
 
 
+class SportDayLight(Frozen):
+    """0.5.1 (TASK-019b): the session the day before the week's key sport day (the match / the
+    long run: the week's last day of that sport) is light on the legs: at most
+    `max_lower_items` lower-body items at `lower_sets` sets, no tempo, no plyometric item and
+    no item with a primary muscle in `avoid_primary_muscles` (high groin load). The other
+    lower-body slots move to the session furthest from the next sport day. The strategy keeps
+    gym days off that day when it can (`relaxed_min_rest_days` between gym sessions if that is
+    the only way); the user's own days win."""
+
+    sports: tuple[Literal["team_sport", "running"], ...] = Field(min_length=1)
+    key_day: Literal["last_in_week"] = "last_in_week"
+    days_before: StrictInt = Field(default=1, ge=1)
+    max_lower_items: StrictInt = Field(default=1, ge=0)
+    lower_sets: StrictInt = Field(default=2, ge=1)
+    lower_patterns: tuple[Pattern, ...] = Field(min_length=1)
+    no_tempo: bool = True
+    no_plyometrics: bool = True
+    avoid_primary_muscles: tuple[str, ...] = ()
+    relaxed_min_rest_days: StrictInt = Field(default=1, ge=0)
+    reason_code: str | None = None
+
+    def applies(self, sport: str | None) -> bool:
+        return sport in self.sports
+
+
 class PainSubstitute(Frozen):
     same_pattern: bool
     joint_stress: Literal["lower"]
@@ -653,6 +678,7 @@ class RecoveryFile(Frozen):
     climbing_day: ClimbingDay
     running_day: RunningDay | None = None  # 0.3.0
     sport_days: tuple[SportDay, ...] = ()  # 0.5.0
+    sport_day_light: SportDayLight | None = None  # 0.5.1
 
     def sport_day(self, sport: str | None) -> SportDay | None:
         return next((d for d in self.sport_days if d.sport == sport), None)
@@ -1035,6 +1061,9 @@ class Requirement(Frozen):
     # 0.5.0: a weekly add of a plyometric item goes only to a session that is not the day
     # before an other-sport day (recovery.yaml sport_days `no_plyometrics`)
     not_before_sport: bool = False
+    # 0.5.1: every session – session i restricts its slot to `rotate[i % n]` instead of the
+    # match (arms_and_delts: biceps, side delts, triceps in turn)
+    rotate: tuple[Match, ...] = ()
 
     @model_validator(mode="after")
     def _add_needs_slot(self) -> "Requirement":
@@ -1050,6 +1079,8 @@ class Balance(Frozen):
     denominator: tuple[str, ...] = Field(min_length=1)
     min: float = Field(gt=0)
     roles: tuple[Literal["main", "secondary", "accessory"], ...] = ()  # 0.4.0: empty = all
+    # 0.5.1: while it fails, the high week adds sets only on the numerator side
+    high_week_favoured_only: bool = False
 
 
 class MaxMainSessions(Frozen):
@@ -1084,6 +1115,18 @@ class Preset(Frozen):
     # 0.5.0: those upper-body items are held there (reason maintenance_sets: no time fill or
     # high-week set), like legs at maintenance
     hold_upper_body: bool = False
+    # 0.5.1: held upper-body mains at this many sets (below the range's minimum: maintenance
+    # for real; reason maintenance_sets counts as a set trim), e.g. 2
+    upper_main_sets: StrictInt | None = Field(default=None, ge=1)
+    # 0.5.1: an isolation item of one of these muscles is skipped (its slot takes another
+    # muscle of the rotation) when the week's other items already reach the middle of the §6
+    # band for it (triceps from pressing)
+    isolation_volume_cap: tuple[str, ...] = ()
+    # 0.5.1: a goal rule that applies only from this many sessions a week / minutes a session
+    # (Build muscle's chest volume: 3 × 60; shorter weeks keep their core work)
+    min_sessions: StrictInt | None = Field(default=None, ge=1)
+    min_session_min: StrictInt | None = Field(default=None, ge=1)
+    levels: tuple[Level, ...] = ()  # 0.5.1: a goal rule for these levels only (empty: all)
     # 0.5.0: the preset's dosing variant (dosing.yaml `variants`), e.g. leg_endurance
     dosing_variant: Name | None = None
     # 0.4.1: lower-body secondaries at the minimum of their set range (legs at maintenance)
@@ -1232,6 +1275,9 @@ class Goal(Frozen):
     fill_items: tuple[GoalFillItem, ...] = ()
     # 0.5.0: frames the goal can't plan (the sweep's known exceptions): the form prevents them
     min_session_min: StrictInt | None = None
+    # 0.5.1: §6 minimum warnings of these muscles are kept but marked suppressed (trained less
+    # on purpose by this goal; added to its presets' lists)
+    quiet_volume_muscles: tuple[str, ...] = ()
 
 
 class GoalsFile(Frozen):

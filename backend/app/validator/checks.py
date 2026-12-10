@@ -186,7 +186,11 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                     out.append(
                         Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}")
                     )
-            elif r.reason == "time_budget_trim" and not removable(slot):
+            elif (
+                r.reason == "time_budget_trim"
+                and not removable(slot)
+                and not (layout is not None and slot.id in layout.soft)  # 0.5.0 / 0.5.1
+            ):
                 out.append(
                     Violation(
                         "slot", s.order, slot.id, "the §4 reduction order never removes this slot"

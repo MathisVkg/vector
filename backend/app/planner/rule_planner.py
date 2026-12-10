@@ -28,7 +28,7 @@ from app.plans.schema import (
     VolumeLine,
     WeekModifier,
 )
-from app.rules.models import Dose, GoalMode, Role, Slot
+from app.rules.models import Dose, GoalMode, Match, Pattern, Role, Slot
 from app.validator.emphasis import (
     LOWER_BODY,
     UPPER_BODY,
@@ -36,6 +36,7 @@ from app.validator.emphasis import (
     active_presets,
     all_presets,
     blocked_sessions,
+    light_sessions,
     sport_blocked_sessions,
     strategy_layout,
 )
@@ -45,6 +46,7 @@ from app.validator.rules_math import (
     ctx_min_sets,
     dose_for,
     exclusion,
+    minimum_factor,
     scale_sets,
     session_seconds,
     sets_range,
@@ -62,6 +64,7 @@ FINISHER_INTERVAL = "intervals"  # session.yaml finisher.formats: 30 s work / 30
 
 MAINTENANCE = "maintenance_sets"  # 0.4.1: held at the minimum; no set is added (fill, high)
 SPORT_DAY = "sport_day"  # 0.5.0: the day before a team / racket sport day (held too)
+SPORT_DAY_LIGHT = "sport_day_light"  # 0.5.1: the day before the match / the long run
 HARDER_VARIANT = "harder_variant"  # 0.5.0 strength dosing: light weights, a harder rung
 LIGHT_TEMPO = "light_load_tempo"  # 0.5.0 strength dosing: light weights, no harder rung
 GOAL_FINISHER = "goal_finisher"  # 0.4.2: one of the goal's finishers (goals.yaml `finishers`)
@@ -70,7 +73,7 @@ GOAL_FINISHER = "goal_finisher"  # 0.4.2: one of the goal's finishers (goals.yam
 def held_sets(it) -> bool:
     """An item kept at its minimum sets on purpose (legs at maintenance, 0.4.1; the day
     before a sport day, 0.5.0)."""
-    return any(r.code in (MAINTENANCE, SPORT_DAY) for r in it.reasons)
+    return any(r.code in (MAINTENANCE, SPORT_DAY, SPORT_DAY_LIGHT) for r in it.reasons)
 
 
 @dataclass
@@ -161,12 +164,83 @@ class _Run:
         self.before_climb: set[str] = set()  # templates the day before a climbing day
         self.before_run: set[str] = set()  # templates the day before a run
         self.before_sport: set[str] = set()  # 0.5.0: the day before a team / racket sport day
+        self.light: set[str] = set()  # 0.5.1: templates the day before the key sport day
         self.sport_rule = (
             self.rules.recovery.sport_day(self.strategy.external_activity.type)
             if self.strategy is not None and self.strategy.external_activity is not None
             else None
         )
         self._best_fit = 0.0
+
+    def _isolation_cap(self, picks: list[_Pick]) -> None:
+        """0.5.1 (preset `isolation_volume_cap`): an isolation item of a capped muscle (triceps)
+        is swapped for another muscle of the rotation (the one with the fewest weekly sets)
+        when the week's other items already reach the middle of its §6 target band."""
+        if self.layout is None:
+            return
+        caps = {m for _, p in self.presets for m in p.isolation_volume_cap}
+        if not caps:
+            return
+        rotation = [m for _, p in self.presets for q in p.every_session
+                    for r in q.rotate for m in r.muscles]  # fmt: skip
+        level = self.rules.volume.levels[self.level]
+
+        def weekly(skip: _Pick | None = None) -> Counter:
+            out: Counter = Counter()
+            for p in picks:
+                if p is skip or p.item is None or p.item.role == "finisher":
+                    continue
+                ex = self.ctx.catalogue.get(p.item.exercise_id)
+                n = p.item.sets * self.multiplicity[p.template]
+                for m in ex.muscles.primary:
+                    out[m] += n
+                for m in ex.muscles.secondary:
+                    out[m] += 0.5 * n
+            return out
+
+        for p in picks:
+            if p.item is None or p.slot.pattern.value != "isolation":
+                continue
+            ex = self.ctx.catalogue.get(p.item.exercise_id)
+            hit = set(ex.muscles.primary) & caps
+            if not hit:
+                continue
+            volume = weekly(skip=p)
+            middle = {m: (level.target.min + level.target.max)
+                      * minimum_factor(self.rctx, m) // 2 for m in hit}  # fmt: skip
+            if not all(volume[m] >= middle[m] for m in hit):
+                continue
+            others = sorted((m for m in dict.fromkeys(rotation) if m not in caps),
+                            key=lambda m: (volume[m], rotation.index(m)))  # fmt: skip
+            rules = self.layout.restrict.get(p.slot.id, [])
+            old, used, why = p.item, self.used.pop(p.item.exercise_id, None), list(p.reasons)
+            for m in others:
+                self.layout.restrict[p.slot.id] = [
+                    (key, Match(patterns=(Pattern.isolation,), muscles=(m,)))
+                    if set(match.muscles) & caps else (key, match)
+                    for key, match in rules
+                ]  # fmt: skip
+                p.item, p.reasons = None, []
+                if self._fill(p):
+                    self.layout.notes.append(
+                        f"isolation_volume_cap: {p.slot.id} {old.exercise_id} -> "
+                        f"{p.item.exercise_id} ({', '.join(sorted(hit))} at "
+                        f"{max(volume[m] for m in hit):g} sets)"
+                    )
+                    break
+            else:  # nothing else fits: the capped item stays
+                self.layout.restrict[p.slot.id] = rules
+                p.item, p.reasons = old, why
+                if used is not None:
+                    self.used[old.exercise_id] = used
+
+    def _light_args(self, days) -> dict:
+        """0.5.1: the light / heavy sessions (recovery.yaml sport_day_light)."""
+        act = self.strategy.external_activity if self.strategy is not None else None
+        sport = act.type if act is not None else None
+        dates = self.ctx.running_days if sport == "running" else self.ctx.sport_days
+        light, heavy = light_sessions(self.rules, self.ctx.request.week_start, days, dates, sport)
+        return {"light": light, "heavy": heavy}
 
     def _ladder_prefer(self, ids, gate: bool = False) -> set[str]:
         """0.3.1: a preferred exercise with easier rungs is planned on the fitting rung: the
@@ -237,8 +311,10 @@ class _Run:
                     self.rules, self.ctx.request.week_start, days, self.ctx.sport_days,
                     self.sport_rule.sport if self.sport_rule else None,
                 ),
+                **self._light_args(days),
             )  # fmt: skip
             templates = self.layout.templates
+            self.light = set(self.layout.light)
             self.before_climb, self.before_run = self._days_before(order, days)
             if self.sport_rule is not None:
                 blocked = sport_blocked_sessions(
@@ -278,6 +354,8 @@ class _Run:
                         slot_id=pick.slot.id, pattern=pick.slot.pattern.value, reason=reason
                     )
                 )
+
+        self._isolation_cap(picks)  # 0.5.1: no triceps isolation when pressing covers them
 
         # 10. weekly volume maximum (§6): trim sets within the §5 ranges
         self.picks = picks
@@ -803,6 +881,14 @@ class _Run:
             out = [e for e in out if e.id not in self.plyo]  # 0.5.0: hard (no jumps)
             if not out:
                 return out
+        light = self.rules.recovery.sport_day_light
+        if light is not None and pick.template in self.light:  # 0.5.1: hard
+            avoid = set(light.avoid_primary_muscles)
+            out = [e for e in out
+                   if not (light.no_plyometrics and e.id in self.plyo)
+                   and not set(e.muscles.primary) & avoid]  # fmt: skip
+            if not out:
+                return out
         limit = min(
             (p.max_plyo_items for _, p in self.presets if p.max_plyo_items is not None),
             default=None,
@@ -945,9 +1031,22 @@ class _Run:
             sets = dose.sets.min  # 0.5.0: no heavy legs the day before a team-sport day
         if held:
             sets = dose.sets.min  # 0.4.1: legs at maintenance (preparing for climbing)
+            upper_sets = [p.upper_main_sets for p in upper_min
+                          if p.hold_upper_body and p.upper_main_sets]  # fmt: skip
+            if pattern in UPPER_BODY and role == "main" and upper_sets:
+                sets = min(sets, min(upper_sets))  # 0.5.1: maintenance for real (2 sets)
         mod = self.modifier
         if mod is not None:
             sets = scale_sets(sets, mod.sets_factor, role)
+        light_rule = self.rules.recovery.sport_day_light
+        light_legs = (
+            light_rule is not None
+            and pick.template in self.light
+            and role != "finisher"
+            and pattern in {p.value for p in light_rule.lower_patterns}
+        )
+        if light_legs:
+            sets = min(sets, light_rule.lower_sets)  # 0.5.1: one light leg item, 2 sets
         rir = _rir(dose, mod)
         seconds = ex.measure == "seconds"
         loads = achievable_loads(self.ctx.capabilities, ex.load)
@@ -964,10 +1063,14 @@ class _Run:
         if sport_legs:
             reasons.append(Reason(code=self.sport_rule.reason_code or SPORT_DAY))
         tempo = dose.tempo
-        if getattr(pick, "light", False):
+        if getattr(pick, "light", False) and not light_legs:
             variant = self._strength_variant(pick.slot.pattern.value)
             tempo = variant.light_tempo if variant is not None else tempo
             reasons.append(Reason(code=LIGHT_TEMPO))
+        if light_legs:
+            if light_rule.no_tempo:
+                tempo = None
+            reasons.append(Reason(code=light_rule.reason_code or SPORT_DAY_LIGHT))
         target = self.ladder_target.get(ex.id)
         if target is not None and self.rules.emphasis.ladder_reason_code:
             name = self.ctx.catalogue.get(target).name
@@ -1065,7 +1168,17 @@ class _Run:
         mine = {p.slot.pattern.value, p.item.pattern if p.item else ""}
         lay = self.layout
         if lay is not None and p.slot.id in lay.soft:
-            return False  # 0.5.0: "when time allows"
+            # 0.5.0: "when time allows"; 0.5.1: unless it is the week's last item of a pattern
+            # the strategy requires (a leg slot moved off the day before the match)
+            if self.strategy is None:
+                return False
+            week = {
+                x
+                for q in self.picks
+                if q is not p and q.item is not None
+                for x in (q.slot.pattern.value, q.item.pattern)
+            }
+            return bool(mine & set(self.strategy.required_patterns) - week)
         if lay is not None and p.slot.id in lay.keep:
             return True  # 0.4.1: a goal rule's slot (grip, core) is kept too
         st = self.strategy
@@ -1353,6 +1466,8 @@ class _Run:
                 break
             if p.item is None or p.slot.id not in soft:
                 continue
+            if self._protected(p):  # 0.5.1: the week's last item of a required pattern
+                continue
             removed.append(
                 RemovedSlot(slot_id=p.slot.id, pattern=p.slot.pattern.value,
                             reason="time_budget_trim")
@@ -1477,16 +1592,24 @@ class _Run:
         warning for one muscle, one grouped warning for several. None in a modifier week;
         0.4.1 `lighter` (strategist): computed in a lighter week too, marked suppressed.
         0.4.2: the muscles of the active presets' `quiet_volume_muscles` (legs at maintenance)
-        get their own warning, marked suppressed."""
+        get their own warning, marked suppressed. 0.5.1: the goal's `quiet_volume_muscles` too."""
         if self.modifier is not None and not lighter:
             return []
         low = below_minimum(sessions, self)
-        quiet = {m for _, p in self.presets for m in p.quiet_volume_muscles}
+        quiet = self.quiet_muscles
         out = self._volume_warnings(sessions, low - quiet)
         if lighter:
             out = [w.model_copy(update={"suppressed": True}) for w in out]
         held = self._volume_warnings(sessions, low & quiet)
         return out + [w.model_copy(update={"suppressed": True}) for w in held]
+
+    @property
+    def quiet_muscles(self) -> set[str]:
+        """0.4.2: the active presets' `quiet_volume_muscles`; 0.5.1: and the goal's (muscles
+        lighter on purpose: their §6 minimum warnings are kept but suppressed)."""
+        quiet = {m for _, p in self.presets for m in p.quiet_volume_muscles}
+        goal = self.rules.goals.get(getattr(self.strategy, "goal_id", None) or "")
+        return quiet | set(goal.quiet_volume_muscles if goal is not None else ())
 
     def _volume_warnings(self, sessions, low: set[str]) -> list[PlanWarning]:
         if not low:

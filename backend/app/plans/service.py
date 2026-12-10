@@ -263,9 +263,13 @@ def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> F
 
 
 def strategy_request(options: GenerateOptions, strategy: PlanStrategy) -> GenerateOptions:
-    """The request planned with: the strategy's mode, sessions, minutes and days."""
+    """The request planned with: the strategy's mode, sessions, minutes and days. 0.5.1: its
+    day spacing when it has one (else the request's, e.g. a started week)."""
+    opts = strategy_options(strategy)
+    if opts.get("spacing_sessions") is None:
+        opts["spacing_sessions"] = options.spacing_sessions
     return replace(options, **{k: (tuple(v) if k == "days" else v)
-                               for k, v in strategy_options(strategy).items()})  # fmt: skip
+                               for k, v in opts.items()})  # fmt: skip
 
 
 def with_strategy(ctx: PlanContext, strategy: PlanStrategy, week_focus=None) -> PlanContext:

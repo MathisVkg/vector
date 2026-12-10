@@ -38,7 +38,7 @@
 #   min_session_min        – 0.5.0: shortest session the goal can plan (sweep exception; the
 #                            form offers no shorter one for this goal)
 
-version: 0.5.0
+version: 0.5.1
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -227,6 +227,8 @@ goals:
       - { id: goblet_squat, level: normal }
       - { id: dumbbell_floor_press, level: normal }
     finisher: never
+    # 0.5.1: volume warnings kept in the meta but suppressed (not the goal's focus)
+    quiet_volume_muscles: [forearms, rear_delts, side_delts]
     block:
       - { volume_level: normal }
       - { volume_level: normal }
@@ -257,6 +259,10 @@ goals:
       - { id: rear_delt_fly, level: normal }
     excluded: { groups: [plyometric] }
     finisher: never
+    # 0.5.1: weekly chest at least at the middle of the §6 band (two horizontal-push mains and
+    # a third push when time allows)
+    rules: [chest_volume]
+    two_session_rules: [core_every_session, chest_volume_two]
     block:
       - { volume_level: normal }
       - { volume_level: normal }
@@ -311,8 +317,11 @@ goals:
     finisher: never
     other_sport: { type: team_sport, ask_days: true, required: false }
     # upper body at maintenance (minimum sets, held); the day before a sport day: no jumps and
-    # lower-body mains at their minimum (recovery.yaml sport_days)
+    # lower-body mains at their minimum (recovery.yaml sport_days); 0.5.1: the day before the
+    # match (the week's last sport day) one light leg item (recovery.yaml sport_day_light)
     rules: [upper_body_maintenance]
+    quiet_volume_muscles: [chest, front_delts, side_delts, rear_delts, triceps, biceps, lats,
+                           upper_back, forearms]
     block:
       - { volume_level: normal }
       - { volume_level: normal }
@@ -336,17 +345,16 @@ goals:
       - { id: lateral_lunge, level: strong }
       - { id: split_squat, level: strong }
       - { id: side_lying_external_rotation, level: normal }
-      - { id: dumbbell_reverse_wrist_curl, level: normal }
+      - { id: dumbbell_reverse_wrist_curl, level: strong }
       - { id: dumbbell_wrist_curl, level: normal }
       - { id: bodyweight_single_leg_rdl, level: normal }
     finisher: never
     other_sport: { type: racket_sport, ask_days: true, required: false }
-    # at most one overhead-press main a week; the day before a sport day: no jumps
-    rules: [overhead_main_limit]
-    # wrist and forearm work when time allows
-    fill_items:
-      - { pattern: isolation, dosing: accessory,
-          ids: [dumbbell_reverse_wrist_curl, dumbbell_wrist_curl] }
+    # at most one overhead-press main a week; the day before a sport day: no jumps.
+    # 0.5.1: a wrist / forearm item every week (2 sets, kept over lower-value accessories)
+    rules: [overhead_main_limit, wrist_weekly]
+    # 0.5.1: volume warnings kept in the meta but suppressed (not the goal's focus)
+    quiet_volume_muscles: [chest, triceps, lower_back]
     block:
       - { volume_level: normal }
       - { volume_level: normal }
@@ -371,13 +379,20 @@ goals:
       - { id: single_leg_rdl, level: strong }
       - { id: side_plank, level: normal }
     finisher: auto
-    # leg intervals (seconds-measured, not already in the session)
-    finishers: [high_knees, jumping_jack, wall_sit, mountain_climber]
-    rules: [upper_body_maintenance]
+    # 0.5.1: leg intervals (seconds-measured, not already in the session); none in the deload
+    finishers: [wall_sit, high_knees, jumping_jack]
+    # 0.5.1: upper mains at 2 sets; side / anti-rotation core every session
+    rules: [upper_body_two_sets, side_core_every_session]
+    quiet_volume_muscles: [chest, front_delts, side_delts, rear_delts, triceps, biceps, lats,
+                           upper_back]
+    # 0.5.1: spare time goes to the legs first (lower-body sets at least 1.5 × upper)
+    fill_items:
+      - { pattern: lunge, dosing: accessory }
+      - { pattern: squat, dosing: accessory }
     # sweep exception: 30-min sessions can't hold the 3-s tempo leg sets (form: 45+)
     min_session_min: 45
     block:
       - { volume_level: normal }
       - { volume_level: normal }
       - { volume_level: high }
-      - { volume_level: low }
+      - { volume_level: low, finisher: never }

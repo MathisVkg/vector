@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.5.0
+version: 0.5.1
 
 codes:
   - code: fits_equipment
@@ -157,3 +157,8 @@ codes:
     key: reason.sport_day
     meaning: the day before an other-sport day (team or racket sports) - no jumps, lighter legs
     sentence: Kept easier on your legs before your sport day.
+  # --- 0.5.1 (TASK-019b) ---
+  - code: sport_day_light
+    key: reason.sport_day_light
+    meaning: the session the day before the match or the long run - one light leg item, no tempo or jumps
+    sentence: "Lighter legs: you play tomorrow."

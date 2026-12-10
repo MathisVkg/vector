@@ -600,6 +600,9 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
         refs.append(
             ("recovery.yaml", "running_day.reason_code", r.recovery.running_day.reason_code)
         )
+    if r.recovery.sport_day_light is not None:  # 0.5.1
+        refs.append(("recovery.yaml", "sport_day_light.reason_code",
+                     r.recovery.sport_day_light.reason_code))  # fmt: skip
     return refs
 
 

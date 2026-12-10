@@ -34,6 +34,8 @@ class Layout:
     optional: dict[str, Match] = field(default_factory=dict)
     # 0.5.0: slots of `optional` requirements ("when time allows"): never protected
     soft: set[str] = field(default_factory=set)
+    # 0.5.1: templates the day before the week's key sport day (recovery.yaml sport_day_light)
+    light: set[str] = field(default_factory=set)
     notes: list[str] = field(default_factory=list)
 
 
@@ -98,13 +100,18 @@ def strategy_layout(
     short: bool = False,
     every_session: Sequence[str] = (),
     sport_blocked: Iterable[int] = (),
+    light: Iterable[int] = (),
+    heavy: int | None = None,
 ) -> Layout:
     """The week's templates after the preset changes. `order` is the template of every session
     in week order; `blocked` the session indexes next to a climbing day (no `v_pull` main is
     swapped into their template, §7). `short`: the short template variants (0.4.0).
     `every_session`: patterns the goal needs in every session (goals.yaml, 0.4.0).
     `sport_blocked` (0.5.0): session indexes the day before an other-sport day with no jumps
-    (recovery.yaml sport_days): a `not_before_sport` add never goes there."""
+    (recovery.yaml sport_days): a `not_before_sport` add never goes there.
+    `light` / `heavy` (0.5.1): session indexes the day before the week's key sport day and the
+    session furthest from the next sport day (`light_sessions`): the light templates keep at
+    most `max_lower_items` lower-body slots; the others move to the heavy template."""
     base = rules.templates.resolved(mode, short=short)
     names = list(dict.fromkeys(order))
     slots: dict[str, list[Slot]] = {n: list(base[n]) for n in names}
@@ -154,6 +161,11 @@ def strategy_layout(
 
     def restricted(slot_id: str) -> bool:
         return slot_id in lay.restrict
+
+    def serves(slot_id: str, match: Match) -> bool:
+        """0.5.1: a restricted slot still takes a weekly restriction whose match implies each
+        of its restrictions (a split squat is also the session's single-leg item)."""
+        return all(_implies(match, m) for _k, m in lay.restrict.get(slot_id, []))
 
     def add_target(add, among: Sequence[str] | None = None) -> str:
         """0.4.2: where a weekly add goes: the last template, or the one with the fewest slots
@@ -224,6 +236,8 @@ def strategy_layout(
             patterns = {p.value for p in q.match.patterns}
             pick_level = bool(q.match.ids or q.match.muscles or q.match.unilateral is not None)
             for si, n in enumerate(names):
+                # 0.5.1: `rotate` – this session's own match (arms: biceps, side delts, triceps)
+                here = q.rotate[si % len(q.rotate)] if q.rotate else q.match
                 if not pick_level:
                     count = len(pattern_slots(n, patterns, q.role))
                     if "restrict" in q.fix and q.restrict_patterns and q.add is not None:
@@ -263,7 +277,7 @@ def strategy_layout(
                             if any(m == q.match for _k, m in lay.restrict[sid]):
                                 found += 1
                             continue
-                        lay.restrict.setdefault(sid, []).append((key, q.match))
+                        lay.restrict.setdefault(sid, []).append((key, here))
                         if preset.internal:
                             lay.keep.add(sid)
                         found += 1
@@ -287,7 +301,7 @@ def strategy_layout(
                     )
                     s = add_slot(n, pat, q.add.role, q.add.dosing, key,
                                  keep=preset.internal, soft=q.optional)  # fmt: skip
-                    lay.restrict.setdefault(s.id, []).append((key, q.match))
+                    lay.restrict.setdefault(s.id, []).append((key, here))
                     found += 1
         # weekly requirements
         for q in preset.weekly:
@@ -317,6 +331,9 @@ def strategy_layout(
                         free = [
                             i for i in pattern_slots(n, where, q.role)
                             if not restricted(slots[n][i].id)
+                        ] or [  # 0.5.1: then a slot it serves too
+                            i for i in pattern_slots(n, where, q.role)
+                            if q.match.ids and serves(slots[n][i].id, q.match)
                         ]  # fmt: skip
                         if free:
                             sid = slots[n][free[0]].id
@@ -357,8 +374,101 @@ def strategy_layout(
         if any(s.pattern.value == p for n in names for s in slots[n]):
             continue
         add_slot(names[-1], p, "accessory", accessory_dosing(p), f"required.{p}")
+    _light_pass(rules, order, light, heavy, slots, lay, add_slot, required)
     lay.templates = {n: tuple(s) for n, s in slots.items()}
     return lay
+
+
+def _light_pass(
+    rules: RuleSet, order, light, heavy, slots, lay: Layout, add_slot, required=()
+) -> None:
+    """0.5.1 (recovery.yaml sport_day_light): a light template keeps at most `max_lower_items`
+    lower-body slots (first a required pattern the heavy template lacks, then mains); the
+    others move to the heavy template (mains become
+    secondaries), with their restrictions, as "when time allows" slots."""
+    rule = rules.recovery.sport_day_light
+    light_names = {order[i] for i in light if 0 <= i < len(order)}
+    if rule is None or not light_names:
+        return
+    heavy_name = order[heavy] if heavy is not None and 0 <= heavy < len(order) else None
+    if heavy_name in light_names:
+        heavy_name = None
+    lay.light |= light_names
+    lower = {p.value for p in rule.lower_patterns}
+    rank = {Role.main: 0, Role.secondary: 1, Role.accessory: 2}
+    for n in dict.fromkeys(order):
+        if n not in light_names:
+            continue
+        idx = [i for i, s in enumerate(slots[n])
+               if s.pattern.value in lower and s.role is not Role.finisher]  # fmt: skip
+        there = {s.pattern.value for s in slots.get(heavy_name, ())} if heavy_name else set()
+        need = set(required) - there
+
+        here = slots[n]
+        ranked = sorted(
+            idx, key=lambda i: (here[i].pattern.value not in need, rank.get(here[i].role, 3), i)
+        )
+        keep = set(ranked[: rule.max_lower_items])
+        moved = [slots[n][i] for i in idx if i not in keep]
+        slots[n] = [s for i, s in enumerate(slots[n]) if i in keep or i not in idx]
+        for s in moved:
+            restrict = lay.restrict.pop(s.id, [])
+            optional = lay.optional.pop(s.id, None)
+            was_keep = s.id in lay.keep
+            lay.keep.discard(s.id)
+            lay.soft.discard(s.id)
+            if heavy_name is None:
+                lay.notes.append(f"sport_day_light: left out {s.id} ({s.pattern.value})")
+                continue
+            role, dosing = (
+                (Role.secondary.value, "secondary") if s.role is Role.main
+                else (s.role.value, s.dosing)
+            )  # fmt: skip
+            # "when time allows" in the heavy session (its own slots come first)
+            new = add_slot(heavy_name, s.pattern.value, role, dosing, "sport_day_light",
+                           keep=was_keep, soft=True)  # fmt: skip
+            if restrict:
+                lay.restrict[new.id] = restrict
+            if optional is not None:
+                lay.optional[new.id] = optional
+
+
+def _implies(a: Match, b: Match) -> bool:
+    """Every exercise matching `a` matches `b` (by the fields alone: `a` names ids, all of
+    them allowed by `b`; its patterns within `b`'s; the same unilateral; `b` without muscles)."""
+    if not a.ids or b.muscles:
+        return False
+    if b.ids and not set(a.ids) <= set(b.ids):
+        return False
+    if b.patterns and not (a.patterns and set(a.patterns) <= set(b.patterns)):
+        return False
+    return b.unilateral is None or a.unilateral == b.unilateral
+
+
+def light_sessions(
+    rules: RuleSet, week_start: date, days, sport_dates, sport: str | None
+) -> tuple[set[int], int | None]:
+    """0.5.1: (session indexes the day before the week's key sport day, the session furthest
+    from the next sport day). The key day is the last day of the sport in its week (the match,
+    the long run)."""
+    rule = rules.recovery.sport_day_light
+    if rule is None or not rule.applies(sport) or not sport_dates:
+        return set(), None
+    last: dict[date, date] = {}
+    for d in sport_dates:
+        monday = d - timedelta(days=d.weekday())
+        last[monday] = max(last.get(monday, d), d)
+    keys = set(last.values())
+    light: set[int] = set()
+    gap: dict[int, int] = {}
+    for i, day in enumerate(days):
+        when = week_start + timedelta(days=WEEKDAYS.index(day))
+        if any(0 < (k - when).days <= rule.days_before for k in keys):
+            light.add(i)
+        gap[i] = min(((d - when).days for d in sport_dates if (d - when).days > 0), default=99)
+    others = [i for i in range(len(days)) if i not in light]
+    heavy = max(others, key=lambda i: (gap[i], -i)) if light and others else None
+    return light, heavy
 
 
 def _add_pattern(patterns: Sequence[Pattern], slots: list[Slot]) -> str:
@@ -414,7 +524,16 @@ def plan_layout(plan, rules: RuleSet, mode: GoalMode) -> Layout | None:
             rules, plan.week_start, [s.weekday for s in sessions], plan.inputs.sport_days,
             (st.get("external_activity") or {}).get("type"),
         ),
+        **_light_args(rules, plan, sessions, st),
     )  # fmt: skip
+
+
+def _light_args(rules: RuleSet, plan, sessions, st) -> dict:
+    sport = (st.get("external_activity") or {}).get("type")
+    dates = plan.inputs.running_days if sport == "running" else plan.inputs.sport_days
+    light, heavy = light_sessions(rules, plan.week_start, [s.weekday for s in sessions],
+                                  dates, sport)  # fmt: skip
+    return {"light": light, "heavy": heavy}
 
 
 # --- minimums ------------------------------------------------------------------------------
@@ -457,7 +576,10 @@ def unmet(
                 continue  # 0.5.0: when time allows, no warning
             ok = True
             prev: set[str] | None = None
+            legs = _lower_match(q.match, rules, catalogue)
             for s in sessions:
+                if legs and _is_light(s, rules):
+                    continue  # 0.5.1: the day before the key sport day keeps its legs light
                 hits = [
                     it
                     for it in _work(s.items)
@@ -499,6 +621,26 @@ def unmet(
             if any(it.role == "finisher" for s in sessions for it in s.items):
                 out.append((pname, "finisher_off"))
     return out
+
+
+def _is_light(session, rules: RuleSet) -> bool:
+    rule = rules.recovery.sport_day_light
+    code = rule.reason_code if rule is not None else None
+    return code is not None and any(
+        r.code == code for it in session.items for r in getattr(it, "reasons", ())
+    )
+
+
+def _lower_match(match: Match, rules: RuleSet, catalogue: Catalogue) -> bool:
+    """0.5.1: a requirement only lower-body items meet (single-leg work, lateral lunges)."""
+    rule = rules.recovery.sport_day_light
+    if rule is None:
+        return False
+    lower = {p.value for p in rule.lower_patterns}
+    if match.patterns:
+        return {p.value for p in match.patterns} <= lower
+    pats = {catalogue.get(i).pattern for i in match.ids if catalogue.get(i) is not None}
+    return bool(pats) and pats <= lower
 
 
 def _balance(

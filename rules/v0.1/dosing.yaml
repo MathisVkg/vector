@@ -4,7 +4,7 @@
 # A value is a single number or a [min, max] pair. RIR = reps in reserve.
 # Levels: beginner | intermediate, or `all` for both.
 
-version: 0.5.0
+version: 0.5.1
 units: { rest: seconds, duration: seconds }
 
 # §5.1 – general_fitness
@@ -24,6 +24,8 @@ general_fitness:
     all: { sets: [2, 3], seconds: [10, 20], rir: 2, rest: 60 }
   power:             # 0.5.0: low-volume plyometrics (lateral_power: lateral bound)
     all: { sets: 2, reps: [4, 6], rir: 3, rest: 60, note: "low volume, full recovery" }
+  forearm:           # 0.5.1: the weekly wrist / forearm item (racket sports): light, short rest
+    all: { sets: 2, reps: [12, 20], rir: 2, rest: 30, note: light }
 
 # §5.2 – climbing_complement
 # The spec lists differences only, for intermediate. Beginners use the §5.1 beginner main
@@ -51,6 +53,8 @@ climbing_complement:
     all: { sets: [2, 3], seconds: [10, 20], rir: 2, rest: 60 }
   power:             # same as §5.1
     all: { sets: 2, reps: [4, 6], rir: 3, rest: 60, note: "low volume, full recovery" }
+  forearm:           # same as §5.1
+    all: { sets: 2, reps: [12, 20], rir: 2, rest: 30, note: light }
 
 # 0.5.0 (TASK-019, §5.3) – dosing variants. A goal (goals.yaml `dosing_variant`) or a preset
 # (emphasis.yaml `dosing_variant`) uses them: a variant's profile replaces the mode's profile of

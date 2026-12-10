@@ -46,12 +46,26 @@ def check_catalogue(
         for q in (*preset.every_session, *preset.weekly):
             named_ids += [(f"emphasis.yaml presets.{name}.{q.id}", i) for i in q.match.ids]
             named_muscles += [(f"emphasis.yaml presets.{name}.{q.id}", m) for m in q.match.muscles]
+            for k, rm in enumerate(q.rotate):  # 0.5.1
+                where = f"emphasis.yaml presets.{name}.{q.id}.rotate[{k}]"
+                named_ids += [(where, i) for i in rm.ids]
+                named_muscles += [(where, m) for m in rm.muscles]
+        named_muscles += [
+            (f"emphasis.yaml presets.{name}.quiet_volume_muscles", m)
+            for m in (*preset.quiet_volume_muscles, *preset.isolation_volume_cap)
+        ]
+    for goal in rules.goals.goals:  # 0.5.1
+        named_muscles += [
+            (f"goals.yaml {goal.id}.quiet_volume_muscles", m) for m in goal.quiet_volume_muscles
+        ]
         for b in preset.balance:
             if b.by == "muscles":
                 named_muscles += [
                     (f"emphasis.yaml presets.{name}.balance.{b.id}", m)
                     for m in (*b.numerator, *b.denominator)
                 ]
+    if (light := rules.recovery.sport_day_light) is not None:  # 0.5.1
+        named_muscles += [("recovery.yaml sport_day_light", m) for m in light.avoid_primary_muscles]
     if (run := rules.recovery.running_day) is not None:
         named_ids += [("recovery.yaml running_day.plyo_exercises", i) for i in run.plyo_exercises]
     if (grip := rules.recovery.climbing_day.grip_heavy) is not None:

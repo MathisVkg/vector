@@ -26,7 +26,7 @@
 # dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
 # to meet one. Changed slots and restricted picks get the reason code below.
 
-version: 0.5.0
+version: 0.5.1
 
 max_presets: 2
 reason_code: emphasis_swap
@@ -225,6 +225,16 @@ presets:
 
   leg_endurance:                  # ski preparation
     dosing_variant: leg_endurance # dosing.yaml: lower-body slots, tempo mains, holds
+    # 0.5.1: three sessions: C's horizontal-push secondary becomes a squat (the split squat;
+    # lower-body sets at least 1.5 × upper-body sets)
+    slot_changes:
+      - { slot: C4, replace_pattern: squat }
+    protect: [squat, lunge]       # 0.5.1: the time budget cuts upper-body items first
+    balance:
+      # 0.5.1: lower-body sets at least 1.5 × upper-body sets (shoulder care counted as upper)
+      - { id: legs_over_upper, by: patterns, numerator: [squat, lunge, hinge],
+          denominator: [h_push, v_push, h_pull, v_pull, shoulder], min: 1.5,
+          high_week_favoured_only: true }
     bonus: { patterns: [squat, lunge], unilateral: true }
     every_session:
       # single-leg knee-stability work every session (the same rule as single_leg_priority:
@@ -234,7 +244,20 @@ presets:
         fix: [restrict, add]
         add: { patterns: [lunge], role: accessory, dosing: accessory }
     weekly:
-      # an isometric leg hold twice a week: added squat accessories (in two sessions)
+      # 0.5.1: a bilateral squat main (goblet, 3-s lowering: the variant's tempo) and a split
+      # squat each week
+      - id: bilateral_squat
+        match: { patterns: [squat], ids: [goblet_squat, dumbbell_squat, kettlebell_front_squat,
+                                          barbell_front_squat, barbell_back_squat] }
+        role: main
+        fix: [restrict]
+      - id: split_squat
+        match: { patterns: [squat], unilateral: true,
+                 ids: [bodyweight_split_squat, split_squat, bulgarian_split_squat] }
+        fix: [restrict, add]
+        add: { patterns: [squat], role: accessory, dosing: accessory, session: fewest_items }
+      # an isometric leg hold twice a week: added squat accessories (in two sessions; 0.5.1:
+      # after the split squat, so a short 2-session week keeps the split squat)
       - id: wall_sit
         match: { ids: [wall_sit] }
         min: 2
@@ -246,9 +269,17 @@ presets:
     every_session:
       - id: isolation_every_session
         match: { patterns: [isolation], muscles: [biceps, triceps, side_delts] }
+        # 0.5.1: biceps, side delts, triceps in turn across the week's sessions (each once
+        # with 3 sessions); a triceps item is swapped when triceps are already above the
+        # middle of their §6 band (isolation_volume_cap)
+        rotate:
+          - { patterns: [isolation], muscles: [biceps] }
+          - { patterns: [isolation], muscles: [side_delts] }
+          - { patterns: [isolation], muscles: [triceps] }
         fix: [add]
         add: { patterns: [isolation], role: accessory, dosing: accessory }
         optional: true            # dropped first by the item cap and the time budget
+    isolation_volume_cap: [triceps]
 
   # --- 0.4.1 (TASK-015): goal rules (goals.yaml `rules` / `two_session_rules`) -------------
   # `internal`: never a user focus, not counted in max_presets; their added slots are kept by
@@ -305,6 +336,53 @@ presets:
     hold_upper_body: true
     quiet_volume_muscles: [chest, front_delts, side_delts, rear_delts, triceps, lats, upper_back,
                            biceps]
+
+  upper_body_two_sets:            # 0.5.1 skiing: upper body at maintenance for real – upper
+    internal: true                # mains at 2 sets (reason maintenance_sets: one set below the
+    upper_body_sets: minimum      # range), at most one push and one pull main per session
+    hold_upper_body: true
+    upper_main_sets: 2
+    quiet_volume_muscles: [chest, front_delts, side_delts, rear_delts, triceps, lats, upper_back,
+                           biceps]
+
+  wrist_weekly:                   # 0.5.1 racket sports: a wrist / forearm item every week
+    internal: true
+    weekly:
+      - id: wrist_item
+        # reverse wrist curl first (extensors: the tennis-elbow side), the wrist curl the next
+        # week when the reverse one can't be done
+        match: { ids: [dumbbell_reverse_wrist_curl, dumbbell_wrist_curl] }
+        min: 1
+        fix: [add]
+        add: { patterns: [isolation], role: accessory, dosing: forearm, session: fewest_items }
+
+  chest_volume:                   # 0.5.1 build muscle: weekly chest at the middle of the §6 band
+    internal: true
+    min_sessions: 3               # 2 sessions: the template has one push main (B: overhead)
+    min_session_min: 60           # 45 min: the promoted main would cost the last core item
+    levels: [intermediate]        # beginner: triceps at the maximum, other mains trimmed
+    # a horizontal-push main in two sessions (3 sessions: C's push secondary is promoted)
+    main_sessions:
+      - { id: two_push_mains, pattern: h_push, min: 2, promote: true }
+    weekly:
+      # and a third horizontal push when time allows (the session with the most time left)
+      - id: three_horizontal_pushes
+        match: { patterns: [h_push] }
+        min: 3
+        fix: [add]
+        add: { patterns: [h_push], role: secondary, dosing: secondary, session: fewest_items }
+        optional: true
+
+  chest_volume_two:               # 0.5.1 build muscle at 2 sessions: a second horizontal push
+    internal: true
+    levels: [intermediate]
+    weekly:
+      - id: two_horizontal_pushes
+        match: { patterns: [h_push] }
+        min: 2
+        fix: [add]
+        add: { patterns: [h_push], role: secondary, dosing: secondary, session: fewest_items }
+        optional: true
 
   overhead_main_limit:            # racket sports: at most one overhead-press main a week
     internal: true

@@ -152,6 +152,9 @@ class PlanStrategy(BaseModel):
     ramp: list[RampWeek] = []
     # 0.5.0: the goal's dosing (dosing.yaml variants); left out of the JSON when None
     dosing_variant: str | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 0.5.1: the days are spaced as this many sessions (a started week, TASK-016; or 1 rest
+    # day between gym sessions to keep off the day before the key sport day); None: normal
+    spacing_sessions: int | None = Field(default=None, exclude_if=lambda v: v is None)
     summary: str = ""
     notes: Annotated[list[Note], BeforeValidator(_old_notes)] = []
     fallback: bool = False
@@ -232,6 +235,7 @@ class Checks:
     pattern_ok: Callable[[str], bool]
     name: Callable[[str], str] = lambda i: i
     notes: list[str] = field(default_factory=list)
+    level: str | None = None  # 0.5.1: the user's level (goal rules with `levels`)
 
 
 def goal_of(rules: RuleSet, goal_id: str | None) -> Goal:
@@ -305,19 +309,35 @@ def strategy_for_goal(form: FormValues, checks: Checks) -> PlanStrategy:
         notes=notes,
     )
     s = clamp(strategy, form, checks)
-    s.goal_rules = goal_rules_for(rules, goal, s.sessions_per_week)
+    s.goal_rules = goal_rules_for(rules, goal, s.sessions_per_week, s.max_session_min, checks.level)
     return s
 
 
-def goal_rules_for(rules: RuleSet, goal, sessions_per_week: int) -> list[str]:
+def goal_rules_for(
+    rules: RuleSet,
+    goal,
+    sessions_per_week: int,
+    minutes: int | None = None,
+    level: str | None = None,
+) -> list[str]:
     """0.4.1: the goal's internal presets: its `rules`, plus at 2 sessions a week its
-    `two_session_rules` (default: the file's, e.g. a core item every session)."""
+    `two_session_rules` (default: the file's, e.g. a core item every session). 0.5.1: a rule
+    with `min_sessions` / `min_session_min` only from that many sessions / minutes, with
+    `levels` only for those levels."""
     two = goal.two_session_rules
     if two is None:
         two = rules.goals.two_session_rules
     names = [*goal.rules, *(two if sessions_per_week == 2 else ())]
     known = rules.emphasis.presets
-    return [n for n in dict.fromkeys(names) if n in known and known[n].internal]
+
+    def fits(p) -> bool:
+        return (
+            (p.min_sessions is None or sessions_per_week >= p.min_sessions)
+            and (p.min_session_min is None or minutes is None or minutes >= p.min_session_min)
+            and (not p.levels or level is None or level in {lv.value for lv in p.levels})
+        )
+
+    return [n for n in dict.fromkeys(names) if n in known and known[n].internal and fits(known[n])]
 
 
 def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrategy:
@@ -352,7 +372,8 @@ def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrat
         s.mode = "general_fitness"
     # training days: not on other-sport days, fitting the sessions and the spacing rules
     asked = list(s.days)
-    days, why = _fit_days(rules, spw, asked, set(act.days), form)
+    days, why, spacing = _fit_days(rules, spw, asked, set(act.days), form, act.type)
+    s.spacing_sessions = spacing
     if days != sorted(asked, key=lambda d: WEEKDAYS.index(d) if d in WEEKDAYS else 9):
         add(note(why, days=",".join(days), asked=",".join(asked)))
     s.days = days  # type: ignore[assignment]
@@ -401,11 +422,74 @@ def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrat
 
 
 def _fit_days(
+    rules: RuleSet,
+    spw: int,
+    asked: list[str],
+    sport: set[str],
+    form: FormValues,
+    sport_type: str | None = None,
+) -> tuple[list[str], str, int | None]:
+    """Training days off the other-sport days that fit the layout: the asked days with the
+    sport days replaced (form days first), else the form's days, else any valid days.
+    0.5.1 (recovery.yaml sport_day_light): with a key sport day (the match, the long run),
+    see `_fit_light_days`. Returns (days, note, spacing_sessions)."""
+    light = rules.recovery.sport_day_light
+    if light is not None and light.applies(sport_type) and sport and form.spacing_sessions is None:
+        found = _fit_light_days(rules, spw, asked, sport, form, light)
+        if found is not None:
+            return found
+    days, why = _fit_days_plain(rules, spw, asked, sport, form)
+    return days, why, form.spacing_sessions
+
+
+def _fit_light_days(rules, spw, asked, sport, form, light):
+    """0.5.1: the asked days win when they avoid the sport days (normal spacing, or 1 rest day
+    between gym sessions when they also avoid the day before the key sport day); else the days
+    with the fewest sessions the day before the key day, normal spacing before relaxed, then
+    the most asked / form days."""
+    last = max(sport, key=WEEKDAYS.index)
+    before = {WEEKDAYS[(WEEKDAYS.index(last) - k) % 7] for k in range(1, light.days_before + 1)}
+    relaxed = next((n for n, lay in sorted(rules.templates.weekly_layouts.items())
+                    if lay.min_rest_days_between <= light.relaxed_min_rest_days), None)  # fmt: skip
+
+    def valid(days, spacing) -> list[str] | None:
+        try:
+            return list(check_days(rules, spw, tuple(days), spacing))
+        except InvalidRequest:
+            return None
+
+    def wraps(days, spacing) -> bool:  # the gap from the last day to next week's first one
+        lay = rules.templates.weekly_layouts.get(spacing or spw)
+        idx = sorted(WEEKDAYS.index(d) for d in days)
+        return lay is None or len(idx) < 2 or idx[0] + 7 - idx[-1] > lay.min_rest_days_between
+
+    clean = [d for d in dict.fromkeys(asked) if d in WEEKDAYS]
+    if not sport & set(clean):
+        if ok := valid(clean, None):
+            return ok, "days_fit", None
+        if relaxed is not None and not before & set(clean) and (ok := valid(clean, relaxed)):
+            return ok, "days_fit", relaxed
+    best = None
+    free = [d for d in WEEKDAYS if d not in sport]
+    for combo in combinations(free, spw):
+        for spacing in (None, relaxed) if relaxed is not None else (None,):
+            ok = valid(combo, spacing)
+            if ok is None or not wraps(ok, spacing):
+                continue
+            key = (len(before & set(ok)), spacing is not None, -len(set(ok) & set(asked)),
+                   -len(set(ok) & set(form.days)), [WEEKDAYS.index(d) for d in ok])  # fmt: skip
+            if best is None or key < best[0]:
+                best = (key, ok, spacing)
+            break  # normal spacing found: no need to relax
+    if best is None:
+        return None
+    why = "days_overlap" if sport & set(asked) else "days_fit"
+    return best[1], why, best[2]
+
+
+def _fit_days_plain(
     rules: RuleSet, spw: int, asked: list[str], sport: set[str], form: FormValues
 ) -> tuple[list[str], str]:
-    """Training days off the other-sport days that fit the layout: the asked days with the
-    sport days replaced (form days first), else the form's days, else any valid days."""
-
     def valid(days) -> list[str] | None:
         try:
             return list(check_days(rules, spw, tuple(days), form.spacing_sessions))
@@ -450,6 +534,7 @@ def strategy_options(strategy: PlanStrategy) -> dict[str, Any]:
         "sessions_per_week": strategy.sessions_per_week,
         "max_session_min": strategy.max_session_min,
         "days": list(strategy.days),
+        "spacing_sessions": strategy.spacing_sessions,  # 0.5.1
     }
 
 
@@ -476,8 +561,15 @@ def relaxations(strategy: PlanStrategy, form: FormValues, rules: RuleSet | None 
             "notes": [*s.notes, note("relax_prefer")],
         })  # fmt: skip
         yield s, "prefer"
-    # last resort: the goal's own parts (goal rules, TASK-013 order), then the form only
-    for r in reversed(list(s.goal_rules)):
+    # last resort: the goal's own parts (goal rules, TASK-013 order), then the form only.
+    # 0.5.1: the 2-session rules (a core item every session) last, after the goal's own rules
+    # (racket sports 2 x 30: the weekly wrist item goes before the core item)
+    goal = rules.goals.get(strategy.goal_id) if rules is not None else None
+    two = set()
+    if goal is not None:
+        two = set(goal.two_session_rules if goal.two_session_rules is not None
+                  else rules.goals.two_session_rules)  # fmt: skip
+    for r in sorted(reversed(list(s.goal_rules)), key=lambda x: x in two):
         s = s.model_copy(deep=True, update={
             "goal_rules": [x for x in s.goal_rules if x != r],
             "notes": [*s.notes, note("relax_goal_rule", rule=r)],

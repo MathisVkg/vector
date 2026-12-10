@@ -171,6 +171,15 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
                 (n, b.id) in failing and it.pattern in b.denominator for n, b in balances
             ):
                 return
+            # 0.5.1 (`high_week_favoured_only`): while such a balance fails, only its favoured
+            # side takes a set (the time is left for the time fill: skiing, legs ≥ 1.5 × upper)
+            if any(
+                b.high_week_favoured_only
+                and it.pattern not in b.numerator
+                and _needs_fill(test, b, run)
+                for _n, b in balances
+            ):
+                return
         volume = weekly_volume(test, run.rctx)
         if any(v > volume_maximum(run.rctx, m) + 1e-9 for m, v in volume.items()):
             return
@@ -227,6 +236,16 @@ def _last_of_required(draft: PlanDraft, si: int, item, strategy) -> bool:
     return bool(mine & (set(strategy.required_patterns) - others(draft.sessions)))
 
 
+def _needs_fill(sessions, b, run: _Run) -> bool:
+    """0.5.1: the balance fails even with every secondary / accessory of its other side
+    dropped (what the rebalance can do), so only the time fill can meet it."""
+    num, den = _balance(sessions, b.by, b.numerator, b.denominator, run.rctx, b.roles)
+    drop = sum(it.sets for s in sessions for it in s.items
+               if it.role in ("secondary", "accessory")
+               and it.pattern in b.denominator)  # fmt: skip
+    return num + 1e-9 < b.min * (den - drop)
+
+
 def _failing(draft: PlanDraft, rules_b, run: _Run) -> set[tuple[str, str]]:
     out = set()
     for name, b in rules_b:
@@ -255,7 +274,8 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
         missing = {x for x in unmet(d.sessions, ctx.rules, ctx.catalogue, run.rctx,
                                     all_presets(ctx.strategy), ctx.profile.finisher)
                    if x[1] not in {b.id for _, b in rules_b}}  # fmt: skip
-        return missing | below_minimum(d.sessions, run)
+        # 0.5.1: not the quiet muscles (lighter on purpose, e.g. skiing's upper body)
+        return missing | (below_minimum(d.sessions, run) - run.quiet_muscles)
 
     rank = {"accessory": 0, "secondary": 1}
     add_rank = {"main": 0, "secondary": 1, "accessory": 2}

@@ -16,7 +16,15 @@ LOADED = ("dumbbell_pair", "dumbbell_single", "kettlebell", "barbell")
 MAIN_MIN_SETS_ROLE = "main"
 # Each allows one set below the range: §4 time budget, §6 volume limit, §8.4 stall (one week),
 # 0.4.0 a preset balance (§17: a main of the other side, one set at most).
-TRIM_REASONS = ("time_budget_trim", "volume_limit", "stall_sets_reduced", "emphasis_trim")
+# 0.5.1: maintenance_sets (upper body at 2 sets) and sport_day_light (one light leg item)
+TRIM_REASONS = (
+    "time_budget_trim",
+    "volume_limit",
+    "stall_sets_reduced",
+    "emphasis_trim",
+    "maintenance_sets",
+    "sport_day_light",
+)
 
 
 def trims_of(reasons) -> int:

@@ -33,4 +33,5 @@ def checks_for(ctx: PlanContext) -> Checks:
         eligible=eligible,
         pattern_ok=pattern_ok,
         name=name,
+        level=ctx.profile.level.value,  # 0.5.1: goal rules for some levels only
     )
