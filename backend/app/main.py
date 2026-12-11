@@ -33,6 +33,8 @@ from app.llm_gateway import status as llm_status
 from app.plans import jobs as planner_jobs
 from app.profiles.users import bootstrap_admin, current_user
 from app.rules import RulesError, get_rules
+from app.security.net import ProxyMiddleware
+from app.system import app_version, install_error_buffer
 
 logger = logging.getLogger(__name__)
 
@@ -159,16 +161,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 def create_app() -> FastAPI:
     settings = get_settings()
     logging.basicConfig(level=settings.LOG_LEVEL.upper())
+    install_error_buffer()  # TASK-020: the last server errors for the System page
 
     app = FastAPI(
         title="vector",
-        version="0.1.0",
+        version=app_version(),
         docs_url="/docs" if settings.APP_ENV == "dev" else None,
         redoc_url=None,
         lifespan=lifespan,
     )
     if root_path := settings.ROOT_PATH.rstrip("/"):
         app.add_middleware(RootPathMiddleware, root_path=root_path)
+    # TASK-020 (outermost): real client IP and scheme, allowed hosts, the Cloudflare Access check
+    app.add_middleware(ProxyMiddleware)
     app.state.catalogue_sync = "skipped"
     # Public: health and auth (and the OpenAPI docs in dev). Everything else needs a login.
     app.include_router(health.router)

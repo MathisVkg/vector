@@ -6,10 +6,18 @@
 # Every variable is listed in deploy/llm/.env.example; the defaults suit the NAS
 # (6 threads, 32 GB RAM): the model gets 4 threads and at most 8 GB, Postgres and the app the rest.
 
+# TASK-020: rotated logs (3 files of 10 MB)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   ollama:
     image: ollama/ollama:${OLLAMA_VERSION:-0.40.21}
     restart: unless-stopped
+    logging: *logging
     ports:
       # LAN only: no router port forward. BIND_ADDRESS=<nas-ip> limits it to one interface.
       - "${BIND_ADDRESS:-0.0.0.0}:${OLLAMA_PORT:-11434}:11434"
@@ -43,6 +51,7 @@ services:
   model-pull:
     image: ollama/ollama:${OLLAMA_VERSION:-0.40.21}
     restart: "no"
+    logging: *logging
     depends_on:
       ollama:
         condition: service_healthy

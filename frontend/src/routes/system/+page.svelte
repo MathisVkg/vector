@@ -5,6 +5,7 @@
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import AdminPanel from '#lib/components/system/AdminPanel.svelte';
 	import GoalTester from '#lib/components/system/GoalTester.svelte';
+	import RunningApp from '#lib/components/system/RunningApp.svelte';
 	import { shortHash } from '#lib/exercises/format.js';
 	import { label, llmFeatureLabel, message, patternLabel, seconds } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -51,6 +52,8 @@
 				<ErrorBox error={data.health.error} />
 			{/if}
 		</section>
+
+		<RunningApp system={data.system} />
 
 		<section class="card info">
 			<h2>{m.status_rules()}</h2>

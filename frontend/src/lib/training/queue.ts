@@ -65,10 +65,13 @@ export function due(queue: QueuedSet[], now: number, force = false): QueuedSet[]
 	return queue.filter((q) => force || q.nextAt <= now);
 }
 
-/** Network trouble (retry later) vs. a real refusal (drop it and show the error). */
+/** Network trouble or an expired Access session (retry later) vs. a real refusal (drop it). */
 export function retryable(err: unknown): boolean {
 	const e = err as { kind?: string; status?: number | null };
-	return e?.kind === 'network' || (e?.kind === 'http' && (e.status ?? 0) >= 500);
+	// TASK-020: `access` = Cloudflare's login answered instead of vector: keep it, retry later
+	return (
+		e?.kind === 'network' || e?.kind === 'access' || (e?.kind === 'http' && (e.status ?? 0) >= 500)
+	);
 }
 
 /** A client id for a new set (unique per device and set). */

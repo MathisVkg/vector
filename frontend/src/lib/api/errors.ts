@@ -33,6 +33,7 @@ export function codeText(code: string | null): string | null {
 export function errorMessage(err: unknown): string {
 	if (!(err instanceof ApiError)) return m.api_error_generic();
 	if (err.kind === 'network') return m.api_error_network();
+	if (err.kind === 'access') return m.access_expired();
 	if (err.kind === 'parse') return m.api_error_server();
 	const known = codeText(errorCode(err.detail));
 	if (known) return known;

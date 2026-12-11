@@ -69,6 +69,8 @@ class PreviousPlan:
     exercises: frozenset[str]
     last_session_date: date
     goal_id: str | None = None  # 0.4.0: the goal the week was planned for (strategist plans)
+    # 0.5.2: slots whose exercise the user swapped (kept for the rest of the block)
+    swapped: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -198,9 +200,16 @@ def check_days(
 def previous_from_draft(draft) -> PreviousPlan:
     """The history view of an earlier plan (`PlanDraft`)."""
     slots: dict[str, str] = {}
+    swapped: set[str] = set()
     for session in sorted(draft.sessions, key=lambda s: s.order):
         for item in session.items:
-            slots.setdefault(item.slot_id, item.exercise_id)
+            # 0.5.2: a swap in any session of the week wins (the user's choice for the slot)
+            if any(r.code == "user_swap" for r in item.reasons):
+                if item.slot_id not in swapped:
+                    slots[item.slot_id] = item.exercise_id
+                swapped.add(item.slot_id)
+            else:
+                slots.setdefault(item.slot_id, item.exercise_id)
     return PreviousPlan(
         week_start=draft.week_start,
         layout_week=draft.inputs.layout_week,
@@ -209,4 +218,5 @@ def previous_from_draft(draft) -> PreviousPlan:
         exercises=frozenset(slots.values()),
         last_session_date=max((s.date for s in draft.sessions), default=draft.week_start),
         goal_id=(draft.inputs.strategy or {}).get("goal_id"),
+        swapped=frozenset(swapped),
     )

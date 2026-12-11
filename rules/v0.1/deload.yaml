@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §9
 # sets_factor: multiply planned sets (volume -40 % = 0.6). rir / rir_delta: effort target.
 
-version: 0.5.1
+version: 0.5.2
 
 # §9 – scheduled deload: every 6th week
 scheduled:

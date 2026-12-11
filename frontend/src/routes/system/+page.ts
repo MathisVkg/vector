@@ -5,21 +5,24 @@ import type { PageLoad } from './$types';
 // pattern coverage and the goal tester on the right (TASK-014).
 export const load: PageLoad = async ({ fetch, depends }) => {
 	depends('app:admin');
-	const [health, rules, catalogue, invites, users, goals, rulesContent, jobs] = await Promise.all([
-		attempt(api.health(fetch)),
-		attempt(api.rules(fetch)),
-		attempt(api.catalogue(fetch)),
-		attempt(api.invites(fetch)),
-		attempt(api.users(fetch)),
-		attempt(api.goals(fetch)),
-		attempt(api.rulesContent(fetch)),
-		attempt(api.jobs(10, fetch))
-	]);
+	const [health, rules, catalogue, invites, users, goals, rulesContent, jobs, system] =
+		await Promise.all([
+			attempt(api.health(fetch)),
+			attempt(api.rules(fetch)),
+			attempt(api.catalogue(fetch)),
+			attempt(api.invites(fetch)),
+			attempt(api.users(fetch)),
+			attempt(api.goals(fetch)),
+			attempt(api.rulesContent(fetch)),
+			attempt(api.jobs(10, fetch)),
+			attempt(api.system(fetch))
+		]);
 	// Not awaited: the page never waits on the assistant (TASK-018: answered from memory anyway).
 	const llm = attempt(api.llmStatus(fetch));
 	const llmCalls = attempt(api.llmCalls(20, fetch));
 	return {
 		health,
+		system,
 		rules,
 		catalogue,
 		llm,

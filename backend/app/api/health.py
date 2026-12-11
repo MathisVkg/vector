@@ -3,12 +3,13 @@
 import logging
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
 from app.db import get_engine
 from app.rules import RulesError, get_rules
+from app.system import app_version
 
 logger = logging.getLogger(__name__)
 
@@ -19,6 +20,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok"]
     db: Literal["ok", "error"]
     rules: str  # loaded rule set version, or "error"
+    version: str  # TASK-020: the app version (VERSION file)
 
 
 def check_db() -> bool:
@@ -46,4 +48,13 @@ def health(
     rules: Annotated[str, Depends(rules_version)],
 ) -> HealthResponse:
     """Always HTTP 200; `db` and `rules` report the state of each dependency."""
-    return HealthResponse(status="ok", db="ok" if db_ok else "error", rules=rules)
+    return HealthResponse(
+        status="ok", db="ok" if db_ok else "error", rules=rules, version=app_version()
+    )
+
+
+@router.get("/gate", status_code=204, include_in_schema=False)
+def gate() -> Response:
+    """TASK-020: Caddy's `forward_auth` asks here before serving any file. ProxyMiddleware has
+    already checked the host and Cloudflare Access by the time this runs (400 / 403 otherwise)."""
+    return Response(status_code=204)

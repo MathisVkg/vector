@@ -1,11 +1,13 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { onMount } from 'svelte';
+	import { accessState } from '#lib/api/access.svelte.js';
 	import { api, ApiError } from '#lib/api/client.js';
 	import favicon from '#lib/assets/favicon.svg';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import SessionBar from '#lib/components/training/SessionBar.svelte';
 	import BottomTabBar from '#lib/components/ui/BottomTabBar.svelte';
+	import Button from '#lib/components/ui/Button.svelte';
 	import TopNav from '#lib/components/ui/TopNav.svelte';
 	import { sectionOf, tabOf, topLinks } from '#lib/nav.js';
 	import { m } from '#lib/paraglide/messages.js';
@@ -65,6 +67,14 @@
 	busy={loggingOut}
 />
 
+{#if accessState.expired}
+	<!-- TASK-020: Cloudflare Access expired; queued sets stay on this device until the reload -->
+	<div class="access-banner" role="alert">
+		<p>{m.access_expired()}</p>
+		<Button variant="primary" onclick={() => location.reload()}>{m.access_reload()}</Button>
+	</div>
+{/if}
+
 <main id="content" class:with-tabs={data.me}>
 	{#if data.authError}
 		<ErrorBox error={data.authError} />
@@ -91,6 +101,25 @@
 
 	.skip:focus {
 		left: var(--space-2);
+	}
+
+	.access-banner {
+		position: sticky;
+		top: 0;
+		z-index: 50;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: center;
+		gap: var(--space-2) var(--space-3);
+		padding: var(--space-2) var(--space-3);
+		background: var(--surface);
+		color: var(--text);
+		border-bottom: 2px solid var(--warn);
+	}
+
+	.access-banner p {
+		margin: 0;
 	}
 
 	/* TASK-017: the session bar never covers the end of a page (Finish / Stop on Today) */

@@ -902,6 +902,9 @@ class Scoring(Frozen):
     # 0.4.2: subtracted from the score of an exercise whose direct ladder neighbour (easier /
     # harder) is already in the week (e.g. lateral lunge and goblet lateral lunge); soft
     same_family_penalty: float = Field(default=0.0, ge=0, le=1)
+    # 0.5.2 (TASK-020): week N of a block reuses week N-1's exercise in each slot; the variety
+    # penalty then counts within the week only. False (older rule sets): as before.
+    block_stability: bool = False
 
 
 class Substitution(Frozen):
@@ -1019,6 +1022,11 @@ class Match(Frozen):
         return True
 
 
+class TakeSet(Frozen):
+    role: Literal["main", "secondary", "accessory"]
+    patterns: tuple[Pattern, ...] = Field(min_length=1)
+
+
 class AddSlot(Frozen):
     patterns: tuple[Pattern, ...] = Field(min_length=1)
     role: Literal["secondary", "accessory"]
@@ -1029,6 +1037,9 @@ class AddSlot(Frozen):
     # 0.4.2: a weekly add goes to the last template (`last`) or to the template with the
     # fewest slots (`fewest_items`, the session with the most time left; ties: the last one)
     session: Literal["last", "fewest_items"] = "last"
+    # 0.5.2: the add goes to a session with an item of this role and pattern, which gives up a
+    # set for it (within its set range; reason `goal_item_room`)
+    take_set_from: TakeSet | None = None
 
 
 Fix = Literal["restrict", "add"]
@@ -1118,6 +1129,9 @@ class Preset(Frozen):
     # 0.5.1: held upper-body mains at this many sets (below the range's minimum: maintenance
     # for real; reason maintenance_sets counts as a set trim), e.g. 2
     upper_main_sets: StrictInt | None = Field(default=None, ge=1)
+    # 0.5.2: core accessories (core_ext / core_rot) at least this many sets (team sports at 2
+    # sessions: abs and obliques reach their minimum)
+    core_sets: StrictInt | None = Field(default=None, ge=1, le=5)
     # 0.5.1: an isolation item of one of these muscles is skipped (its slot takes another
     # muscle of the rotation) when the week's other items already reach the middle of the §6
     # band for it (triceps from pressing)

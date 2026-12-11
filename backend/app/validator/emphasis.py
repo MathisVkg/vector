@@ -36,6 +36,8 @@ class Layout:
     soft: set[str] = field(default_factory=set)
     # 0.5.1: templates the day before the week's key sport day (recovery.yaml sport_day_light)
     light: set[str] = field(default_factory=set)
+    # 0.5.2: added slot -> (role, patterns) of the item in its session that gives it a set
+    take_set: dict[str, tuple[str, frozenset[str]]] = field(default_factory=dict)
     notes: list[str] = field(default_factory=list)
 
 
@@ -172,6 +174,14 @@ def strategy_layout(
         (the session with the most time left; ties: the later one). 0.5.0: `among` limits the
         templates (spread adds, sport days)."""
         pool = list(among) if among else names
+        if add.take_set_from is not None:  # 0.5.2: a session with the item that gives a set
+            t = add.take_set_from
+            pats = {x.value for x in t.patterns}
+            with_item = [
+                n for n in pool
+                if any(s.role.value == t.role and s.pattern.value in pats for s in slots[n])
+            ]  # fmt: skip
+            pool = with_item or pool
         if add.session == "fewest_items":
             return min(reversed(pool), key=lambda n: len(slots[n]))
         return pool[-1]
@@ -358,6 +368,8 @@ def strategy_layout(
                                  q.add.dosing, key, keep=preset.internal,
                                  soft=q.optional)  # fmt: skip
                     lay.restrict.setdefault(s.id, []).append((key, q.match))
+                    if (t := q.add.take_set_from) is not None:
+                        lay.take_set[s.id] = (t.role, frozenset(x.value for x in t.patterns))
                     if backup:
                         lay.optional[s.id] = q.match
     # 0.4.0: the goal's patterns of every session (e.g. first pull-up: v_pull)

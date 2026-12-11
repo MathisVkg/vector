@@ -38,7 +38,7 @@
 #   min_session_min        – 0.5.0: shortest session the goal can plan (sweep exception; the
 #                            form offers no shorter one for this goal)
 
-version: 0.5.1
+version: 0.5.2
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -320,6 +320,7 @@ goals:
     # lower-body mains at their minimum (recovery.yaml sport_days); 0.5.1: the day before the
     # match (the week's last sport day) one light leg item (recovery.yaml sport_day_light)
     rules: [upper_body_maintenance]
+    two_session_rules: [trunk_core_every_session]   # 0.5.2: abs / obliques every session
     quiet_volume_muscles: [chest, front_delts, side_delts, rear_delts, triceps, biceps, lats,
                            upper_back, forearms]
     block:

@@ -1,4 +1,4 @@
-"""Admin routes: invites, the user list and the LLM call log.
+"""Admin routes: invites, the user list, the LLM call log and the running app (TASK-020).
 
 All require an admin (`is_superuser`).
 """
@@ -13,11 +13,16 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.config import get_settings
 from app.db import get_async_session
 from app.llm_gateway.tables import LlmCall
 from app.profiles.schemas import InviteCreate, InviteRead, InviteStatus, UserListItem
 from app.profiles.tables import Invite, Profile, User
 from app.profiles.users import CurrentAdmin, current_admin
+from app.security import access
+from app.security.net import current_client
+from app.security.throttle import signin
+from app.system import app_version, backup_status, errors
 
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(current_admin)])
 
@@ -125,3 +130,41 @@ async def list_llm_calls(
     """The newest LLM calls first (debugging; the log keeps 30 days / 2,000 rows)."""
     rows = await session.scalars(select(LlmCall).order_by(LlmCall.id.desc()).limit(limit))
     return [LlmCallRead.model_validate(r, from_attributes=True) for r in rows]
+
+
+# --- TASK-020: the System page's running-app card ------------------------------------------
+
+
+class SystemRead(BaseModel):
+    version: str
+    rules_version: str
+    # how this request reached the app (checks the proxy setup): client IP, scheme, LAN or not
+    client_ip: str
+    scheme: str
+    lan: bool
+    access: dict[str, Any]  # Cloudflare Access: enabled, team (never the audience tag)
+    allowed_hosts: list[str]
+    backup: dict[str, Any] | None  # None = no BACKUP_STATUS_FILE configured
+    signin_locks: list[dict[str, Any]]
+    errors: list[dict[str, Any]]
+
+
+@router.get("/system", response_model=SystemRead)
+async def system_info() -> SystemRead:
+    settings = get_settings()
+    client = current_client.get()
+    return SystemRead(
+        version=app_version(),
+        rules_version=settings.RULES_VERSION,
+        client_ip=client.ip if client else "unknown",
+        scheme=client.scheme if client else "http",
+        lan=client.lan if client else False,
+        access=access.describe(),
+        allowed_hosts=[h.strip() for h in settings.ALLOWED_HOSTS.split(",") if h.strip()],
+        backup=backup_status(),
+        signin_locks=[
+            {"key": lock.key, "seconds": lock.seconds, "failures": lock.failures}
+            for lock in signin.locked()
+        ],
+        errors=errors.recent(),
+    )

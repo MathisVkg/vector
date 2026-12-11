@@ -310,8 +310,27 @@ def focus_view(outline: dict, n: int, focus: WeekFocus | None, meta: dict) -> di
     text = week.get("focus") or None  # an old block's model title
     code = " week_focus"  # 0.4.1: the high week's sets (block_high_week) are not the focus's
     changed = [c for c in meta.get("week_focus") or [] if c.startswith("+") and c.endswith(code)]
-    return {"week": n, "focus": text, "title_keys": week.get("title_keys"),
+    view = {"week": n, "focus": text, "title_keys": week.get("title_keys"),
             "preset": focus.preset, "sets_added": len(changed)}  # fmt: skip
+    if not changed:  # TASK-020 F1: say why nothing changed
+        view["none_reason"] = none_reason(meta.get("week_focus") or [], focus.preset)
+    return view
+
+
+def none_reason(lines: list[str], preset: str | None) -> dict:
+    """Why the week's focus added no set: {"key": max_sets | no_time | weekly_max | lighter_week,
+    "muscle": … (weekly_max: the muscle that hit its maximum, e.g. upper_back for a pulling
+    focus)}. `preset` is kept for the caller's context."""
+    for line in lines:
+        if line.startswith("no change: a lighter week"):
+            return {"key": "lighter_week"}
+        if line.startswith("why: "):
+            parts = line[5:].split(" ")
+            out: dict = {"key": parts[0]}
+            if parts[0] == "weekly_max" and len(parts) > 1:
+                out["muscle"] = parts[1]
+            return out
+    return {"key": "max_sets"}
 
 
 async def _today(user_id: uuid.UUID):

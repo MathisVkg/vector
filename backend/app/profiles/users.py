@@ -4,15 +4,13 @@
 - Sessions: rows in `access_tokens`, valid for 30 days since the last use (sliding). The cookie
   is re-sent with every authenticated response so its expiry slides too.
 - Roles: `is_superuser` = admin.
-- Login throttling: in memory, per email (see `LoginThrottle`).
+- Sign-in protection: in memory, per client IP and per account (app/security/throttle.py).
 """
 
 import logging
 import secrets
-import time
 import uuid
-from collections import deque
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
@@ -29,6 +27,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import get_settings
 from app.db import get_async_session, get_async_sessionmaker
 from app.profiles.tables import AccessToken, Profile, User
+from app.security.net import cookie_secure
+from app.security.throttle import signin
 
 logger = logging.getLogger(__name__)
 
@@ -106,11 +106,15 @@ def get_database_strategy(
 
 
 class _CookieTransport(CookieTransport):
-    """Reads `COOKIE_SECURE` when the cookie is set, so tests and settings changes apply."""
+    """TASK-020: `Secure` per request (COOKIE_SECURE=auto: on over HTTPS, off on LAN HTTP)."""
 
     def _set_login_cookie(self, response: Response, token: str) -> Response:
-        self.cookie_secure = get_settings().COOKIE_SECURE
+        self.cookie_secure = cookie_secure()
         return super()._set_login_cookie(response, token)
+
+    def _set_logout_cookie(self, response: Response) -> Response:
+        self.cookie_secure = cookie_secure()
+        return super()._set_logout_cookie(response)
 
 
 transport = _CookieTransport(
@@ -154,59 +158,9 @@ CurrentUser = Annotated[User, Depends(current_user)]
 CurrentAdmin = Annotated[User, Depends(current_admin)]
 
 
-# --- login throttling ---------------------------------------------------------------------
+# --- sign-in protection (TASK-020: per IP and per account, app/security/throttle.py) --------
 
-
-class LoginThrottle:
-    """After `max_failures` failed logins for one email within `window` seconds, refuse further
-    attempts for `lockout` seconds. In memory: per backend process, reset on restart."""
-
-    def __init__(
-        self,
-        max_failures: int = 5,
-        window: float = 15 * 60,
-        lockout: float = 15 * 60,
-        clock: Callable[[], float] = time.monotonic,
-    ) -> None:
-        self.max_failures = max_failures
-        self.window = window
-        self.lockout = lockout
-        self.clock = clock
-        self._failures: dict[str, deque[float]] = {}
-        self._locked_until: dict[str, float] = {}
-
-    def locked_for(self, email: str) -> float:
-        """Seconds until `email` may try again (0 = not locked)."""
-        key = email.lower()
-        until = self._locked_until.get(key, 0.0)
-        left = until - self.clock()
-        if left <= 0 and key in self._locked_until:
-            del self._locked_until[key]
-            self._failures.pop(key, None)
-        return max(left, 0.0)
-
-    def failure(self, email: str) -> None:
-        key = email.lower()
-        now = self.clock()
-        failures = self._failures.setdefault(key, deque())
-        failures.append(now)
-        while failures and failures[0] <= now - self.window:
-            failures.popleft()
-        if len(failures) >= self.max_failures:
-            self._locked_until[key] = now + self.lockout
-            failures.clear()
-
-    def success(self, email: str) -> None:
-        key = email.lower()
-        self._failures.pop(key, None)
-        self._locked_until.pop(key, None)
-
-    def reset(self) -> None:
-        self._failures.clear()
-        self._locked_until.clear()
-
-
-login_throttle = LoginThrottle()
+login_throttle = signin
 
 
 # --- profile defaults and bootstrap admin ---------------------------------------------------

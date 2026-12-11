@@ -18,7 +18,10 @@ export default defineConfig(({ mode }) => {
 						filename.split(/[/\\]/).includes('node_modules') ? undefined : true
 				},
 				// SPA: no page is prerendered; Caddy serves index.html for every unknown path.
-				adapter: adapter({ fallback: 'index.html' })
+				adapter: adapter({ fallback: 'index.html' }),
+				// TASK-020: SvelteKit's one inline start-up script gets a sha256 hash in a CSP meta
+				// tag; Caddy sends the rest of the policy as a header (frontend/Caddyfile).
+				csp: { mode: 'hash', directives: { 'script-src': ['self'] } }
 			}),
 
 			paraglideVitePlugin({

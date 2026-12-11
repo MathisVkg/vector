@@ -15,7 +15,10 @@ def _default_dir(name: str) -> Path:
     return next((c for c in candidates if c.is_dir()), candidates[-1])
 
 
-DEFAULT_RULES_VERSION = "0.5.1"
+DEFAULT_RULES_VERSION = "0.5.2"
+
+# RFC 1918, loopback, IPv6 unique-local and link-local (TASK-020: trusted proxies, the LAN).
+PRIVATE_RANGES = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10"
 
 
 def default_rules_dir() -> Path:
@@ -40,8 +43,28 @@ class Settings(BaseSettings):
     # Path prefix the app is served under by a reverse proxy (Caddy: /api). Empty = none.
     ROOT_PATH: str = ""
 
-    # Auth. The session cookie is `Secure` only with HTTPS (false on LAN HTTP for now).
-    COOKIE_SECURE: bool = False
+    # Auth. TASK-020: the session cookie's `Secure` flag. auto = per request: on when the
+    # (trusted) scheme is HTTPS, off for plain HTTP on the LAN; true / false force it.
+    COOKIE_SECURE: Literal["auto", "true", "false"] = "auto"
+
+    # TASK-020: running behind proxies (Caddy in the stack, NPM on the LAN, Cloudflare).
+    # Comma-separated CIDRs whose forwarding headers (X-Forwarded-For / -Proto, X-Real-IP) are
+    # believed. Default: the private ranges (NPM on the LAN, the web container) and loopback.
+    TRUSTED_PROXIES: str = PRIVATE_RANGES
+    # auto = CF-Connecting-IP (only when the request really came through Cloudflare), then
+    # X-Real-IP, then X-Forwarded-For, only from trusted proxies. Or one header name to use only it.
+    REAL_IP_HEADER: str = "auto"
+    # Comma-separated host names the app answers to (any other Host → 400). "*" = any.
+    ALLOWED_HOSTS: str = "localhost,127.0.0.1,192.168.0.148"
+    # Cloudflare Access (both set = on): a request from outside the LAN ranges must carry a valid
+    # Cf-Access-Jwt-Assertion. Team domain: `<team>.cloudflareaccess.com` (or just `<team>`).
+    CF_ACCESS_TEAM_DOMAIN: str = ""
+    CF_ACCESS_AUD: str = ""
+    # Comma-separated CIDRs that count as the LAN (no Access check). Default: the private ranges.
+    LAN_RANGES: str = PRIVATE_RANGES
+
+    # TASK-020: backups (read only: the status file the backup service writes) and the version.
+    BACKUP_STATUS_FILE: Path | None = None
     # First admin, created at startup only while the user table is empty. Remove the
     # password from the environment once the admin exists.
     BOOTSTRAP_ADMIN_EMAIL: str = ""
@@ -88,6 +111,20 @@ class Settings(BaseSettings):
                 default_rules_dir() if info.field_name == "RULES_DIR" else default_catalogue_dir()
             )
         return value
+
+    @field_validator("COOKIE_SECURE", mode="before")
+    @classmethod
+    def _cookie_secure(cls, value: object) -> object:
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return "auto"
+        return value.strip().lower() if isinstance(value, str) else value
+
+    @field_validator("BACKUP_STATUS_FILE", mode="before")
+    @classmethod
+    def _empty_path(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @field_validator("RULES_VERSION", mode="before")
     @classmethod

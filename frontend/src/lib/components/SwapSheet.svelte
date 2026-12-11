@@ -56,6 +56,8 @@
 
 <Sheet bind:open title={m.swap_title({ name: item.name })}>
 	<p class="muted small">{m.swap_help()}</p>
+	<!-- TASK-020 (0.5.2): the next block weeks reuse this slot's exercise -->
+	<p class="muted small">{m.swap_block_keeps()}</p>
 	{#if options.length === 0}
 		<p class="muted">{m.swap_none()}</p>
 	{/if}

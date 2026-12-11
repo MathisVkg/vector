@@ -18,6 +18,8 @@ WORKDIR /app
 COPY backend/pyproject.toml backend/uv.lock ./
 RUN uv sync --locked --no-dev --no-install-project
 
+# TASK-020: the app version (shown on System)
+COPY VERSION ./VERSION
 COPY backend/alembic.ini ./
 COPY backend/migrations ./migrations
 COPY backend/app ./app
@@ -37,4 +39,7 @@ USER vector
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# One worker: the sign-in protection counts in memory (app/security/throttle.py). The access
+# log is written by the app (ProxyMiddleware) with the real client IP, not uvicorn's.
+
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --no-access-log"]

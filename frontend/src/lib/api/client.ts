@@ -8,6 +8,7 @@ import type {
 	Exercise,
 	ExerciseSummary,
 	Health,
+	SystemRead,
 	InviteRead,
 	Limitation,
 	LoadsRead,
@@ -46,9 +47,12 @@ import type {
 	PlanRead
 } from './types.js';
 
+import { looksLikeAccess, markExpired, noteOk, probeAccess } from './access.svelte.js';
+
 export const API_BASE = '/api';
 
-export type ApiErrorKind = 'http' | 'network' | 'parse';
+/** `access` (TASK-020): Cloudflare Access sent its login instead of vector's answer. */
+export type ApiErrorKind = 'http' | 'network' | 'parse' | 'access';
 
 export class ApiError extends Error {
 	constructor(
@@ -86,8 +90,17 @@ async function request<T>(
 	try {
 		response = await fetchFn(url, init);
 	} catch {
+		if (await probeAccess(fetchFn)) {
+			markExpired();
+			throw new ApiError('access', url);
+		}
 		throw new ApiError('network', url);
 	}
+	if (looksLikeAccess(response)) {
+		markExpired();
+		throw new ApiError('access', url);
+	}
+	if (response.status < 500) noteOk();
 	if (!response.ok) {
 		throw new ApiError('http', url, response.status, await errorDetail(response));
 	}
@@ -302,5 +315,7 @@ export const api = {
 		request<InviteRead>('POST', '/admin/invites', email ? { email } : {}),
 	revokeInvite: (id: number) => request<void>('DELETE', `/admin/invites/${id}`),
 	users: (f?: Fetch) => getJson<UserListItem[]>('/admin/users', f),
-	llmCalls: (limit = 20, f?: Fetch) => getJson<LlmCallRead[]>(`/admin/llm-calls?limit=${limit}`, f)
+	llmCalls: (limit = 20, f?: Fetch) => getJson<LlmCallRead[]>(`/admin/llm-calls?limit=${limit}`, f),
+	/** TASK-020: version, connection, Access, backup, sign-in locks, recent errors. */
+	system: (f?: Fetch) => getJson<SystemRead>('/admin/system', f)
 };

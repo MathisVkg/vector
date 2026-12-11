@@ -67,6 +67,7 @@ SPORT_DAY = "sport_day"  # 0.5.0: the day before a team / racket sport day (held
 SPORT_DAY_LIGHT = "sport_day_light"  # 0.5.1: the day before the match / the long run
 HARDER_VARIANT = "harder_variant"  # 0.5.0 strength dosing: light weights, a harder rung
 LIGHT_TEMPO = "light_load_tempo"  # 0.5.0 strength dosing: light weights, no harder rung
+USER_SWAP = "user_swap"  # 0.5.2: a swap carried over to the rest of the block
 GOAL_FINISHER = "goal_finisher"  # 0.4.2: one of the goal's finishers (goals.yaml `finishers`)
 
 
@@ -91,6 +92,7 @@ class _Pick:
     light: bool = False  # 0.5.0 strength dosing: light weights, no harder rung (tempo note)
     emphasis: bool = False  # strategist: chosen or changed for the strategy (emphasis_swap)
     climbing_blocked: bool = False  # 0.3.1: left out the day before climbing
+    kept: str | None = None  # 0.5.2: last block week's exercise, reused in this slot
 
 
 class RulePlanner:
@@ -366,6 +368,7 @@ class _Run:
             mine = [p for p in picks if p.template == name]
             self._finisher(name, mine, removed[name])
             self._item_cap(mine, removed[name])
+            self._take_sets(mine)
             self._time_budget(name, mine, removed[name])
 
         sessions = self._sessions(order, days, picks, removed)
@@ -665,6 +668,7 @@ class _Run:
 
     def _fill(self, pick: _Pick) -> bool:
         slot = pick.slot
+        pick.kept = None
         dose = dose_for(self.rctx, slot.dosing, slot.pattern.value) if slot.dosing else None
         if dose is None:
             raise PlanRejected("no_dose", "error.no_dose", {"slot": slot.id})
@@ -696,7 +700,18 @@ class _Run:
                 best_ex = pick.prescription.exercise
                 if all(e.id != best_ex.id for e, _ in ranked):
                     ranked = [(best_ex, self._candidate(pick, best_ex)), *ranked[:-1]]
-            best_ex, ranked = self._strength_fit(pick, best_ex, pattern, dose, ranked)
+            if pick.kept is None:  # 0.5.2: a kept exercise stays (no rung drift without logs)
+                best_ex, ranked = self._strength_fit(pick, best_ex, pattern, dose, ranked)
+            else:
+                pick.light = self._light_without_rung(pick, best_ex)
+            old = self._block_keep(pick)
+            if old is not None and old != best_ex.id:
+                code = self._change_reason(pick, old, best_ex)
+                if Reason(code=code) not in pick.reasons:
+                    pick.reasons.append(Reason(code=code))
+            elif old is not None and slot.id in self.block_prev.swapped:
+                if Reason(code=USER_SWAP) not in pick.reasons:
+                    pick.reasons.append(Reason(code=USER_SWAP))  # the swap stays for the block
             if pick.climbing_blocked:
                 code = self.rules.recovery.climbing_day.reason_code or "climbing_recovery"
                 pick.reasons.append(Reason(code=code))
@@ -794,6 +809,17 @@ class _Run:
             base = min(scored, key=lambda t: (-scoring.weighted(t[1], self.rules), t[0].id))
             if base[0].id != scored[0][0].id:
                 pick.emphasis = True
+        keep = self._block_keep(pick)
+        at = next((i for i, t in enumerate(scored) if t[0].id == keep), None) if keep else None
+        if at is not None:
+            # 0.5.2: last block week's exercise wins where it is still valid
+            kept = scored.pop(at)
+            scored.insert(0, kept)
+            pick.kept = keep
+            parts = kept[1]
+            pick.emphasis = bool(
+                parts.get("emphasis") or parts.get("prefer") or parts.get("favoured")
+            )
         top = self.rules.selection.scoring.candidates_per_slot
         ranked = [
             (
@@ -941,6 +967,17 @@ class _Run:
         pick.light = variant.light_tempo is not None
         return ex, ranked
 
+    def _light_without_rung(self, pick: _Pick, ex: Exercise) -> bool:
+        """0.5.2: a kept exercise with light weights gets the tempo note but stays on its rung."""
+        variant = self._strength_variant(pick.slot.pattern.value)
+        if variant is None or variant.light_tempo is None:
+            return False
+        if pick.slot.role.value not in ("main", "secondary") or self.ctx.log.last(ex.id):
+            return False
+        fit = scoring.load_fit(ex, pick.slot.role.value, self.level, self.ctx.capabilities,
+                               self.rules)  # fmt: skip
+        return ex.load in scoring.LOADED and fit < 1.0
+
     def _candidate(self, pick: _Pick, ex: Exercise) -> Candidate:
         parts, score = self._score(pick, ex, self._history(pick.slot.id))
         return Candidate(
@@ -1001,7 +1038,68 @@ class _Run:
         lookback = self.rules.selection.scoring.variety_lookback_weeks
         since = self.ctx.request.week_start - timedelta(weeks=lookback)
         recent = frozenset(e for p in prev if p.week_start >= since for e in p.exercises)
+        if self.block_prev is not None:
+            recent = frozenset()  # 0.5.2: variety within the week only (the `used` check)
         return scoring.SlotHistory(previous_exercise, streak, recent)
+
+    # --- 0.5.2 block stability (TASK-020) ---------------------------------------------------
+
+    @property
+    def block_prev(self):
+        """The previous week when this week is week 2+ of a block of the same goal and the
+        rules keep last week's exercises (selection.yaml `block_stability`), else None."""
+        if not self.rules.selection.scoring.block_stability:
+            return None
+        wf = self.ctx.week_focus
+        if wf is None or not wf.week_index or wf.week_index < 2:
+            return None
+        prev = self._previous_week()
+        if prev is None:
+            return None
+        goal = self.strategy.goal_id if self.strategy is not None else None
+        if prev.goal_id is not None and goal is not None and prev.goal_id != goal:
+            return None
+        return prev
+
+    def _block_keep(self, pick: _Pick) -> str | None:
+        prev = self.block_prev
+        return prev.slots.get(pick.slot.id) if prev is not None else None
+
+    def _ladder_dir(self, old: str, new: str) -> str | None:
+        """ "up" / "down" when `new` is on `old`'s ladder (harder / easier rungs)."""
+        cat = self.ctx.catalogue
+        for direction, attr in (("up", "harder"), ("down", "easier")):
+            seen: set[str] = {old}
+            cur = cat.get(old)
+            while cur is not None and getattr(cur, attr):
+                nxt = getattr(cur, attr)
+                if nxt == new:
+                    return direction
+                if nxt in seen:
+                    break
+                seen.add(nxt)
+                cur = cat.get(nxt)
+        return None
+
+    def _change_reason(self, pick: _Pick, old: str, new: Exercise) -> str:
+        """Why a block week changed last week's exercise in this slot (0.5.2). A ladder move
+        only when last week's exercise was still a candidate (kept): when it no longer fits
+        (a dislike, equipment, a goal rule), that is the reason, even if its rung replaces it."""
+        if pick.kept is not None:
+            direction = self._ladder_dir(old, new.id)
+            if direction is not None:
+                return "ladder_up" if direction == "up" else "ladder_down"
+        old_ex = self.ctx.catalogue.get(old)
+        if old_ex is None:
+            return "not_eligible"
+        rules = self.layout.restrict.get(pick.slot.id, []) if self.layout else []
+        goal_rules = set(self.strategy.goal_rules) if self.strategy is not None else set()
+        for name, match in rules:
+            if not match.matches(old_ex):
+                return "goal_rule" if name in goal_rules else "week_focus_change"
+        if self.layout is not None and pick.slot.id in self.layout.changed:
+            return "week_focus_change"
+        return "not_eligible"
 
     def _item(self, pick: _Pick, ex: Exercise, pattern: str, dose: Dose, ranked) -> PlanItem:
         role = pick.slot.role.value
@@ -1035,6 +1133,9 @@ class _Run:
                           if p.hold_upper_body and p.upper_main_sets]  # fmt: skip
             if pattern in UPPER_BODY and role == "main" and upper_sets:
                 sets = min(sets, min(upper_sets))  # 0.5.1: maintenance for real (2 sets)
+        core_sets = [p.core_sets for _, p in self.presets if p.core_sets]
+        if core_sets and role == "accessory" and pattern in ("core_ext", "core_rot"):
+            sets = max(sets, min(max(core_sets), dose.sets.max))  # 0.5.2: trunk core volume
         mod = self.modifier
         if mod is not None:
             sets = scale_sets(sets, mod.sets_factor, role)
@@ -1055,7 +1156,11 @@ class _Run:
         chosen = next((c for e, c in ranked if e.id == ex.id), None)
         if role == "main" and chosen is not None and chosen.parts.get("continuity", 0) > 0:
             reasons.append(Reason(code="continuity_block"))
-        if role == "accessory" and history.previous_exercise not in (None, ex.id):
+        if (
+            role == "accessory"
+            and history.previous_exercise not in (None, ex.id)
+            and self.block_prev is None  # 0.5.2: a block week says why it changed instead
+        ):
             reasons.append(Reason(code="variety_rotation"))
         reasons += self._mode_reasons(pick.slot)
         if held:
@@ -1433,6 +1538,32 @@ class _Run:
 
     # --- 9. time budget (§4 reduction order) ----------------------------------------------
 
+    def _take_sets(self, picks: list[_Pick]) -> None:
+        """0.5.2 (`take_set_from`): a goal rule's added item takes one set from an item of the
+        given role and pattern in its session (racket: the wrist item, hip thrust 3 → 2), within
+        that item's set range. Reason `goal_item_room`."""
+        lay = self.layout
+        if lay is None or not lay.take_set:
+            return
+        for q in picks:
+            if q.item is None or q.slot.id not in lay.take_set:
+                continue
+            role, patterns = lay.take_set[q.slot.id]
+            for p in picks:
+                it = p.item
+                if it is None or p is q or it.role != role or not p.dose:
+                    continue
+                if not {p.slot.pattern.value, it.pattern} & patterns:
+                    continue
+                floor = sets_range(p.dose, it.role, self.modifier).min
+                if it.sets - 1 < floor:
+                    continue
+                p.item = it.model_copy(update={
+                    "sets": it.sets - 1,
+                    "reasons": _dedupe([*it.reasons, Reason(code="goal_item_room")]),
+                })  # fmt: skip
+                break
+
     def _room_for_goal_rules(self, picks: list[_Pick], budget: int, removed) -> bool:
         """0.4.1: before rejecting a session that holds a goal rule's item (grip, core), that
         item replaces a preset's accessory whose pattern the week still has in another session
@@ -1548,6 +1679,13 @@ class _Run:
                     floor = sets_range(p.dose, p.item.role, self.modifier, trims=trims).min
                     if step.min_sets:  # 0.4.0: no one-set extras
                         floor = max(floor, min(step.min_sets, p.item.sets))
+                    core = [q.core_sets for _, q in self.presets if q.core_sets]
+                    if (
+                        core
+                        and p.item.role == "accessory"
+                        and p.item.pattern in ("core_ext", "core_rot")
+                    ):
+                        floor = max(floor, min(max(core), p.item.sets))  # 0.5.2: trunk core
                     new = max(floor, p.item.sets + step.delta)
                     if new != p.item.sets:
                         update["sets"] = new

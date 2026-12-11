@@ -26,7 +26,7 @@
 # dropped. Unmet minimums become plan warnings (`emphasis_unmet`); a hard rule is never broken
 # to meet one. Changed slots and restricted picks get the reason code below.
 
-version: 0.5.1
+version: 0.5.2
 
 max_presets: 2
 reason_code: emphasis_swap
@@ -314,6 +314,22 @@ presets:
         fix: [add]
         add: { patterns: [core_ext, core_rot], role: accessory, dosing: core, alternate: true }
 
+  trunk_core_every_session:       # 0.5.2 team sports at 2 sessions: a trunk core item (abs /
+    internal: true                # obliques first) in every session; the Copenhagen plank
+    core_sets: 3                  # works the adductors more than the trunk, so it doesn't count;
+    every_session:                # 3 sets each: abs and obliques reach the 2-session minimum
+      - id: trunk_core_every_session
+        match:
+          patterns: [core_ext, core_rot]
+          ids: [ab_wheel_rollout_knees, ab_wheel_rollout_knees_long, barbell_rollout_knees,
+                bird_dog, dead_bug, hanging_knee_raise, hanging_leg_raise, hollow_body_hold,
+                plank, reverse_crunch, rkc_plank, standing_ab_wheel_rollout, dumbbell_side_bend,
+                dumbbell_wood_chop, kettlebell_windmill, pallof_press, plank_shoulder_tap,
+                russian_twist, side_plank, side_plank_knees, side_plank_leg_raise,
+                suitcase_carry, suitcase_hold, turkish_get_up]
+        fix: [restrict, add]
+        add: { patterns: [core_ext, core_rot], role: accessory, dosing: core, alternate: true }
+
   side_core_every_session:        # Alongside running at 2 sessions: side / anti-rotation core
     internal: true
     bonus:
@@ -354,7 +370,14 @@ presets:
         match: { ids: [dumbbell_reverse_wrist_curl, dumbbell_wrist_curl] }
         min: 1
         fix: [add]
-        add: { patterns: [isolation], role: accessory, dosing: forearm, session: fewest_items }
+        # 0.5.2: in the session with the glute secondary (hip thrust), which gives a set for it
+        # (the shoulder care item then stays in both sessions at 2 x 45)
+        add:
+          patterns: [isolation]
+          role: accessory
+          dosing: forearm
+          session: fewest_items
+          take_set_from: { role: secondary, patterns: [hinge] }
 
   chest_volume:                   # 0.5.1 build muscle: weekly chest at the middle of the §6 band
     internal: true

@@ -1,18 +1,48 @@
-# Caddy for vector: static SPA + reverse proxy to the backend.
-# HTTP only on the LAN for now; HTTPS comes with the deploy task.
+# Caddy for vector: static SPA + reverse proxy to the backend (HTTP inside the stack).
+# TASK-020: HTTPS ends at Nginx Proxy Manager (NPM) / Cloudflare in front of this container.
+# {$CADDY_TRUSTED_PROXIES} comes from TRUSTED_PROXIES (commas → spaces, see caddy-entrypoint.sh).
 {
 	auto_https off
 	admin off
+	servers {
+		# Believe X-Forwarded-For / -Proto / -Host only from these peers (NPM, the LAN); from
+		# anyone else Caddy replaces them, so they can't be spoofed past this point.
+		trusted_proxies static {$CADDY_TRUSTED_PROXIES:private_ranges}
+		client_ip_headers X-Forwarded-For X-Real-IP
+	}
 }
 
 :80 {
 	encode zstd gzip
 
+	# Security headers (TASK-020). The CSP is the header policy below plus SvelteKit's own
+	# <meta> policy in index.html (script-src 'self' + the sha256 of its one inline start-up
+	# script; vite.config.ts `csp`). A browser enforces both, so scripts end up limited to
+	# 'self' + that hash even though the header has to allow 'unsafe-inline' (its hash changes
+	# with every build). style-src needs 'unsafe-inline': Svelte sets style attributes.
 	header {
 		X-Content-Type-Options nosniff
 		Referrer-Policy same-origin
 		X-Frame-Options DENY
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 		-Server
+	}
+
+	# HSTS only when the browser came over HTTPS (NPM sets X-Forwarded-Proto; Caddy only keeps
+	# it from trusted proxies). Never on plain HTTP on the LAN.
+	@https {
+		header X-Forwarded-Proto https
+		remote_ip {$CADDY_TRUSTED_PROXIES:private_ranges}
+	}
+	header @https Strict-Transport-Security "max-age=31536000"
+
+	# Every file goes through the backend's gate first: the allowed hosts (400) and the
+	# Cloudflare Access check for clients outside the LAN (403). /api is checked by the backend
+	# itself.
+	@pages not path /api/*
+	forward_auth @pages backend:8000 {
+		uri /gate
 	}
 
 	# API: strip /api and pass to the backend (it knows its prefix from ROOT_PATH=/api).

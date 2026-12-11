@@ -74,6 +74,8 @@ export function apiErrorText(error: ApiError): string {
 			return m.error_network({ path: error.path });
 		case 'parse':
 			return m.error_parse({ path: error.path });
+		case 'access':
+			return m.access_expired();
 	}
 }
 /** A goal's name (TASK-014): `goal_<id>_label`. */

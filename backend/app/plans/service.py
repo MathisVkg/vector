@@ -489,6 +489,12 @@ DROP_ON_SWAP = {
     "load_down",
     "pain_substitute",
     "llm_choice",  # TASK-011: the user chose instead of the assistant
+    # 0.5.2: why a block week changed last week's exercise (the user's choice replaces it)
+    "ladder_up",
+    "ladder_down",
+    "week_focus_change",
+    "not_eligible",
+    "goal_rule",
 }
 
 

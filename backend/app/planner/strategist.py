@@ -11,6 +11,7 @@ week from it.
 The result passes the validator like every plan (`generate_strategist` in plans.service).
 """
 
+from collections import Counter
 from dataclasses import replace
 from typing import Any
 
@@ -146,16 +147,23 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
     failing_before = _failing(draft, balances, run)
     done: list[str] = []
     raised: set[tuple[int, int]] = set()
+    # TASK-020 F1: why focus items took no set ("why: max_sets / no_time / weekly_max <muscle>")
+    why: list[str] = []
 
     def bump(si: int, k: int, extra: int, over: int, code: str) -> None:
+        focus_item = code == rule_code
         it = sessions[si][k]
         if not it.dosing_profile or trims_of(it.reasons) or held_sets(it):
+            if focus_item:
+                why.append("max_sets")
             return
         dose = dose_for(run.rctx, it.dosing_profile, it.slot_pattern)
         if dose is None:
             return
         new_sets = min(it.sets + extra, sets_range(dose, it.role, run.modifier).max + over)
         if new_sets <= it.sets:
+            if focus_item:
+                why.append("max_sets")
             return
         trial = list(sessions[si])
         trial[k] = it.model_copy(update={
@@ -164,6 +172,8 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
         test = [s.model_copy(update={"items": trial if i == si else sessions[i]})
                 for i, s in enumerate(draft.sessions)]  # fmt: skip
         if run._seconds_items(trial) > budget:
+            if focus_item:
+                why.append("no_time")
             return
         if code != rule_code:  # TASK-015: the high week never works against a focus balance
             failing = _failing(draft.model_copy(update={"sessions": test}), balances, run)
@@ -181,7 +191,10 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
             ):
                 return
         volume = weekly_volume(test, run.rctx)
-        if any(v > volume_maximum(run.rctx, m) + 1e-9 for m, v in volume.items()):
+        over_max = [m for m, v in volume.items() if v > volume_maximum(run.rctx, m) + 1e-9]
+        if over_max:
+            if focus_item:
+                why.append(f"weekly_max {sorted(over_max)[0]}")
             return
         sessions[si][k] = trial[k]
         raised.add((si, k))
@@ -219,6 +232,13 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
     ]})  # fmt: skip
     if not done:
         done.append("no item could take another set (set ranges, caps or time)")
+    if why and not any(c.endswith(f" {rule_code}") for c in done):
+        # the most common cause first (weekly maximum, then time, then the set ranges on a tie)
+        order = {"weekly_max": 0, "no_time": 1, "max_sets": 2}
+        counts = Counter(w.split(" ")[0] for w in why)
+        top = min(counts, key=lambda c: (-counts[c], order[c]))
+        detail = next(w for w in why if w.startswith(top))
+        done.append(f"why: {detail}")
     return out, done
 
 

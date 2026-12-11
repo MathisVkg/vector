@@ -4,11 +4,12 @@ export and account deletion (architecture §8)."""
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock
+from app.api.auth import client_ip, too_many
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.profiles.schemas import (
@@ -36,10 +37,12 @@ from app.profiles.users import (
     UserManager,
     default_profile,
     get_user_manager,
+    login_throttle,
     transport,
 )
 from app.rules import get_rules
 from app.rules.models import GoalMode
+from app.security.throttle import account_key, ip_key
 from app.tracking.history import export_logs
 from app.tracking.tables import PainFlag
 
@@ -312,14 +315,20 @@ async def export(user: CurrentUser, session: Session) -> dict[str, Any]:
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_account(
     body: PasswordConfirm,
+    request: Request,
     user: CurrentUser,
     session: Session,
     response: Response,
     manager: Annotated[UserManager, Depends(get_user_manager)],
 ) -> None:
     """Delete the account and all its data (cascade). Needs the current password."""
+    # TASK-020: the password check counts like a sign-in (per IP and account)
+    keys = (ip_key(client_ip(request)), account_key(user.email))
+    if wait := login_throttle.wait(*keys):
+        raise too_many(wait)
     verified, _ = manager.password_helper.verify_and_update(body.password, user.hashed_password)
     if not verified:
+        login_throttle.failure(*keys)
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="PASSWORD_INCORRECT")
     await session.execute(delete(User).where(User.id == user.id))
     await session.commit()

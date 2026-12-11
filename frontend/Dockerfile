@@ -12,5 +12,10 @@ RUN pnpm build
 
 FROM caddy:2-alpine
 COPY frontend/Caddyfile /etc/caddy/Caddyfile
+COPY frontend/caddy-entrypoint.sh /usr/local/bin/caddy-entrypoint.sh
+# (a Windows checkout may have CRLF line endings)
+RUN sed -i 's/\r$//' /usr/local/bin/caddy-entrypoint.sh \
+    && chmod 755 /usr/local/bin/caddy-entrypoint.sh
 COPY --from=build /app/build /srv
 EXPOSE 80
+ENTRYPOINT ["/usr/local/bin/caddy-entrypoint.sh"]

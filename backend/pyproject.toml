@@ -12,6 +12,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic>=2.7",
     "pydantic-settings>=2.4",
+    "pyjwt[crypto]>=2.10",  # TASK-020: Cloudflare Access token check (also used by fastapi-users)
     "pyyaml>=6.0",
     "sqlalchemy[asyncio]>=2.0",
     "tzdata>=2026.6",

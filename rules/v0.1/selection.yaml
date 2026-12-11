@@ -1,7 +1,7 @@
 # selection.yaml – exercise selection
 # Source: docs/training-rules-v0.1.md §10
 
-version: 0.5.1
+version: 0.5.2
 
 # §10.1 – filters, all [HARD]
 filters:
@@ -35,6 +35,12 @@ scoring:
   # 0.4.2: an exercise whose direct ladder neighbour (easier / harder) is already in the week
   # loses this much score (soft: still chosen when nothing else fits)
   same_family_penalty: 0.15
+  # 0.5.2: week N of a block reuses week N-1's exercise in each slot (accessories that change
+  # every week can't progress). It changes only when the ladder moves (ladder_up / ladder_down),
+  # the week's focus needs another pattern or item (week_focus_change), it is no longer eligible
+  # (not_eligible: equipment, rules, dislike, pain) or a goal rule needs another item
+  # (goal_rule). A user swap carries over (user_swap). No variety penalty across block weeks.
+  block_stability: true
 
 # §10.2 – load fit (score 0..1).
 # HEURISTIC: first estimates, to be tuned once set logs exist. Not derived from data yet.

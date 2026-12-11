@@ -1,7 +1,15 @@
+# TASK-020: every container's log is rotated (3 files of 10 MB).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "${LOG_MAX_SIZE:-10m}"
+    max-file: "${LOG_MAX_FILES:-3}"
+
 services:
   db:
     image: postgres:16
     restart: unless-stopped
+    logging: *logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -21,6 +29,7 @@ services:
       context: .                      # repository root, so rules/ can be copied in
       dockerfile: backend/Dockerfile
     restart: unless-stopped
+    logging: *logging
     depends_on:
       db:
         condition: service_healthy
@@ -45,10 +54,22 @@ services:
       LLM_PLANNER_TIMEOUT_S: ${LLM_PLANNER_TIMEOUT_S:-180}
       LLM_ALLOW_HEALTH_DATA: ${LLM_ALLOW_HEALTH_DATA:-false}
       LLM_MAX_TOKENS: ${LLM_MAX_TOKENS:-2048}   # answer limit of every model call
-      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      # TASK-020: auto = Secure over HTTPS (Cloudflare / NPM), not on LAN HTTP; true / false force it
+      COOKIE_SECURE: ${COOKIE_SECURE:-auto}
+      # TASK-020: proxies, hosts, Cloudflare Access (see .env.example)
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10}
+      REAL_IP_HEADER: ${REAL_IP_HEADER:-auto}
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1,192.168.0.148}
+      LAN_RANGES: ${LAN_RANGES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10}
+      CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
+      CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      # the backup service's status file (the System page shows the last backup)
+      BACKUP_STATUS_FILE: /backups/status.json
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}   # remove after the first start
       ROOT_PATH: /api                          # served by `web` under /api (docs at /api/docs)
+    volumes:
+      - ${BACKUP_PATH:-backups}:/backups:ro    # read only: status.json for the System page
     # No published port: the backend is only reached through `web` at /api.
     # For debugging, publish it in a local docker-compose.override.yml (see README).
 
@@ -57,10 +78,41 @@ services:
       context: .                      # repository root (see .dockerignore)
       dockerfile: frontend/Dockerfile
     restart: unless-stopped
+    logging: *logging
     depends_on:
       - backend
+    environment:
+      # Caddy believes forwarding headers only from these (the same list as the backend)
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10}
     ports:
+      # The only published port of the stack. Postgres and the backend are never published.
       - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
+
+  # TASK-020: nightly pg_dump (custom format) at BACKUP_TIME, 7 daily + 4 weekly copies.
+  # Manual backup before an update:
+  #   docker exec vector-backup-1 backup.sh run manual
+  backup:
+    build:
+      context: .
+      dockerfile: deploy/backup/Dockerfile
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_DB: ${POSTGRES_DB}
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGHOST: db
+      TZ: ${BACKUP_TZ:-Europe/Brussels}
+      BACKUP_TIME: ${BACKUP_TIME:-03:30}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+    volumes:
+      # BACKUP_PATH unset = the named volume `backups`; set it to a NAS folder (bind mount)
+      - ${BACKUP_PATH:-backups}:/backups
 
 volumes:
   pgdata:
+  backups:

@@ -24,6 +24,32 @@ export interface Health {
 	status: 'ok';
 	db: 'ok' | 'error';
 	rules: string;
+	/** TASK-020: the app version (VERSION file). */
+	version: string;
+}
+
+/** TASK-020: the System page's running-app card (admin). */
+export interface BackupStatus {
+	status: 'ok' | 'error' | 'none' | 'unreadable';
+	time?: string;
+	file?: string;
+	size_bytes?: number;
+	message?: string;
+	last_ok_time?: string;
+	last_ok_size?: number;
+}
+
+export interface SystemRead {
+	version: string;
+	rules_version: string;
+	client_ip: string;
+	scheme: string;
+	lan: boolean;
+	access: { enabled: boolean; team: string | null };
+	allowed_hosts: string[];
+	backup: BackupStatus | null;
+	signin_locks: { key: string; seconds: number; failures: number }[];
+	errors: { time: string; logger: string; message: string; exception: string | null }[];
 }
 
 export interface RulesInfo {
@@ -779,6 +805,11 @@ export interface WeekFocusView {
 	title_keys?: string[] | null;
 	preset: string;
 	sets_added: number;
+	/** TASK-020: why nothing changed (no set added). */
+	none_reason?: {
+		key: 'max_sets' | 'no_time' | 'weekly_max' | 'lighter_week';
+		muscle?: string;
+	};
 }
 
 export interface BlockWeek {

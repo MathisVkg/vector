@@ -3,7 +3,7 @@
 // Message keys are returned with their params; the components translate them.
 
 import type { PlanRead, PlannerMeta, PlanStrategy, StrategyNote } from '../api/types.js';
-import { message } from '../i18n.js';
+import { message, muscleLabel } from '../i18n.js';
 
 export interface StrategyLine {
 	emphasis: string[];
@@ -44,7 +44,18 @@ export function weekFocusLine(
 ): Line | null {
 	const v = meta?.week_focus_view;
 	if (!v) return null;
-	if (v.sets_added <= 0) return { key: 'plan_week_focus_none', params: {} };
+	if (v.sets_added <= 0) {
+		// TASK-020: say why (weekly maximum, no time, set ranges, a lighter week)
+		const why = v.none_reason;
+		if (why?.key === 'weekly_max' && why.muscle)
+			return {
+				key: 'plan_week_focus_none_weekly_max',
+				params: { muscle: muscleLabel(why.muscle) }
+			};
+		if (why && why.key !== 'weekly_max')
+			return { key: `plan_week_focus_none_${why.key}`, params: {} };
+		return { key: 'plan_week_focus_none', params: {} };
+	}
 	return {
 		key: 'plan_week_focus',
 		params: {

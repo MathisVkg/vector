@@ -24,13 +24,13 @@ docker compose up -d
 
 Open <http://127.0.0.1:8080/> (`WEB_PORT`). The `web` service (Caddy) serves the frontend and proxies `/api/*` to the backend with the `/api` prefix stripped:
 
-- <http://127.0.0.1:8080/api/health> → `{"status":"ok","db":"ok","rules":"0.1.0"}`
+- <http://127.0.0.1:8080/api/health> → `{"status":"ok","db":"ok","rules":"0.5.2","version":"0.20.0"}`
 - <http://127.0.0.1:8080/api/rules>, `/api/rules/content`, `/api/catalogue`, `/api/exercises`
 - <http://127.0.0.1:8080/api/docs> – OpenAPI docs (only with `APP_ENV=dev`)
 
 Stop it with `docker compose down` (add `-v` to also delete the database volume).
 
-**Login.** Everything except `/api/health`, the auth routes and (in dev) `/api/docs` needs a login. Registration is invite-only. For the first admin, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` and start the stack: the admin is created only while the user table is empty. Then remove the password variable. The admin creates invite codes on the System page (Profile → System, admins only); others register at `/register` with a code. Sessions are an HTTP-only cookie (30 days, renewed on use); set `COOKIE_SECURE=true` once the app runs on HTTPS.
+**Login.** Everything except `/api/health`, the auth routes and (in dev) `/api/docs` needs a login. Registration is invite-only. For the first admin, set `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` in `.env` and start the stack: the admin is created only while the user table is empty. Then remove the password variable. The admin creates invite codes on the System page (Profile → System, admins only); others register at `/register` with a code. Sessions are an HTTP-only, SameSite=Lax cookie (30 days, renewed on use). `COOKIE_SECURE=auto` (default) marks it `Secure` on HTTPS requests (as seen through a trusted proxy) and not on plain HTTP on the LAN.
 
 The backend and database ports are not published. For debugging, publish them in a local `docker-compose.override.yml` (not committed) and run `docker compose up -d` again:
 
@@ -85,3 +85,48 @@ uv run ruff check
 uv run ruff format --check
 uv run pytest
 ```
+
+## Running on the NAS
+
+vector runs as a Portainer stack. Only `web` (Caddy) publishes a port (`WEB_PORT`, e.g. 3010); the backend, the database and the backup service are reachable only inside the stack network. All variables are in `.env.example`.
+
+### Reverse proxies and Cloudflare Access
+
+The intended setup: `https://vector.nebulab.fyi` through Cloudflare (proxied, SSL "Full (strict)", an Access application with a one-time email code), the router forwarding 80/443 to Nginx Proxy Manager (NPM), and NPM proxying to the NAS (`192.168.0.148:3010`). vector works three ways: through Cloudflare (the Access token is checked), at home through NPM, and directly on the LAN over HTTP.
+
+- `TRUSTED_PROXIES` – the proxies whose `X-Forwarded-For` / `X-Forwarded-Proto` are believed (default: the private ranges, i.e. NPM and Caddy). The client IP (login limits, logs, System page) is the first untrusted hop from the right; `CF-Connecting-IP` is used only when that hop is a Cloudflare address (`REAL_IP_HEADER=auto`). Headers from any other peer are ignored.
+- `ALLOWED_HOSTS` – the host names vector answers to (e.g. `vector.nebulab.fyi,192.168.0.148,localhost`); any other `Host` gets 400.
+- `CF_ACCESS_TEAM_DOMAIN` / `CF_ACCESS_AUD` – when both are set, every request from outside `LAN_RANGES` must carry a valid Access token (RS256, checked against the team's public keys, audience, issuer and expiry); without one it gets 403 "Open vector through vector.nebulab.fyi". The LAN keeps working without Access. When the Access session expires, the app keeps the offline queue and shows "Your secure sign-in expired. Reload to continue."
+- **NPM:** set the default site to "No response (444)", so requests that don't name a configured host get nothing. Proxy host `vector.nebulab.fyi` → `http://192.168.0.148:3010`, websockets on, a Let's Encrypt (or Cloudflare origin) certificate, "Force SSL".
+- Caddy adds the security headers (CSP, `X-Content-Type-Options`, `Referrer-Policy: same-origin`, `Permissions-Policy`, `frame-ancestors 'none'`, and HSTS only on HTTPS requests from a trusted proxy).
+- Logins are limited per IP and per account: after 3 failures each attempt waits longer (up to 60 s); 10 failures in 15 minutes lock that IP / account for 15 minutes. Invite-code guessing and account deletion are limited the same way. The counters are in memory (one backend worker), so a restart clears them.
+
+### Backups
+
+The `backup` service dumps the database every night at `BACKUP_TIME` (default 03:30, `BACKUP_TZ` Europe/Brussels) in `pg_dump` custom format and keeps 7 daily + 4 weekly copies in `BACKUP_PATH` (or the named volume `backups`). The System page shows the last backup. A manual backup (kept apart, the last 5):
+
+```powershell
+docker exec <stack>-backup-1 backup.sh run manual
+```
+
+Restore (drill first, into a temporary Postgres container):
+
+```powershell
+docker run -d --name vector-restore-test --network <stack>_default -e POSTGRES_PASSWORD=restore -v <BACKUP_PATH>:/backups:ro postgres:16
+docker exec vector-restore-test createdb -U postgres vector
+docker exec vector-restore-test pg_restore -U postgres -d vector --no-owner --exit-on-error /backups/daily/<file>.dump
+docker exec vector-restore-test psql -U postgres -d vector -c "select version_num from alembic_version; select count(*) from set_logs;"
+docker rm -f vector-restore-test
+```
+
+Swap only after the drill worked: back up the current state, stop `backend` and `web`, `dropdb` / `createdb` the database in the `db` container, `pg_restore` the dump into it, start `backend` and `web` again (migrations run at start), check the System page.
+
+### Updating
+
+1. Manual backup (above); note the version on the System page.
+2. Portainer → Stacks → vector → pull and redeploy. Volumes are kept.
+3. Migrations run when the backend starts (`alembic upgrade head`); a failed migration stops the backend (see `docker logs <stack>-backend-1`).
+4. Check the System page (app and rules version, last backup, recent server errors) and do a smoke test: Today loads, log / edit / delete a set, open a plan and a swap sheet.
+5. Rollback: redeploy the previous version; if the update had a migration, restore the manual backup first.
+
+Every container's log is rotated (`LOG_MAX_SIZE` 10m × `LOG_MAX_FILES` 3).

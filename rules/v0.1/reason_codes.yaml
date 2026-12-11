@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.5.1
+version: 0.5.2
 
 codes:
   - code: fits_equipment
@@ -57,7 +57,7 @@ codes:
     sentence: Replaced with a similar exercise your equipment allows.
   - code: user_swap
     key: reason.user_swap
-    meaning: exercise changed by the user
+    meaning: exercise changed by the user (0.5.2 - also kept for the rest of the block)
     sentence: Changed at your request.
   - code: volume_limit
     key: reason.volume_limit
@@ -162,3 +162,28 @@ codes:
     key: reason.sport_day_light
     meaning: the session the day before the match or the long run - one light leg item, no tempo or jumps
     sentence: "Lighter legs: you play tomorrow."
+  # --- 0.5.2: block stability (TASK-020) - why a block week changed last week's exercise ---
+  - code: ladder_up
+    key: reason.ladder_up
+    meaning: one rung harder than last week's exercise in this slot (progression)
+    sentence: One step up from last week's exercise.
+  - code: ladder_down
+    key: reason.ladder_down
+    meaning: one rung easier than last week's exercise in this slot
+    sentence: One step easier than last week's exercise.
+  - code: week_focus_change
+    key: reason.week_focus_change
+    meaning: this block week's focus needs another pattern or exercise in the slot
+    sentence: This week's focus needs a different exercise here.
+  - code: not_eligible
+    key: reason.not_eligible
+    meaning: last week's exercise no longer fits (equipment, rules, a dislike, pain)
+    sentence: Last week's exercise no longer fits, so this one replaces it.
+  - code: goal_item_room
+    key: reason.goal_item_room
+    meaning: one set fewer to make room for a goal rule's item in this session (racket - wrist item)
+    sentence: One set fewer to make room for your goal's extra exercise.
+  - code: goal_rule
+    key: reason.goal_rule
+    meaning: a goal rule needs another exercise in this slot this week
+    sentence: Your goal needs this exercise here this week.
