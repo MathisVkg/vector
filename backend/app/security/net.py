@@ -80,6 +80,8 @@ class ClientInfo:
     scheme: str  # http / https as the browser used it
     lan: bool  # inside LAN_RANGES (no Access check)
     trusted_peer: bool  # the direct peer is a trusted proxy
+    # the hop that reached our proxies (or the direct peer) is a Cloudflare address
+    via_cloudflare: bool = False
 
 
 def _headers(scope: Scope) -> dict[str, str]:
@@ -103,46 +105,43 @@ def resolve(scope: Scope, settings: Settings | None = None) -> ClientInfo:
         scheme = "http"
     elif scheme == "wss":
         scheme = "https"
+    cloudflare = networks(CLOUDFLARE_RANGES)
     if not within(peer, trusted):
         ip = str(peer) if peer else (peer_host or "unknown")
-        return ClientInfo(ip, scheme, within(peer, networks(settings.LAN_RANGES)), False)
+        lan = within(peer, networks(settings.LAN_RANGES))
+        return ClientInfo(ip, scheme, lan, False, within(peer, cloudflare))
 
     proto = headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
     if proto in ("http", "https"):
         scheme = proto
 
+    # the hop that reached our proxies: X-Forwarded-For walked from the right past trusted
+    # proxies, else X-Real-IP
+    chain = [parse_ip(x) for x in headers.get("x-forwarded-for", "").split(",") if x.strip()]
+    xff: Address | None = None
+    for addr in reversed(chain):
+        if addr is None:
+            break  # garbage: stop believing the rest of the chain
+        xff = addr
+        if not within(addr, trusted):
+            break
+    hop = xff or parse_ip(headers.get("x-real-ip"))
+    via_cloudflare = within(hop, cloudflare)
+
     mode = settings.REAL_IP_HEADER.strip().lower() or "auto"
-    real: Address | None = None
+    real: Address | None
     if mode == "auto":
-        chain = [parse_ip(x) for x in headers.get("x-forwarded-for", "").split(",") if x.strip()]
-        hop: Address | None = None
-        for addr in reversed(chain):
-            if addr is None:
-                break  # garbage: stop believing the rest of the chain
-            hop = addr
-            if not within(addr, trusted):
-                break
-        if hop is None:
-            hop = parse_ip(headers.get("x-real-ip"))
         cf = parse_ip(headers.get("cf-connecting-ip"))
-        if cf is not None and within(hop, networks(CLOUDFLARE_RANGES)):
-            real = cf
-        else:
-            real = hop
+        real = cf if cf is not None and via_cloudflare else hop
     elif mode == "x-forwarded-for":
-        chain = [parse_ip(x) for x in headers.get("x-forwarded-for", "").split(",") if x.strip()]
-        for addr in reversed(chain):
-            if addr is None:
-                break
-            real = addr
-            if not within(addr, trusted):
-                break
+        real = xff
     else:
         real = parse_ip(headers.get(mode))
     if real is None:
         real = peer
     ip = str(real) if real else "unknown"
-    return ClientInfo(ip, scheme, within(real, networks(settings.LAN_RANGES)), True)
+    lan = within(real, networks(settings.LAN_RANGES))
+    return ClientInfo(ip, scheme, lan, True, via_cloudflare)
 
 
 def host_allowed(host_header: str | None, settings: Settings | None = None) -> bool:
@@ -197,9 +196,18 @@ async def _respond(send: Send, status: int, body: bytes, content_type: str) -> N
     await send({"type": "http.response.body", "body": body})
 
 
+async def _forbidden(scope: Scope, send: Send, settings: Settings) -> None:
+    if scope["type"] == "http":
+        page = FORBIDDEN_PAGE.format(host=html.escape(access.public_host(settings)))
+        await _respond(send, 403, page.encode(), "text/html; charset=utf-8")
+    else:
+        await send({"type": "websocket.close", "code": 1008})
+
+
 class ProxyMiddleware:
     """Real client IP and scheme (put into the ASGI scope, so `request.client.host` is the real
-    client everywhere), the Host check (400) and the Cloudflare Access check (403)."""
+    client everywhere), the Host check (400), the Cloudflare-only check (`REQUIRE_CLOUDFLARE`,
+    403) and the Cloudflare Access check (403)."""
 
     def __init__(self, app: ASGIApp) -> None:
         self.app = app
@@ -217,6 +225,11 @@ class ProxyMiddleware:
             else:
                 await send({"type": "websocket.close", "code": 1008})
             return
+        if settings.REQUIRE_CLOUDFLARE and not info.lan and not info.via_cloudflare:
+            # TASK-020: only Cloudflare may bring outside traffic (no bypass via the public IP)
+            logger.warning("Not through Cloudflare: %s (%s) refused", info.ip, scope["path"])
+            await _forbidden(scope, send, settings)
+            return
         if access.enabled(settings) and not info.lan:
             token = headers.get("cf-access-jwt-assertion") or _cookie(headers, "CF_Authorization")
             reason = await access.verify(token, settings)
@@ -224,11 +237,7 @@ class ProxyMiddleware:
                 logger.warning(
                     "Access check failed for %s (%s): %s", info.ip, scope["path"], reason
                 )
-                if scope["type"] == "http":
-                    page = FORBIDDEN_PAGE.format(host=html.escape(access.public_host(settings)))
-                    await _respond(send, 403, page.encode(), "text/html; charset=utf-8")
-                else:
-                    await send({"type": "websocket.close", "code": 1008})
+                await _forbidden(scope, send, settings)
                 return
         port = (scope.get("client") or (None, 0))[1] or 0
         scope = {

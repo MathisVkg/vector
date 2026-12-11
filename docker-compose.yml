@@ -63,6 +63,7 @@ services:
       LAN_RANGES: ${LAN_RANGES:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10}
       CF_ACCESS_TEAM_DOMAIN: ${CF_ACCESS_TEAM_DOMAIN:-}
       CF_ACCESS_AUD: ${CF_ACCESS_AUD:-}
+      REQUIRE_CLOUDFLARE: ${REQUIRE_CLOUDFLARE:-false}
       # the backup service's status file (the System page shows the last backup)
       BACKUP_STATUS_FILE: /backups/status.json
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}

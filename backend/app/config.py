@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     CF_ACCESS_AUD: str = ""
     # Comma-separated CIDRs that count as the LAN (no Access check). Default: the private ranges.
     LAN_RANGES: str = PRIVATE_RANGES
+    # true = a request from outside the LAN ranges is accepted only when it reached our proxies
+    # from a Cloudflare address (the same check that makes CF-Connecting-IP believable); anything
+    # else (e.g. the public IP with the right Host, skipping Cloudflare) gets 403.
+    REQUIRE_CLOUDFLARE: bool = False
 
     # TASK-020: backups (read only: the status file the backup service writes) and the version.
     BACKUP_STATUS_FILE: Path | None = None
