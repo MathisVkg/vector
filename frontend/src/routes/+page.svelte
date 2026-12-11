@@ -27,7 +27,10 @@
 	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
+		checkDue,
+		isMobilityDay,
 		localIsoDate,
+		mobilityMinutes,
 		orderedItems,
 		selection,
 		sessionSummary,
@@ -91,6 +94,12 @@
 	const trainingSession = $derived(
 		plan?.sessions.find((x) => x.id === training.session?.plan_session_id) ?? null
 	);
+	// TASK-021: a hold that ends logs its round (the open session's items)
+	$effect(() => {
+		training.bindSession(trainingSession);
+	});
+	const mobilityOpen = $derived(Boolean(trainingSession && isMobilityDay(trainingSession)));
+	const checksDue = $derived(plan ? checkDue(plan, data.mobility, today) : false);
 
 	async function startSession(ps: PlanSessionRead) {
 		await training.start(ps.id);
@@ -127,7 +136,12 @@
 		training.now = Date.now();
 		finishOpen = true;
 	}
-	async function finish(body: { effort: number | null; note: string | null; pain: string[] }) {
+	async function finish(body: {
+		effort: number | null;
+		note: string | null;
+		pain: string[];
+		feeling?: 'looser' | 'same' | 'tighter' | null;
+	}) {
 		const done = await training.finish(body);
 		if (done) {
 			finishOpen = false;
@@ -249,6 +263,25 @@
 				{@render sessionAction(s)}
 			</div>
 		</section>
+	{:else if view.kind === 'mobility'}
+		{@const s = view.session}
+		<!-- TASK-021: a rest day with a mobility session: "Mobility · 15 min" -->
+		<section class="hero">
+			<div class="hero-text">
+				<p class="overline">{longDate(today)} · {m.today_rest()}</p>
+				<h1>{m.mobility_session({ min: String(s.length_min ?? Math.round(s.estimated_min)) })}</h1>
+				<div class="numbers">
+					<span><b>{s.items.length}</b> {m.mobility_items()}</span>
+				</div>
+			</div>
+			<div class="hero-actions">
+				<Button href={resolve('/plan/[id]', { id: String(plan.id) })}>{m.today_week_view()}</Button>
+				<Button onclick={() => (activityOpen = true)}>
+					<Mountain aria-hidden="true" />{m.activity_log()}
+				</Button>
+				{@render sessionAction(s)}
+			</div>
+		</section>
 	{:else}
 		<section class="hero">
 			<div class="hero-text">
@@ -274,6 +307,12 @@
 	{/if}
 
 	{#if plan.logs_changed}<p class="muted small">{m.plan_logs_changed()}</p>{/if}
+	{#if checksDue}
+		<p class="checks-due">
+			{m.mobility_check_due()}
+			<a href={resolve('/profile')}>{m.mobility_check_open()}</a>
+		</p>
+	{/if}
 
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 	<ol class="strip" aria-label={m.today_week()} onkeydown={stripKey}>
@@ -288,11 +327,15 @@
 					onclick={() => (picked = d.date)}
 				>
 					<span class="dow" aria-hidden="true">{label('weekday', d.weekday)}</span>
-					<span class="tpl" aria-hidden="true">{d.template ?? '–'}</span>
+					<span class="tpl" class:mob={d.mobility} aria-hidden="true">{d.template ?? '–'}</span>
 					{#if activityDays.has(d.date)}<span class="act" aria-hidden="true"></span>{/if}
 					<span class="visually-hidden">
 						{shortDay(d.date, d.weekday)} ·
-						{d.template ? m.plan_session({ name: d.template }) : m.today_rest()}
+						{d.mobility
+							? m.mobility_title()
+							: d.template
+								? m.plan_session({ name: d.template })
+								: m.today_rest()}
 						{activityDays.has(d.date) ? ' · ' + m.activity_day() : ''}
 					</span>
 				</button>
@@ -301,12 +344,17 @@
 	</ol>
 
 	{#if shown}
-		{@const items = orderedItems(shown)}
+		{@const all = orderedItems(shown)}
+		{@const mobilityDay = isMobilityDay(shown)}
+		{@const items = mobilityDay ? all : all.filter((i) => i.block !== 'mobility')}
+		{@const part = mobilityDay ? [] : all.filter((i) => i.block === 'mobility')}
 		<section class="work" aria-labelledby="work-title">
 			<div class="work-head">
 				<h2 id="work-title" aria-live="polite">{workTitle}</h2>
 				{#if sel?.mode !== 'today'}{@render sessionAction(shown)}{/if}
-				{#if wide.current}
+				{#if mobilityDay}
+					<span class="muted small">{m.mobility_safety()}</span>
+				{:else if wide.current}
 					<span class="muted small">
 						{m.today_warmup_cooldown({
 							warmup: String(fixedMinutes('warmup')),
@@ -335,7 +383,9 @@
 					{/each}
 				</ol>
 			{:else}
-				<div class="slim">{m.plan_block_warmup()} · {fixedMinutes('warmup')} min</div>
+				{#if !mobilityDay}
+					<div class="slim">{m.plan_block_warmup()} · {fixedMinutes('warmup')} min</div>
+				{/if}
 				<ol class="stack-list" aria-label={workTitle}>
 					{#each items as item, i (item.id)}
 						<li>
@@ -355,7 +405,35 @@
 						</li>
 					{/each}
 				</ol>
-				<div class="slim">{m.plan_block_cooldown()} · {fixedMinutes('cooldown')} min</div>
+				{#if !mobilityDay && !part.length}
+					<div class="slim">{m.plan_block_cooldown()} · {fixedMinutes('cooldown')} min</div>
+				{/if}
+			{/if}
+			{#if part.length}
+				<!-- TASK-021: the mobility part, in place of the cool-down -->
+				<div class="slim mob-head">
+					{m.mobility_part({ min: String(mobilityMinutes(shown)) })}
+					<span class="muted small">{m.mobility_safety()}</span>
+				</div>
+				<ol class={wide.current ? 'rail' : 'stack-list'} aria-label={m.mobility_title()}>
+					{#each part as item, i (item.id)}
+						<li>
+							<ExerciseCard
+								{item}
+								index={items.length + i}
+								planId={plan.id}
+								compact={!wide.current}
+								onswapped={onSwapped}
+								{training}
+								planSession={shown}
+								logState={logStateOf(shown)}
+								onedit={openEdit}
+								weekSessions={plan.sessions}
+								sessionId={shown.id}
+							/>
+						</li>
+					{/each}
+				</ol>
 			{/if}
 			{#if training.isFor(shown.id)}
 				<div class="finish-row">
@@ -393,6 +471,7 @@
 			summary={finishInfo}
 			consent={data.consent}
 			busy={training.busy}
+			mobility={mobilityOpen}
 			onfinish={finish}
 		/>
 	{/if}
@@ -451,6 +530,23 @@
 
 	.overline {
 		margin: 0;
+	}
+
+	.checks-due {
+		margin: 0 0 var(--space-3);
+		color: var(--text-2);
+	}
+
+	.mob-head {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		align-items: baseline;
+		margin-top: var(--space-4);
+	}
+
+	.tpl.mob {
+		font-style: italic;
 	}
 
 	h1 {

@@ -91,6 +91,8 @@ class Profile(Base):
     # user's time zone (None: not set yet, the default Europe/Brussels applies)
     rest_mode: Mapped[str] = mapped_column(String(8), default="planned", server_default="planned")
     timezone: Mapped[str | None] = mapped_column(String(64), default=None)
+    # TASK-021: the mobility settings (MobilitySettings JSON); None = off
+    mobility: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
     # Health data (architecture §8): limitations can only be stored while this is set.
     health_consent_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
     updated_at: Mapped[datetime] = mapped_column(

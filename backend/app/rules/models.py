@@ -38,6 +38,7 @@ class Pattern(StrEnum):
     calves = "calves"  # 0.3.0: emphasis presets only (no template slot)
     isolation = "isolation"  # 0.5.0: presets and goals only (curls, extensions, wrist curls)
     conditioning = "conditioning"
+    mobility = "mobility"  # 0.6.0 (TASK-021): mobility add-on only (no template slot, §19)
 
 
 class Role(StrEnum):
@@ -45,6 +46,7 @@ class Role(StrEnum):
     secondary = "secondary"
     accessory = "accessory"
     finisher = "finisher"
+    mobility = "mobility"  # 0.6.0: the mobility part and rest-day mobility sessions (§19)
 
 
 class BlockName(StrEnum):
@@ -432,7 +434,7 @@ class Dose(Frozen):
     sets: Range
     reps: Range | None = None
     seconds: Range | None = None
-    rir: Range
+    rir: Range | None = None  # 0.6.0: only the `mobility` profile has none (no RIR)
     rest: Range
     note: str | None = None
     tempo: DoseTempo | None = None  # 0.5.0 (dosing variants, e.g. leg_endurance)
@@ -487,6 +489,9 @@ class DosingFile(Frozen):
             for name, profile in getattr(self, mode.value).items():
                 if "all" in profile and len(profile) > 1:
                     raise ValueError(f"{mode.value}.{name}: use either `all` or per-level keys")
+                for dose in profile.values():  # 0.6.0: only mobility has no RIR
+                    if dose.rir is None and name != "mobility":
+                        raise ValueError(f"{mode.value}.{name}: a dose needs a RIR")
         return self
 
     def profiles(self, mode: GoalMode) -> dict[str, DoseProfile]:
@@ -1312,6 +1317,88 @@ class GoalsFile(Frozen):
         return {i for n in names for i in self.groups.get(n, ())}
 
 
+# --- mobility.yaml (0.6.0, §19) -------------------------------------------------
+
+
+class MobilitySafety(Frozen):
+    key: str = Field(min_length=1)
+    sentence: str = Field(min_length=1)
+
+
+class MobilityAreas(Frozen):
+    always: tuple[Name, ...] = Field(min_length=1)
+    optional: tuple[Name, ...] = ()
+    later: tuple[Name, ...] = ()
+
+    def all(self) -> tuple[str, ...]:
+        return (*self.always, *self.optional, *self.later)
+
+
+class MobilityPart(Frozen):
+    """The mobility part at the end of a training session (replaces the cool-down)."""
+
+    duration: Range
+    items: Range
+    kind: Literal["hold", "dynamic"]
+    first_areas: tuple[Name, ...] = Field(min_length=1)
+    favour: dict[Name, tuple[Pattern, ...]] = {}
+    trim_order: tuple[Literal["finisher", "accessory", "shorten"], ...]
+    reason_code: Name
+    trim_reason_code: Name
+
+
+class MobilityRestDay(Frozen):
+    lengths: tuple[StrictInt, ...] = Field(min_length=1)
+    default_length: StrictInt
+    max_sessions: StrictInt = Field(ge=0, le=7)
+    items: Range
+    openers: Range
+    templates: dict[Annotated[str, Field(pattern=r"^M[0-9]$")], tuple[Name, ...]] = Field(
+        min_length=1
+    )
+    fit_tolerance_sec: StrictInt = Field(ge=0)
+    not_before_sport_day: bool = True
+    reason_code: Name
+
+    @model_validator(mode="after")
+    def _default_in_lengths(self) -> "MobilityRestDay":
+        if self.default_length not in self.lengths:
+            raise ValueError("default_length must be one of lengths")
+        return self
+
+
+class MobilityProgression(Frozen):
+    every_weeks: StrictInt = Field(ge=1)
+    hold_step_small: StrictInt = Field(ge=1)
+    hold_step_large: StrictInt = Field(ge=1)
+    hold_step_below: StrictInt = Field(ge=0)
+    max_hold: StrictInt = Field(ge=1)
+    reps_step: StrictInt = Field(ge=1)
+    max_reps: StrictInt = Field(ge=1)
+    reason_code: Name
+
+
+class MobilityChecks(Frozen):
+    every_weeks: StrictInt = Field(ge=1)
+    toe_touch_cm: Range
+    deep_squat_s: Range
+    overhead_reach: tuple[str, ...] = Field(min_length=2)
+
+
+class MobilityFile(Frozen):
+    version: str
+    units: SecondsUnits
+    safety: MobilitySafety
+    areas: MobilityAreas
+    transition_sec: StrictInt = Field(ge=0)
+    session_part: MobilityPart
+    rest_day: MobilityRestDay
+    progression: MobilityProgression
+    hold_caps: dict[Name, StrictInt] = {}
+    grip_items: tuple[Name, ...] = ()
+    checks: MobilityChecks
+
+
 # --- RuleSet ----------------------------------------------------------------
 
 
@@ -1334,3 +1421,4 @@ class RuleSet(Frozen):
     reason_codes: ReasonCodesFile
     emphasis: EmphasisFile
     goals: GoalsFile
+    mobility: MobilityFile  # 0.6.0 (§19)

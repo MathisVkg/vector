@@ -39,6 +39,8 @@ class ProfileRead(BaseModel):
     health_consent_at: datetime | None
     rest_mode: Literal["planned", "shorter", "longer"] = "planned"  # TASK-017 "Rest times"
     timezone: str | None = None  # TASK-017: None = not set (Europe/Brussels applies)
+    # TASK-021: the mobility settings (`/me/mobility` changes them); None = never set (off)
+    mobility: dict | None = None
 
 
 class ProfileUpdate(Strict):

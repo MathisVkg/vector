@@ -15,6 +15,7 @@ from collections import Counter
 from dataclasses import replace
 from typing import Any
 
+from app.planner import mobility
 from app.planner.base import PlanContext
 from app.planner.rule_planner import _dedupe, _Run, below_minimum, held_sets
 from app.planner.time_fill import TimeFill, refresh_estimates
@@ -34,6 +35,7 @@ from app.validator.rules_math import (
     session_seconds,
     sets_range,
     trims_of,
+    volume_lines,
     volume_maximum,
     weekly_volume,
 )
@@ -78,9 +80,72 @@ class StrategistPlanner:
             meta["time_fill"] = list(filler.actions)
         draft = refresh_estimates(draft, ctx, run)
         meta["minutes_after_fill"] = [s.estimated_min for s in draft.sessions]
+        settings = mobility.settings_of(ctx.strategy)
+        if settings is not None:  # 0.6.0 (§19): the mobility add-on
+            draft, meta["mobility"] = add_mobility(draft, ctx, run, settings)
         draft = _with_warnings(draft, ctx, run)
         meta["emphasis_unmet"] = [w.params for w in draft.warnings if w.code == "emphasis_unmet"]
         return draft, meta
+
+
+def add_mobility(
+    draft: PlanDraft, ctx: PlanContext, run: _Run, settings: mobility.MobilitySettings
+) -> tuple[PlanDraft, dict[str, Any]]:
+    """0.6.0 (§19): the mobility part at the end of each training session (when chosen) and
+    the rest-day mobility sessions. The strength plan is planned first; the part then makes its
+    room (finisher, the lowest-value accessory, a shorter part), never cutting mains or the
+    goal's required items."""
+    prev = run._previous_week()
+    deload = (draft.modifier is not None and draft.modifier.kind == "deload_week") or (
+        ctx.week_focus is not None and ctx.week_focus.deload
+    )
+    sel = mobility.selector_for(
+        draft,
+        ctx.rules,
+        ctx.catalogue,
+        settings,
+        prev_items=prev.mobility if prev is not None else (),
+        keep_slots=run.block_prev is not None,
+        deload=deload,
+    )
+    meta: dict[str, Any] = {"settings": settings.model_dump(mode="json")}
+    if settings.in_sessions:
+
+        def valid(d: PlanDraft) -> bool:
+            return not validate_plan(d, ctx.rules, ctx.catalogue)
+
+        res = mobility.add_session_parts(
+            draft,
+            sel,
+            lambda d, si, it: _removable(run, ctx, d, si, it),
+            valid,
+            ctx.request.max_session_min,
+        )
+        draft = res.draft.model_copy(update={"volume": volume_lines(res.draft.sessions, run.rctx)})
+        meta.update(part=res.actions, minutes_before=res.minutes_before,
+                    minutes_after=res.minutes_after)  # fmt: skip
+    first = None
+    if ctx.request.spacing_sessions is not None and draft.sessions:  # a started week
+        first = min(s.date for s in draft.sessions)
+    rest = mobility.rest_day_sessions(sel, draft.week_start, *mobility.week_days(draft, ctx),
+                                      first_day=first)  # fmt: skip
+    meta["rest_days"] = [f"{s.template} {s.weekday} {s.estimated_min} min" for s in rest]
+    return draft.model_copy(update={"mobility_sessions": rest}), meta
+
+
+def _removable(run: _Run, ctx: PlanContext, draft: PlanDraft, si: int, item: PlanItem) -> bool:
+    """0.6.0 (§19.2): what the mobility part may take out of a session: a finisher the goal
+    doesn't insist on, and accessories that aren't a goal's (or a preset's) required items."""
+    if item.role == "finisher":
+        return ctx.profile.finisher != "always"
+    if item.role != "accessory":
+        return False
+    if run.strategy is not None and _last_of_required(draft, si, item, run.strategy):
+        return False
+    template = draft.sessions[si].template
+    pick = next((p for p in run.picks if p.template == template and p.slot.id == item.slot_id),
+                None)  # fmt: skip
+    return not (pick is not None and run._protected(pick))
 
 
 def _with_warnings(draft: PlanDraft, ctx: PlanContext, run: _Run) -> PlanDraft:

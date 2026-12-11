@@ -18,6 +18,8 @@ export interface TesterForm {
 	days: Weekday[];
 	otherSportDays: Weekday[];
 	level: Level | null; // null: the admin's own profile level
+	/** TASK-021: plan with mobility on (default settings) */
+	mobility?: boolean;
 }
 
 export const MAX_GOALS = 12;
@@ -49,6 +51,7 @@ export function testerRequest(form: TesterForm): GoalTestRequest {
 		other_sport_days: sortDays(form.otherSportDays)
 	};
 	if (form.level) body.level = form.level;
+	if (form.mobility) body.mobility = true;
 	return body;
 }
 

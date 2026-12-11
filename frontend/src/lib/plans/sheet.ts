@@ -10,6 +10,8 @@ import type {
 	GoalChange,
 	GoalGroup,
 	GoalRead,
+	MobilityArea,
+	MobilitySettings,
 	SuggestResult,
 	Weekday
 } from '../api/types.js';
@@ -32,11 +34,60 @@ export interface SheetForm {
 	prefer: string[];
 	avoid: string[];
 	testSkip: boolean;
+	// TASK-021: the mobility settings (Advanced); the profile's are the default
+	mobilityOn: boolean;
+	mobilityAreas: MobilityArea[];
+	mobilityInSessions: boolean;
+	/** null = automatic rest days */
+	mobilityRestDays: Weekday[] | null;
+	mobilityRestMin: 10 | 15;
+}
+
+export const ALWAYS_AREAS: MobilityArea[] = ['hamstrings', 'lower_back'];
+export const OPTIONAL_AREAS: MobilityArea[] = ['hips', 'thoracic_shoulders'];
+
+/** The form's mobility fields from saved settings (or the defaults: off). */
+export function mobilityFields(
+	m: MobilitySettings | null | undefined
+): Pick<
+	SheetForm,
+	'mobilityOn' | 'mobilityAreas' | 'mobilityInSessions' | 'mobilityRestDays' | 'mobilityRestMin'
+> {
+	return {
+		mobilityOn: Boolean(m?.enabled),
+		mobilityAreas: withAlways(m?.areas ?? []),
+		mobilityInSessions: m?.in_sessions ?? true,
+		mobilityRestDays: m?.rest_days ?? null,
+		mobilityRestMin: m?.rest_min ?? 15
+	};
+}
+
+/** The settings the API takes, from the form. */
+export function mobilityOf(form: SheetForm): MobilitySettings {
+	return {
+		enabled: form.mobilityOn,
+		areas: withAlways(form.mobilityAreas),
+		in_sessions: form.mobilityInSessions,
+		rest_days: form.mobilityRestDays ? sortDays(form.mobilityRestDays) : null,
+		rest_min: form.mobilityRestMin
+	};
+}
+
+/** Hamstrings and lower back always, then the optional areas in their fixed order. */
+export function withAlways(areas: MobilityArea[]): MobilityArea[] {
+	return [...ALWAYS_AREAS, ...OPTIONAL_AREAS.filter((a) => areas.includes(a))];
 }
 
 /** The fields Suggest may fill. */
 export type SheetField =
-	'goalId' | 'sessions' | 'minutes' | 'days' | 'otherSportDays' | 'extraFocus';
+	| 'goalId'
+	| 'sessions'
+	| 'minutes'
+	| 'days'
+	| 'otherSportDays'
+	| 'extraFocus'
+	| 'mobilityOn'
+	| 'mobilityAreas';
 
 export interface SuggestState {
 	/** suggested fields and their quotes (the chip) */
@@ -90,7 +141,9 @@ const FIELD_OF: Record<string, SheetField> = {
 	max_session_min: 'minutes',
 	training_days: 'days',
 	other_sport_days: 'otherSportDays',
-	extra_focus: 'extraFocus'
+	extra_focus: 'extraFocus',
+	mobility: 'mobilityOn', // TASK-021
+	mobility_areas: 'mobilityAreas'
 };
 
 function read(form: SheetForm, field: SheetField): unknown {
@@ -127,6 +180,14 @@ export function applySuggestion(
 	const goal = goalById(goals, goalId);
 	if (values.extraFocus && !goal?.extra_focus_allowed) delete values.extraFocus;
 	if (values.otherSportDays && !asksSportDays(goal)) delete values.otherSportDays;
+	if (values.mobilityAreas) {
+		// TASK-021: the suggested areas join the ones already chosen
+		const now: MobilityArea[] = free('mobilityAreas') ? next.mobilityAreas : [];
+		values.mobilityAreas = {
+			...values.mobilityAreas,
+			value: withAlways([...now, ...(values.mobilityAreas.value as MobilityArea[])])
+		};
+	}
 
 	// fields suggested before but not this time: back to their value from before
 	for (const f of Object.keys(state.quotes) as SheetField[]) {
@@ -199,6 +260,7 @@ export function requestOf(
 		prefer: [...form.prefer],
 		avoid: [...form.avoid]
 	};
+	body.mobility = mobilityOf(form); // TASK-021: saved as the profile's settings too
 	if (admin && form.testSkip) body.test_skip_break = true;
 	if (form.length === 'block' && form.goalText.trim()) body.goal_text = form.goalText.trim();
 	return body;
@@ -215,7 +277,8 @@ export function changeOf(form: SheetForm, goal: GoalRead | undefined): GoalChang
 		other_sport_days: r.other_sport_days,
 		extra_focus: r.extra_focus,
 		prefer: r.prefer,
-		avoid: r.avoid
+		avoid: r.avoid,
+		mobility: r.mobility
 	};
 }
 
@@ -243,6 +306,10 @@ export function formFromBlock(
 		otherSportDays: (list('other_sport_days') as Weekday[] | null) ?? [],
 		extraFocus: typeof options.extra_focus === 'string' ? options.extra_focus : null,
 		prefer: list('prefer') ?? [],
-		avoid: list('avoid') ?? []
+		avoid: list('avoid') ?? [],
+		// TASK-021: the block's mobility settings (else the sheet's, i.e. the profile's)
+		...(options.mobility && typeof options.mobility === 'object'
+			? mobilityFields(options.mobility as MobilitySettings)
+			: {})
 	};
 }

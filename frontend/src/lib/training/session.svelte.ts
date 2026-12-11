@@ -3,8 +3,10 @@
 // closed tab shows the right time left. Rules (phases, −15 / +15) live in `logic.ts`.
 
 import {
+	type RestTimer,
 	OPEN_SESSION_KEY,
 	changeRest,
+	holdSwitched,
 	parseOpenSession,
 	remaining,
 	restPhase,
@@ -26,6 +28,10 @@ class SessionStore {
 	now = $state(Date.now());
 	private ticker: ReturnType<typeof setInterval> | null = null;
 	private buzzed: number | null = null; // the rest end already signalled
+	private switched: number | null = null; // TASK-021: the hold's "Switch sides" signalled
+	/** TASK-021: Today's controller logs the round when a hold ends (none elsewhere: the hold
+	 * stays stored and Today logs it when it opens). */
+	onHoldEnd: ((planItemId: number) => void) | null = null;
 
 	constructor() {
 		this.open = parseOpenSession(storage()?.getItem(OPEN_SESSION_KEY) ?? null);
@@ -79,6 +85,16 @@ class SessionStore {
 		if (this.open) this.save({ ...this.open, rest: null });
 	}
 
+	/** TASK-021: a mobility hold on the same timer (one timer at a time). */
+	startHold(timer: RestTimer): void {
+		if (!this.open || timer.total <= 0) return;
+		this.save({ ...this.open, rest: timer });
+	}
+
+	get switchSides(): boolean {
+		return holdSwitched(this.rest, this.now);
+	}
+
 	private save(next: OpenSession | null): void {
 		this.open = next;
 		this.now = Date.now();
@@ -97,9 +113,36 @@ class SessionStore {
 		this.ticker = setInterval(() => this.tick(), 250);
 	}
 
+	private buzz(pattern: number | number[]): void {
+		if (document.visibilityState !== 'visible') return;
+		try {
+			navigator.vibrate?.(pattern);
+		} catch {
+			// not allowed: the visual cue is enough
+		}
+	}
+
 	private tick(): void {
 		this.now = Date.now();
 		const rest = this.rest;
+		if (rest?.kind === 'hold') {
+			if (this.switchSides && this.switched !== rest.endsAt) {
+				this.switched = rest.endsAt;
+				this.buzz([120, 80, 120]); // "Switch sides"
+			}
+			if (this.now >= rest.endsAt && this.onHoldEnd) {
+				if (this.buzzed !== rest.endsAt) this.buzz(200);
+				this.buzzed = rest.endsAt;
+				const id = rest.planItemId;
+				this.skip(); // the timer is free again
+				this.onHoldEnd(id); // the round is logged
+			}
+			if (!this.rest && this.ticker) {
+				clearInterval(this.ticker);
+				this.ticker = null;
+			}
+			return;
+		}
 		if (rest && this.phase === 'done' && this.buzzed !== rest.endsAt) {
 			this.buzzed = rest.endsAt;
 			// a short vibration where supported, only when the page is visible; no sound

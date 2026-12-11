@@ -1,5 +1,6 @@
 """Plan storage: PlanDraft <-> rows, and the history a planner needs (previous plans)."""
 
+import re
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -22,6 +23,12 @@ from app.plans.tables import USED_STATUSES, Plan, PlanItemRow, PlanSessionRow
 from app.tracking.tables import SessionLog, SetLog
 
 ITEM_FIELDS = tuple(PlanItem.model_fields)
+_MOBILITY_TEMPLATE = re.compile(r"^M[0-9]$")
+
+
+def is_mobility_session(row) -> bool:
+    """0.6.0 (TASK-021): a rest-day mobility session (template M1 / M2)."""
+    return bool(_MOBILITY_TEMPLATE.match(row.template or ""))
 
 
 async def save_draft(
@@ -58,7 +65,7 @@ async def save_draft(
     )
     session.add(plan)
     await session.flush()
-    for s in draft.sessions:
+    for s in (*draft.sessions, *draft.mobility_sessions):  # 0.6.0: rest-day mobility too
         row = PlanSessionRow(
             plan_id=plan.id,
             order=s.order,
@@ -69,6 +76,7 @@ async def save_draft(
             removed=[r.model_dump(mode="json") for r in s.removed],
             title=(session_info or {}).get(s.order, {}).get("title"),
             focus=(session_info or {}).get(s.order, {}).get("focus"),
+            length_min=s.length_min,
         )
         session.add(row)
         await session.flush()
@@ -116,6 +124,19 @@ def row_item(row: PlanItemRow) -> PlanItem:
     return PlanItem.model_validate({k: getattr(row, k) for k in ITEM_FIELDS})
 
 
+def plan_session(s: PlanSessionRow, items: list[PlanItemRow]) -> PlanSession:
+    return PlanSession(
+        order=s.order,
+        date=s.date,
+        weekday=s.weekday,
+        template=s.template,
+        estimated_min=s.estimated_min,
+        items=[row_item(i) for i in items],
+        removed=s.removed,
+        length_min=s.length_min,
+    )
+
+
 def to_draft(plan: Plan, rows: list[tuple[PlanSessionRow, list[PlanItemRow]]]) -> PlanDraft:
     return PlanDraft(
         week_start=plan.week_start,
@@ -125,18 +146,8 @@ def to_draft(plan: Plan, rows: list[tuple[PlanSessionRow, list[PlanItemRow]]]) -
         catalogue_hash=plan.catalogue_hash,
         inputs=PlanInputs.model_validate(plan.inputs),
         modifier=WeekModifier.model_validate(plan.modifier) if plan.modifier else None,
-        sessions=[
-            PlanSession(
-                order=s.order,
-                date=s.date,
-                weekday=s.weekday,
-                template=s.template,
-                estimated_min=s.estimated_min,
-                items=[row_item(i) for i in items],
-                removed=s.removed,
-            )
-            for s, items in rows
-        ],
+        sessions=[plan_session(s, items) for s, items in rows if not is_mobility_session(s)],
+        mobility_sessions=[plan_session(s, i) for s, i in rows if is_mobility_session(s)],
         volume={k: VolumeLine.model_validate(v) for k, v in plan.volume.items()},
         warnings=[PlanWarning.model_validate(w) for w in plan.warnings],
     )
@@ -167,7 +178,11 @@ async def previous_plans(
             await session.execute(
                 select(SessionLog.date, SetLog.exercise_id)
                 .join(SetLog, SetLog.session_log_id == SessionLog.id)
-                .where(SessionLog.plan_id == plan.id, SessionLog.status == "completed")
+                .where(
+                    SessionLog.plan_id == plan.id,
+                    SessionLog.status == "completed",
+                    SessionLog.kind == "training",  # TASK-021: not rest-day mobility
+                )
             )
         ).all()
         if logged:

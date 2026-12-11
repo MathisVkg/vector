@@ -1,7 +1,7 @@
 # selection.yaml – exercise selection
 # Source: docs/training-rules-v0.1.md §10
 
-version: 0.5.2
+version: 0.6.0
 
 # §10.1 – filters, all [HARD]
 filters:

@@ -24,6 +24,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 
 SESSION_STATUSES = ("in_progress", "completed", "abandoned")
+# TASK-021: a rest-day mobility session is logged like a training session but never counts for
+# the break rule, deloads, progression or "every planned session logged"
+SESSION_KINDS = ("training", "mobility")
+FEELINGS = ("looser", "same", "tighter")
+OVERHEAD_REACH = ("wall", "almost", "no")
 SPORTS = ("climbing", "running", "cycling", "other")
 
 
@@ -61,6 +66,9 @@ class SessionLog(Base):
     # TASK-017: a set of a finished session was edited or deleted (the plans made from the
     # earlier values show a note)
     changed_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True), default=None)
+    # TASK-021: training | mobility (a rest-day mobility session), and its optional feeling
+    kind: Mapped[str] = mapped_column(String(16), default="training", server_default="training")
+    feeling: Mapped[str | None] = mapped_column(String(8), default=None)
 
 
 class SetLog(Base):
@@ -119,4 +127,21 @@ class ActivityLog(Base):
     sport: Mapped[str] = mapped_column(String(16))  # climbing | running | cycling | other
     intensity: Mapped[int] = mapped_column(Integer)
     minutes: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
+
+
+class MobilityCheck(Base):
+    """TASK-021 (§19.5): the optional mobility checks, every 4 weeks. No scores, no comparisons:
+    the user's own history only."""
+
+    __tablename__ = "mobility_checks"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        GUID, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    date: Mapped[date] = mapped_column(Date, index=True)
+    toe_touch_cm: Mapped[float | None] = mapped_column(Float)  # negative = below the floor
+    deep_squat_s: Mapped[int | None] = mapped_column(Integer)
+    overhead_reach: Mapped[str | None] = mapped_column(String(8))  # wall | almost | no
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)

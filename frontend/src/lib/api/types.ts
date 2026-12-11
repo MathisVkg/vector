@@ -112,11 +112,13 @@ export interface Profile {
 	/** TASK-017 "Rest times" and the time zone (null = not set yet). */
 	rest_mode: RestMode;
 	timezone: string | null;
+	/** TASK-021: the mobility settings (null: never set, off). */
+	mobility?: MobilitySettings | null;
 }
 
 export type RestMode = 'planned' | 'shorter' | 'longer';
 
-export type ProfileUpdate = Partial<Omit<Profile, 'health_consent_at'>>;
+export type ProfileUpdate = Partial<Omit<Profile, 'health_consent_at' | 'mobility'>>;
 
 export interface Me {
 	id: string;
@@ -441,7 +443,7 @@ export type Weekday = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
 export type PlanStatus = 'draft' | 'active' | 'done' | 'ended' | 'archived';
 /** TASK-017: what the app shows; an active plan of a later week is "planned". */
 export type PlanState = 'draft' | 'planned' | 'active' | 'done' | 'ended' | 'archived';
-export type PlanBlockName = 'main' | 'accessory' | 'finisher';
+export type PlanBlockName = 'main' | 'accessory' | 'finisher' | 'mobility'; // + mobility (TASK-021)
 
 export interface ReasonRead {
 	code: string;
@@ -503,6 +505,9 @@ export interface PlanSessionRead {
 	log_status?: 'in_progress' | 'completed' | null;
 	title?: string | null;
 	focus?: string | null;
+	/** TASK-021: a rest-day mobility session (M1 / M2) and its chosen length (10 / 15 min). */
+	kind?: 'training' | 'mobility';
+	length_min?: number | null;
 }
 
 export interface VolumeLine {
@@ -584,7 +589,42 @@ export interface GoalFields {
 	extra_focus?: string | null;
 	prefer?: string[];
 	avoid?: string[];
+	/** TASK-021: the mobility settings (Advanced); absent = the profile's. */
+	mobility?: MobilitySettings | null;
 }
+
+// --- mobility (TASK-021) ----------------------------------------------------------------------
+
+export type MobilityArea = 'hamstrings' | 'lower_back' | 'hips' | 'thoracic_shoulders';
+
+export interface MobilitySettings {
+	enabled: boolean;
+	/** Hamstrings and lower back are always in. */
+	areas?: MobilityArea[];
+	in_sessions?: boolean;
+	/** Rest-day sessions on these days; null = automatic (up to 3 non-training days). */
+	rest_days?: Weekday[] | null;
+	rest_min?: 10 | 15;
+}
+
+export interface MobilityCheck {
+	id: number;
+	date: string;
+	toe_touch_cm: number | null;
+	deep_squat_s: number | null;
+	overhead_reach: 'wall' | 'almost' | 'no' | null;
+}
+
+export type MobilityCheckCreate = Omit<MobilityCheck, 'id' | 'date'> & { date?: string };
+
+export interface MobilityRead {
+	settings: Required<MobilitySettings>;
+	checks: MobilityCheck[];
+	check_every_weeks: number;
+	safety_key: string;
+}
+
+export type Feeling = 'looser' | 'same' | 'tighter';
 
 /** The Plan sheet (TASK-014): the goal + the form; one week (`/plans/generate`) or a block. */
 export interface GenerateRequest extends GoalFields {
@@ -679,6 +719,8 @@ export interface SessionRead {
 	sets: SetRead[];
 	pain: string[];
 	sets_prescribed: number;
+	kind?: 'training' | 'mobility';
+	feeling?: Feeling | null;
 }
 
 export interface SessionSummary {
@@ -694,6 +736,8 @@ export interface SessionSummary {
 	effort: number | null;
 	sets_done: number;
 	sets_prescribed: number;
+	kind?: 'training' | 'mobility';
+	feeling?: Feeling | null;
 }
 
 export interface SetValues {
@@ -712,6 +756,7 @@ export interface FinishBody {
 	effort: number | null;
 	note: string | null;
 	pain: string[];
+	feeling?: Feeling | null; // TASK-021: mobility sessions
 }
 
 export interface ExerciseHistory {
@@ -930,7 +975,9 @@ export interface SuggestResult {
 			| 'sessions_per_week'
 			| 'max_session_min'
 			| 'training_days'
-			| 'extra_focus',
+			| 'extra_focus'
+			| 'mobility'
+			| 'mobility_areas',
 			SuggestedField
 		>
 	>;
@@ -948,6 +995,7 @@ export interface GoalTestRequest {
 	days?: Weekday[];
 	other_sport_days?: Weekday[];
 	level?: Level;
+	mobility?: boolean; // TASK-021
 }
 
 export interface RatingCreate {

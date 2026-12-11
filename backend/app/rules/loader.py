@@ -17,6 +17,7 @@ from app.rules.models import (
     DosingFile,
     EmphasisFile,
     GoalsFile,
+    MobilityFile,
     PatternsFile,
     ProgressionFile,
     ReasonCodesFile,
@@ -44,6 +45,7 @@ RULE_FILES: dict[str, tuple[str, type[BaseModel]]] = {
     "reason_codes.yaml": ("reason_codes", ReasonCodesFile),
     "emphasis.yaml": ("emphasis", EmphasisFile),
     "goals.yaml": ("goals", GoalsFile),
+    "mobility.yaml": ("mobility", MobilityFile),  # 0.6.0
 }
 
 _VERSION_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")

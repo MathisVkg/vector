@@ -1,0 +1,75 @@
+# mobility.yaml – the mobility add-on (0.6.0, TASK-021)
+# Source: docs/training-rules-v0.1.md §19
+#
+# Mobility works with any goal (it is not a goal). It is low intensity: it never counts toward
+# the §6 volume caps, the §9 break rule or deloads. Exercises: catalogue pattern `mobility`
+# (`mobility.areas`, `mobility.kind`). Dose: dosing.yaml profile `mobility`.
+
+version: 0.6.0
+units: { duration: seconds, rest: seconds }
+
+# Shown on every mobility card and session (translation key; English sentence for reference).
+safety:
+  key: mobility.safety
+  sentence: Move into a mild stretch, never pain. Breathe slowly. Stop if you feel pain, numbness or tingling.
+
+areas:
+  always: [hamstrings, lower_back]          # always on when mobility is on
+  optional: [hips, thoracic_shoulders]      # on by default
+  later: [ankles]                           # available, off by default
+
+transition_sec: 10                          # per side and between items (the item's rest)
+
+# §19.2 – the mobility part at the end of a training session (replaces the 3-min cool-down)
+session_part:
+  duration: [300, 480]                      # 5–8 min
+  items: [3, 4]
+  kind: hold                                # holds only
+  first_areas: [hamstrings, lower_back]     # at least one item from these, every session
+  # the other items favour the areas the session trained (patterns of its items)
+  favour:
+    hips: [squat, lunge, hinge, calves]
+    hamstrings: [hinge]
+    lower_back: [hinge, core_ext]
+    thoracic_shoulders: [h_push, v_push, h_pull, v_pull, shoulder]
+  # over max_session_min: drop the finisher, then the lowest-value accessory, then shorten the
+  # mobility part to its minimum; mains and the goal's required items are never cut
+  trim_order: [finisher, accessory, shorten]
+  reason_code: mobility_part
+  trim_reason_code: mobility_room
+
+# §19.3 – rest-day mobility sessions
+rest_day:
+  lengths: [10, 15]                         # minutes, the user's choice
+  default_length: 15
+  max_sessions: 3                           # default: up to 3 non-training days
+  items: [5, 7]
+  openers: [1, 2]                           # dynamic items first, then holds
+  templates:                                # alternate through the week: M1, M2, M1 …
+    M1: [hamstrings, lower_back, hips]
+    M2: [hips, thoracic_shoulders, lower_back]
+  fit_tolerance_sec: 60                     # the estimate is within ±1 min of the length
+  not_before_sport_day: true                # default days skip the day before a match
+  reason_code: mobility_rest_day
+
+# §19.4 – progression (no loads)
+progression:
+  every_weeks: 2                            # one step every 2 weeks on the same exercise
+  hold_step_small: 5                        # +5 s from `hold_step_below` seconds
+  hold_step_large: 10                       # +10 s below it (beginner holds)
+  hold_step_below: 30
+  max_hold: 60                              # then the next harder rung (at the start hold)
+  reps_step: 2
+  max_reps: 12
+  reason_code: mobility_progress
+
+# items with a short cap (seconds) and grip items (never the day before a climbing or sport day)
+hold_caps: { passive_dead_hang: 30 }
+grip_items: [passive_dead_hang]
+
+# §19.5 – mobility checks (optional, every 4 weeks; reminder in a block's first week)
+checks:
+  every_weeks: 4
+  toe_touch_cm: [-40, 60]                   # fingertips to the floor; negative = below the floor
+  deep_squat_s: [0, 600]
+  overhead_reach: [wall, almost, "no"]

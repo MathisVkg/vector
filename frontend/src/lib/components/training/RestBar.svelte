@@ -9,6 +9,8 @@
 	let { training, onfinish }: { training: Training; onfinish: () => void } = $props();
 
 	const left = $derived(training.rest && !training.restDone ? training.restLeft : null);
+	// TASK-021: a mobility hold runs on the same timer; the bar says "Hold" and offers Stop only
+	const hold = $derived(training.rest?.kind === 'hold');
 
 	// While the bar is shown, toasts (undo) sit above it and the page gets room at the bottom.
 	$effect(() => {
@@ -22,6 +24,12 @@
 	{#if training.restDone}
 		<span class="label">{m.card_rest()}</span>
 		<span class="clock" role="status">{m.rest_done()}</span>
+	{:else if left !== null && hold}
+		<span class="label">
+			{training.switchSides ? m.mobility_switch_sides() : m.mobility_hold()}
+		</span>
+		<span class="clock" role="timer">{formatClock(left)}</span>
+		<button type="button" onclick={() => training.stopHold()}>{m.mobility_stop()}</button>
 	{:else if left !== null}
 		<span class="label">{m.card_rest()}</span>
 		<span class="clock" role="timer">{formatClock(left)}</span>

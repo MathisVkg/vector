@@ -7,6 +7,10 @@ import type {
 	CatalogueInfo,
 	Exercise,
 	ExerciseSummary,
+	MobilityCheck,
+	MobilityCheckCreate,
+	MobilityRead,
+	MobilitySettings,
 	Health,
 	SystemRead,
 	InviteRead,
@@ -301,6 +305,15 @@ export const api = {
 	},
 	addActivity: (body: ActivityCreate) => request<Activity>('POST', '/activities', body),
 	deleteActivity: (id: number) => request<void>('DELETE', `/activities/${id}`),
+	// TASK-021: mobility
+	mobility: (f?: Fetch) => getJson<MobilityRead>('/me/mobility', f),
+	setMobility: (settings: MobilitySettings) =>
+		request<MobilityRead>('PUT', '/me/mobility', settings),
+	addMobilityCheck: (body: MobilityCheckCreate) =>
+		request<MobilityCheck>('POST', '/me/mobility/checks', body),
+	deleteMobilityCheck: (id: number) => request<void>('DELETE', `/me/mobility/checks/${id}`),
+	addMobilityToWeek: (planId: number, settings: MobilitySettings | null = null) =>
+		request<PlanRead>('POST', `/plans/${planId}/mobility`, { settings }),
 	swapItem: (planId: number, itemId: number, exerciseId: string) =>
 		request<PlanRead>('POST', `/plans/${planId}/items/${itemId}/swap`, { exercise_id: exerciseId }),
 	explainItem: (planId: number, itemId: number) =>

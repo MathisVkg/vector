@@ -53,7 +53,7 @@ async def settle(session: AsyncSession, user_id: uuid.UUID, today: date) -> int:
         (
             await session.execute(
                 select(PlanSessionRow.plan_id, func.count())
-                .where(PlanSessionRow.plan_id.in_(past))
+                .where(PlanSessionRow.plan_id.in_(past), PlanSessionRow.length_min.is_(None))
                 .group_by(PlanSessionRow.plan_id)
             )
         ).all()
@@ -62,7 +62,11 @@ async def settle(session: AsyncSession, user_id: uuid.UUID, today: date) -> int:
         (
             await session.execute(
                 select(SessionLog.plan_id, func.count(func.distinct(SessionLog.plan_session_id)))
-                .where(SessionLog.plan_id.in_(past), SessionLog.status == "completed")
+                .where(
+                    SessionLog.plan_id.in_(past),
+                    SessionLog.status == "completed",
+                    SessionLog.kind == "training",  # TASK-021: rest-day mobility doesn't count
+                )
                 .group_by(SessionLog.plan_id)
             )
         ).all()

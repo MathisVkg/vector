@@ -29,11 +29,23 @@ class Vocab(Frozen):
     joints: tuple[Slug, ...] = Field(min_length=1)
     equipment: dict[Slug, str] = Field(min_length=1)
     stability: tuple[Stability, ...]
+    # Curation 05 (TASK-021): the `mobility` pattern's tags. `ankles` is in the vocabulary for
+    # later; no plan uses it by default.
+    mobility_areas: tuple[Slug, ...] = ()
+    mobility_kinds: tuple[Slug, ...] = ()
 
 
 class Muscles(Frozen):
     primary: tuple[str, ...] = Field(min_length=1)
     secondary: tuple[str, ...] = ()
+
+
+class MobilityTag(Frozen):
+    """Curation 05: what a mobility exercise works on (one or more areas) and how it is done:
+    `dynamic` (controlled reps) or `hold` (static, seconds per side)."""
+
+    areas: tuple[Slug, ...] = Field(min_length=1)
+    kind: Literal["dynamic", "hold"]
 
 
 class Source(Frozen):
@@ -60,6 +72,10 @@ class Exercise(Frozen):
     harder: str | None = None
     substitutes: tuple[str, ...] = ()
     instructions: tuple[str, ...] = Field(min_length=1)
+    # Curation 05: short cues and common mistakes (mobility exercises; optional elsewhere)
+    cues: tuple[str, ...] = ()
+    mistakes: tuple[str, ...] = ()
+    mobility: MobilityTag | None = None
     source: Source
     status: Status
     review_notes: str | None = None

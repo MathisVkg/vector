@@ -30,6 +30,7 @@ async def training_log(
             .where(
                 SessionLog.user_id == user_id,
                 SessionLog.status == "completed",
+                SessionLog.kind == "training",  # TASK-021: mobility never counts (§19)
                 SessionLog.date < before,
             )
             .order_by(SessionLog.date.desc(), SessionLog.id.desc())
@@ -109,7 +110,11 @@ async def pain_flagged(
 async def last_completed_date(session: AsyncSession, user_id: uuid.UUID) -> date | None:
     return await session.scalar(
         select(SessionLog.date)
-        .where(SessionLog.user_id == user_id, SessionLog.status == "completed")
+        .where(
+            SessionLog.user_id == user_id,
+            SessionLog.status == "completed",
+            SessionLog.kind == "training",  # TASK-021: mobility isn't training (break rule)
+        )
         .order_by(SessionLog.date.desc())
         .limit(1)
     )

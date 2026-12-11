@@ -19,9 +19,11 @@ import {
 	editSet,
 	effectiveRest,
 	fromServer,
+	mobilityValues,
 	prefill,
 	removeSet,
 	restAfter,
+	startHold,
 	setsOf,
 	UNDO_MS,
 	type LocalSet,
@@ -66,6 +68,11 @@ export class Training {
 	private changes: q.QueuedChange[] = []; // TASK-017: queued edits / deletes
 	private ticker: ReturnType<typeof setInterval> | null = null;
 	private retryTimer: ReturnType<typeof setTimeout> | null = null;
+	/** TASK-021: mobility items skipped in this session ("Skip" in the swap sheet). */
+	skipped = $state<number[]>([]);
+	/** The open session's plan items (a hold that ends logs its round). */
+	private items: PlanItemRead[] = [];
+	private planSession: PlanSessionRead | null = null;
 	private onOnline = () => void this.flush(true);
 	private onVisible = () => (this.now = Date.now());
 
@@ -79,9 +86,23 @@ export class Training {
 			document.addEventListener('visibilitychange', this.onVisible);
 		}
 		void this.flush(true);
+		openSession.onHoldEnd = (id) => this.holdEnded(id);
+	}
+
+	/** Today tells which plan session is shown for the open log (its items for holds). */
+	bindSession(ps: PlanSessionRead | null): void {
+		this.planSession = ps;
+		this.items = ps?.items ?? [];
+		// a hold that ended while Today was closed: log it now
+		const rest = openSession.rest;
+		if (rest?.kind === 'hold' && Date.now() >= rest.endsAt) {
+			openSession.skip();
+			this.holdEnded(rest.planItemId);
+		}
 	}
 
 	dispose(): void {
+		if (openSession.onHoldEnd) openSession.onHoldEnd = null;
 		if (this.ticker) clearInterval(this.ticker);
 		if (this.retryTimer) clearTimeout(this.retryTimer);
 		if (typeof window !== 'undefined') {
@@ -147,6 +168,11 @@ export class Training {
 
 	get restLeft(): number {
 		return openSession.left;
+	}
+
+	/** TASK-021: a per-side hold past its half. */
+	get switchSides(): boolean {
+		return openSession.switchSides;
 	}
 
 	private fail(err: unknown): void {
@@ -216,6 +242,47 @@ export class Training {
 		this.startTicker(); // the undo expiry
 		void this.send(session.id, { client_id: clientId, plan_item_id: item.id, ...values });
 		return true;
+	}
+
+	// --- mobility (TASK-021) -------------------------------------------------------------------
+
+	/** "Start 40 s": the hold's countdown on the shared timer; its end logs the round. */
+	startHold(item: PlanItemRead): void {
+		if (!this.active) return;
+		openSession.startHold(startHold(item, Date.now()));
+	}
+
+	stopHold(): void {
+		if (openSession.rest?.kind === 'hold') openSession.skip();
+	}
+
+	private holdEnded(planItemId: number): void {
+		const item = this.items.find((i) => i.id === planItemId);
+		if (item) this.logMobility(item);
+	}
+
+	/** One mobility round (a hold that ended, or "Done" for a dynamic item): no rest timer. */
+	logMobility(item: PlanItemRead): boolean {
+		const session = this.session;
+		if (!session || !this.active) return false;
+		if (this.setsOf(item.id).length >= item.sets) return false;
+		const now = Date.now();
+		const values = mobilityValues(item);
+		const clientId = q.newClientId(now);
+		this.sets = addSet(this.sets, item, values, clientId);
+		this.undo = { clientId, index: this.setsOf(item.id).length, values, until: now + UNDO_MS };
+		this.startTicker();
+		void this.send(session.id, { client_id: clientId, plan_item_id: item.id, ...values });
+		return true;
+	}
+
+	skip(item: PlanItemRead): void {
+		if (!this.skipped.includes(item.id)) this.skipped = [...this.skipped, item.id];
+		if (openSession.rest?.planItemId === item.id) openSession.skip();
+	}
+
+	unskip(item: PlanItemRead): void {
+		this.skipped = this.skipped.filter((id) => id !== item.id);
 	}
 
 	private async send(sessionId: number, body: q.QueuedSet['body']): Promise<void> {

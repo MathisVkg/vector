@@ -24,6 +24,7 @@ from app.planner.base import (
     default_days,
     default_week_start,
 )
+from app.planner.mobility import MobilitySettings
 from app.planner.strategist import StrategistPlanner
 from app.planner.strategy import (
     Checks,
@@ -79,6 +80,8 @@ class GenerateOptions:
     avoid: tuple[str, ...] = ()
     # TASK-016: set for a started week: the days are spaced as this many sessions
     spacing_sessions: int | None = None
+    # TASK-021: the mobility settings of the request (None: the profile's)
+    mobility: dict | None = None
 
 
 async def active_capabilities(
@@ -259,7 +262,14 @@ def form_values(profile: Profile, options: GenerateOptions, rules: RuleSet) -> F
         prefer=tuple(options.prefer),
         avoid=tuple(options.avoid),
         spacing_sessions=options.spacing_sessions,
+        mobility=mobility_settings(options.mobility, profile),
     )
+
+
+def mobility_settings(requested: dict | None, profile: Profile) -> MobilitySettings | None:
+    """TASK-021: the request's mobility settings, else the profile's (None: off)."""
+    raw = requested if requested is not None else getattr(profile, "mobility", None)
+    return MobilitySettings.model_validate(raw) if raw else None
 
 
 def strategy_request(options: GenerateOptions, strategy: PlanStrategy) -> GenerateOptions:

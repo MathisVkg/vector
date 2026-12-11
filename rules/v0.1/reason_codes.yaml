@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.5.2
+version: 0.6.0
 
 codes:
   - code: fits_equipment
@@ -187,3 +187,25 @@ codes:
     key: reason.goal_rule
     meaning: a goal rule needs another exercise in this slot this week
     sentence: Your goal needs this exercise here this week.
+  # --- 0.6.0: mobility (TASK-021, §19) ---
+  - code: mobility_part
+    key: reason.mobility_part
+    meaning: an item of the mobility part at the end of the session (replaces the cool-down)
+    sentence: A gentle stretch to finish the session, for the areas you chose.
+  - code: mobility_room
+    key: reason.mobility_room
+    meaning: left out or shortened so the mobility part fits the session's time
+    sentence: Left out so the mobility part fits your session time.
+  - code: mobility_rest_day
+    key: reason.mobility_rest_day
+    meaning: an item of a rest-day mobility session
+    sentence: Part of your rest-day mobility session.
+  - code: mobility_progress
+    key: reason.mobility_progress
+    meaning: a longer hold, more reps or the next rung after two weeks on this exercise
+    sentence: A small step up after two weeks on this stretch.
+  - code: mobility_area
+    key: reason.mobility_area
+    params: [area]
+    meaning: chosen for one of the user's mobility areas
+    sentence: Chosen for your {area}.

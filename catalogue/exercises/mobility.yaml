@@ -1,0 +1,897 @@
+# exercises/mobility.yaml – exercise catalogue, pattern `mobility`
+# Curation round 05 (TASK-021, docs/catalogue-curation-01.md "Curation 05"); see catalogue/README.md.
+# Gentle mobility work on a mat or carpet, with a chair, the table or the pull-up bar at most.
+# `mobility.areas`: hamstrings, lower_back, hips, thoracic_shoulders (ankles: later).
+# `mobility.kind`: dynamic (controlled reps, per side when unilateral) or hold (seconds per side).
+# Every exercise: move into a mild stretch, never pain; breathe slowly; stop if you feel pain,
+# numbness or tingling. No loaded end-range spinal flexion, no bouncing.
+# Ladders stay within one kind (a hold progresses to a harder hold).
+
+version: 0.1.0
+pattern: mobility
+exercises:
+
+# --- hamstrings ----------------------------------------------------------------------------
+
+- id: supine_hamstring_stretch
+  name: Lying hamstring stretch
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [hamstrings]
+    secondary: [calves]
+  joint_stress: {}
+  harder: chair_hamstring_stretch
+  substitutes: [seated_single_leg_fold]
+  instructions:
+  - Lie on your back, both knees bent, feet on the floor.
+  - Lift one leg and hold it with both hands behind the thigh (not behind the knee).
+  - Straighten the knee slowly until you feel a mild stretch at the back of the thigh, then hold.
+  cues:
+  - Keep the other foot on the floor and the lower back relaxed on the mat.
+  - A small bend in the knee is fine.
+  - Breathe slowly; let the leg come closer only as it relaxes.
+  mistakes:
+  - Pulling the leg hard towards the face.
+  - Lifting the head and shoulders off the floor.
+  mobility: { areas: [hamstrings], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: chair_hamstring_stretch
+  name: Standing hamstring stretch (heel on a chair)
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: [[support]]
+  support: medium
+  muscles:
+    primary: [hamstrings]
+    secondary: [calves]
+  joint_stress: {}
+  easier: supine_hamstring_stretch
+  harder: seated_single_leg_fold
+  substitutes: [supine_hamstring_stretch]
+  instructions:
+  - Stand facing a sturdy chair and rest one heel on the seat, leg straight but not locked.
+  - Keep your back long and hinge forward from the hips until you feel a mild stretch.
+  - Hold, then switch legs.
+  cues:
+  - Hips square, toes of the raised foot pointing up.
+  - Fold from the hips with a long spine, chest towards the knee, not the head towards it.
+  - Use a lower step if the chair is too high.
+  mistakes:
+  - Rounding the back to reach further.
+  - Locking the knee of the standing leg.
+  mobility: { areas: [hamstrings], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: seated_single_leg_fold
+  name: Seated single-leg forward fold
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [hamstrings]
+    secondary: [lower_back, calves]
+  joint_stress: {}
+  easier: chair_hamstring_stretch
+  substitutes: [supine_hamstring_stretch]
+  instructions:
+  - Sit on the mat with one leg straight and the other foot against the inside of that thigh.
+  - Sit tall, then hinge forward from the hips over the straight leg with a long spine.
+  - Stop at a mild stretch at the back of the thigh and hold.
+  cues:
+  - Sit on a folded towel if your back rounds when you sit tall.
+  - Reach the chest forward, not the hands down.
+  mistakes:
+  - Pulling on the foot to fold deeper.
+  - Collapsing the upper back.
+  mobility: { areas: [hamstrings], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: half_kneeling_hamstring_rock
+  name: Half-kneeling hamstring rock-back
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [hamstrings]
+    secondary: [calves]
+  joint_stress:
+    knee: 1
+  harder: toe_touch_progression
+  instructions:
+  - Kneel on one knee on the mat with the other leg straight in front, heel on the floor.
+  - Hands on the floor or on your thighs. Rock the hips back slowly until you feel a mild stretch.
+  - Rock forward again. That is one rep.
+  cues:
+  - Move slowly, about 2 seconds back and 2 seconds forward.
+  - Keep the back long; the hips do the moving.
+  mistakes:
+  - Bouncing at the end of the stretch.
+  - Rounding the back to go further.
+  mobility: { areas: [hamstrings], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: toe_touch_progression
+  name: Toe-touch progression
+  pattern: mobility
+  difficulty: 2
+  unilateral: false
+  measure: reps
+  sec_per_rep: 5
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [hamstrings]
+    secondary: [lower_back, glutes]
+  joint_stress: {}
+  easier: half_kneeling_hamstring_rock
+  instructions:
+  - Stand with feet hip-width apart, knees soft.
+  - Hinge at the hips and let the hands slide down the front of your legs as far as is comfortable.
+  - Roll back up slowly, hips first. Repeat.
+  cues:
+  - Unloaded and slow; your hands only reach as far as feels easy.
+  - Breathe out on the way down.
+  mistakes:
+  - Bouncing to reach the floor.
+  - Holding a weight (never loaded).
+  mobility: { areas: [hamstrings, lower_back], kind: dynamic }
+  review_notes: >-
+    Gentle, unloaded hinge with soft knees: no Jefferson curl, no bouncing (task safety rule).
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: leg_swing_front_back
+  name: Leg swings (front to back)
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: reps
+  sec_per_rep: 2
+  load: bodyweight
+  equipment: [[support]]
+  support: low
+  muscles:
+    primary: [hamstrings]
+    secondary: [glutes, quads]
+  joint_stress: {}
+  instructions:
+  - Stand side-on to a chair or table and hold it lightly with one hand.
+  - Swing the outside leg forward and back in a smooth, easy arc.
+  - Let the swing grow a little each rep, staying well below any strain.
+  cues:
+  - Stand tall, standing knee soft.
+  - Controlled swings, not kicks.
+  mistakes:
+  - Kicking as high as possible.
+  - Leaning the trunk back and forth with the leg.
+  mobility: { areas: [hamstrings, hips], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+# --- lower back ----------------------------------------------------------------------------
+
+- id: pelvic_tilt
+  name: Pelvic tilts
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lower_back]
+    secondary: [abs]
+  joint_stress: {}
+  harder: cat_cow
+  instructions:
+  - Lie on your back with knees bent and feet flat on the mat.
+  - Gently flatten your lower back into the mat by tilting the pelvis, then let it arch a little.
+  - Move slowly between the two positions.
+  cues:
+  - Small, easy movement; the shoulders stay relaxed.
+  - Breathe out as the back flattens.
+  mistakes:
+  - Lifting the hips off the mat.
+  - Pushing hard into either end.
+  mobility: { areas: [lower_back], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: cat_cow
+  name: Cat-cow
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  sec_per_rep: 5
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lower_back]
+    secondary: [abs, upper_back]
+  joint_stress: {}
+  easier: pelvic_tilt
+  instructions:
+  - Start on hands and knees, hands under shoulders, knees under hips.
+  - Breathe in and let the belly sink and the chest lift (cow).
+  - Breathe out and round the back gently towards the ceiling (cat). That is one rep.
+  cues:
+  - Move one segment at a time, from the tailbone to the head.
+  - Stay in a comfortable range.
+  mistakes:
+  - Rushing through the reps.
+  - Pushing into the ends of the movement.
+  mobility: { areas: [lower_back, thoracic_shoulders], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: childs_pose
+  name: Child's pose (arms forward)
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lower_back]
+    secondary: [lats, glutes]
+  joint_stress:
+    knee: 1
+  harder: kneeling_lat_stretch_chair
+  substitutes: [childs_pose_side_reach]
+  instructions:
+  - Kneel on the mat, big toes together, knees apart.
+  - Sit the hips back towards the heels and walk the hands forward until the forehead rests down.
+  - Let the arms reach forward and relax there, breathing slowly.
+  cues:
+  - A cushion under the hips or the forehead makes it easier.
+  - Let the back widen as you breathe in.
+  mistakes:
+  - Forcing the hips onto the heels.
+  - Shrugging the shoulders towards the ears.
+  mobility: { areas: [lower_back, hips, thoracic_shoulders], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: childs_pose_side_reach
+  name: Child's pose with side reach
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lats]
+    secondary: [obliques, lower_back]
+  joint_stress:
+    knee: 1
+  substitutes: [childs_pose]
+  instructions:
+  - Start in child's pose with the arms forward.
+  - Walk both hands to the right until you feel a mild stretch along the left side.
+  - Hold, come back to the middle, and repeat to the other side.
+  cues:
+  - Keep the hips sitting back towards the heels.
+  - Breathe into the stretched side.
+  mistakes:
+  - Lifting the hips to reach further.
+  mobility: { areas: [lower_back, thoracic_shoulders], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: sphinx_pose
+  name: Sphinx
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lower_back]
+    secondary: [abs]
+  joint_stress: {}
+  harder: prone_press_up
+  instructions:
+  - Lie face down and prop yourself up on the forearms, elbows under the shoulders.
+  - Let the hips and legs stay relaxed on the mat.
+  - Hold and breathe slowly.
+  cues:
+  - Lengthen through the crown of the head; shoulders away from the ears.
+  - Only as high as is comfortable.
+  mistakes:
+  - Squeezing the glutes hard.
+  - Sinking into the shoulders.
+  mobility: { areas: [lower_back], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: prone_press_up
+  name: Prone press-up
+  pattern: mobility
+  difficulty: 2
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lower_back]
+    secondary: [abs, triceps]
+  joint_stress:
+    shoulder: 1
+  easier: sphinx_pose
+  instructions:
+  - Lie face down with the hands under the shoulders, like the bottom of a push-up.
+  - Press the chest up slowly while the hips stay on the mat; stop where it is comfortable.
+  - Hold there, breathing slowly, then lower with control.
+  cues:
+  - The back and buttocks stay relaxed; the arms do the lifting.
+  - Straight arms are not the goal; stop where the back feels easy.
+  mistakes:
+  - Lifting the hips off the floor.
+  - Pushing into a pinch in the lower back.
+  mobility: { areas: [lower_back], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: knee_to_chest
+  name: Lying knee-to-chest (one leg)
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [glutes]
+    secondary: [lower_back]
+  joint_stress: {}
+  harder: knees_to_chest
+  instructions:
+  - Lie on your back, both knees bent, feet on the mat.
+  - Bring one knee towards the chest and hold it gently with both hands below the knee.
+  - Hold, breathing slowly, then switch legs.
+  cues:
+  - The head and the other foot stay down.
+  - Gentle hold; no pulling.
+  mistakes:
+  - Lifting the hips and tail off the mat by pulling hard.
+  mobility: { areas: [lower_back, hips], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: knees_to_chest
+  name: Lying knees-to-chest (both legs)
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [lower_back]
+    secondary: [glutes]
+  joint_stress: {}
+  easier: knee_to_chest
+  instructions:
+  - Lie on your back and bring both knees towards the chest, one at a time.
+  - Hold below the knees and let the lower back relax into the mat.
+  - Rock gently side to side if that feels good, then hold still.
+  cues:
+  - Knees a little apart if the belly feels squashed.
+  - Lower the feet one at a time when you finish.
+  mistakes:
+  - Pulling the knees in hard.
+  mobility: { areas: [lower_back, hips], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: supine_twist
+  name: Lying twist
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [obliques]
+    secondary: [lower_back, glutes]
+  joint_stress: {}
+  instructions:
+  - Lie on your back with the arms out to the sides and the knees bent, feet on the mat.
+  - Let both knees lower slowly to one side while the shoulders stay down.
+  - Hold, bring the knees back to the middle, and switch sides.
+  cues:
+  - A cushion under the knees if they don't reach the floor.
+  - Turn the head the other way only if it is comfortable.
+  mistakes:
+  - Letting the opposite shoulder lift off the mat.
+  - Dropping the knees fast.
+  mobility: { areas: [lower_back, hips], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: supine_breathing_feet_on_chair
+  name: Lying breathing, feet on a chair
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: [[support]]
+  support: low
+  muscles:
+    primary: [abs]
+    secondary: [lower_back]
+  joint_stress: {}
+  instructions:
+  - Lie on your back with the calves resting on a chair seat or the sofa, hips and knees bent about 90 degrees.
+  - Hands on the belly. Breathe in through the nose, letting the belly and ribs widen.
+  - Breathe out slowly and fully, letting the lower back settle onto the mat.
+  cues:
+  - Long, quiet out-breaths.
+  - Shoulders and jaw relaxed.
+  mistakes:
+  - Arching the back on the in-breath.
+  - Holding the breath.
+  mobility: { areas: [lower_back], kind: hold }
+  review_notes: >-
+    Dead-bug-style breathing position from the task (gentle, no load). Feet on a low support.
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+# --- hips ----------------------------------------------------------------------------------
+
+- id: half_kneeling_hip_flexor_stretch
+  name: Half-kneeling hip-flexor stretch
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [quads]
+    secondary: [glutes, abs]
+  joint_stress:
+    knee: 1
+  instructions:
+  - Kneel on one knee on the mat (a folded towel under it), the other foot flat in front.
+  - Squeeze the glute of the kneeling leg and tuck the pelvis slightly under.
+  - Shift the hips forward a little until you feel a mild stretch at the front of the hip, and hold.
+  cues:
+  - Tall trunk; ribs down.
+  - The glute squeeze does most of the stretch; a small shift is enough.
+  mistakes:
+  - Arching the lower back to go further.
+  - Letting the front knee cave in.
+  mobility: { areas: [hips], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: supine_figure_4
+  name: Lying figure-4 stretch
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [glutes]
+    secondary: [hip_abductors]
+  joint_stress: {}
+  harder: pigeon_stretch
+  instructions:
+  - Lie on your back, knees bent. Cross the right ankle over the left knee.
+  - Hold behind the left thigh and draw it gently towards you until the right hip feels a mild stretch.
+  - Hold, then switch sides.
+  cues:
+  - Flex the crossed foot to protect the knee.
+  - Head and shoulders stay relaxed on the mat.
+  mistakes:
+  - Pulling so hard that the hips lift.
+  mobility: { areas: [hips], kind: hold }
+  review_notes: >-
+    Used instead of the pigeon stretch (no load on the knee); pigeon is the harder rung.
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: pigeon_stretch
+  name: Pigeon stretch
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [glutes]
+    secondary: [hip_abductors, quads]
+  joint_stress:
+    knee: 1
+  easier: supine_figure_4
+  instructions:
+  - From hands and knees, bring one knee forward behind the same-side wrist, shin angled across.
+  - Slide the other leg back and lower the hips as far as is comfortable, hands on the floor.
+  - Hold with a tall chest or lower onto the forearms, then switch sides.
+  cues:
+  - A cushion under the hip of the front leg keeps it level.
+  - No pressure or twisting in the front knee; back off if you feel it there.
+  mistakes:
+  - Letting the hips drop to one side.
+  - Forcing the front shin parallel to the mat.
+  mobility: { areas: [hips], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: hip_90_90_hold
+  name: 90/90 hip hold
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [glutes]
+    secondary: [hip_abductors, hip_adductors]
+  joint_stress:
+    knee: 1
+  substitutes: [supine_figure_4]
+  instructions:
+  - Sit on the mat with the front leg bent 90 degrees in front of you and the back leg bent 90 degrees to the side.
+  - Sit tall and hinge gently forward over the front shin until you feel a mild stretch.
+  - Hold, then switch the legs.
+  cues:
+  - Hands on the floor behind or beside you for support.
+  - Long spine; lead with the chest.
+  mistakes:
+  - Rounding the back to fold further.
+  - Forcing the knees down to the floor.
+  mobility: { areas: [hips], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: hip_90_90_switch
+  name: 90/90 hip switches
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [glutes]
+    secondary: [hip_abductors, hip_adductors]
+  joint_stress:
+    knee: 1
+  instructions:
+  - Sit on the mat, knees bent, feet wider than the hips, hands on the floor behind you.
+  - Let both knees fall to one side into a 90/90 position, then lift them and let them fall to the other side.
+  - One switch to each side is one rep per side.
+  cues:
+  - Slow and smooth; lean on the hands as much as you need.
+  - Sit taller as it gets easier.
+  mistakes:
+  - Letting the knees drop with a thud.
+  - Twisting the knees instead of turning the hips.
+  mobility: { areas: [hips], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: frog_rock_back
+  name: Frog rock-back
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [hip_adductors]
+    secondary: [glutes]
+  joint_stress:
+    knee: 1
+  harder: cossack_shift
+  instructions:
+  - Start on hands and knees on the mat, then slide the knees out wider than the hips, feet in line with the knees.
+  - Rock the hips back slowly towards the heels until you feel a mild stretch along the inner thighs.
+  - Rock forward again. That is one rep.
+  cues:
+  - Padding under the knees (fold the mat).
+  - Keep the back long and the movement slow.
+  mistakes:
+  - Spreading the knees too wide on the first reps.
+  - Bouncing at the back.
+  mobility: { areas: [hips], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: cossack_shift
+  name: Cossack shift
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [hip_adductors]
+    secondary: [glutes, quads, hamstrings]
+  joint_stress:
+    knee: 1
+  easier: frog_rock_back
+  instructions:
+  - Stand with the feet wide, toes turned slightly out.
+  - Shift your weight to one side, bending that knee while the other leg stays straight; go only as low as is comfortable.
+  - Shift back through the middle to the other side.
+  cues:
+  - Hold the table edge or a chair back for balance if needed.
+  - Heels stay down; knee follows the toes.
+  mistakes:
+  - Dropping into the bottom fast.
+  - Letting the bent knee cave in.
+  mobility: { areas: [hips, hamstrings], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: supported_deep_squat_hold
+  name: Deep squat hold (holding the table)
+  pattern: mobility
+  difficulty: 2
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: [[support]]
+  support: medium
+  muscles:
+    primary: [quads]
+    secondary: [glutes, hip_adductors, calves]
+  joint_stress:
+    knee: 1
+  instructions:
+  - Stand facing a sturdy table (or a heavy chair) and hold its edge.
+  - Sit down into a deep squat between your heels, using the hands for balance.
+  - Hold with a tall chest, breathing slowly; stand up with the help of your hands.
+  cues:
+  - Feet a little wider than the hips, toes turned out.
+  - Only as deep as is comfortable; heels may lift a little at first (a book under them helps).
+  mistakes:
+  - Letting the knees cave in.
+  - Hanging on the support with straight arms and a rounded back.
+  mobility: { areas: [hips, ankles], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+# --- thoracic spine and shoulders -----------------------------------------------------------
+
+- id: open_book
+  name: Open book
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: reps
+  sec_per_rep: 5
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [upper_back]
+    secondary: [chest, obliques]
+  joint_stress: {}
+  harder: quadruped_t_spine_rotation
+  instructions:
+  - Lie on your side, knees bent in front of you at hip height, arms straight in front, palms together.
+  - Lift the top arm and open it like a book towards the other side, following the hand with your eyes.
+  - Pause where it is comfortable, then close the book again.
+  cues:
+  - Knees stay together and down on the mat.
+  - Breathe out as you open.
+  mistakes:
+  - Rolling the hips back with the arm.
+  - Forcing the hand to the floor.
+  mobility: { areas: [thoracic_shoulders], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: quadruped_t_spine_rotation
+  name: Hands-and-knees upper-back rotation
+  pattern: mobility
+  difficulty: 2
+  unilateral: true
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [upper_back]
+    secondary: [obliques, rear_delts]
+  joint_stress: {}
+  easier: open_book
+  instructions:
+  - Start on hands and knees, then sit the hips back a little. Put one hand behind your head.
+  - Turn the elbow down towards the other arm, then rotate it up towards the ceiling.
+  - Follow the elbow with your eyes. Finish the reps, then switch sides.
+  cues:
+  - The hips stay still; the turn comes from the upper back.
+  - Slow, smooth reps.
+  mistakes:
+  - Shifting the hips to turn further.
+  - Pulling on the head.
+  mobility: { areas: [thoracic_shoulders], kind: dynamic }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: thread_the_needle
+  name: Thread the needle
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [upper_back]
+    secondary: [rear_delts, obliques]
+  joint_stress:
+    shoulder: 1
+  instructions:
+  - Start on hands and knees.
+  - Slide one arm under the other, palm up, and lower that shoulder and the side of the head to the mat.
+  - Hold, breathing slowly, then come back and switch sides.
+  cues:
+  - Hips stay over the knees.
+  - Let the upper back relax into the turn.
+  mistakes:
+  - Putting weight on the neck.
+  mobility: { areas: [thoracic_shoulders], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: floor_angel
+  name: Floor slides
+  pattern: mobility
+  difficulty: 1
+  unilateral: false
+  measure: reps
+  sec_per_rep: 4
+  load: bodyweight
+  equipment: []
+  muscles:
+    primary: [upper_back]
+    secondary: [rotator_cuff, rear_delts]
+  joint_stress:
+    shoulder: 1
+  instructions:
+  - Lie on your back, knees bent, arms out in a goalpost shape (elbows bent 90 degrees) on the mat.
+  - Slide the arms slowly overhead as far as the backs of the hands stay comfortably near the floor.
+  - Slide back down to the goalpost. Repeat.
+  cues:
+  - Ribs down; the lower back stays relaxed.
+  - Stop where the hands start to lift.
+  mistakes:
+  - Arching the back to keep the hands down.
+  - Shrugging.
+  mobility: { areas: [thoracic_shoulders], kind: dynamic }
+  review_notes: >-
+    Floor version of the wall slide (shoulder.yaml `wall_slide` stays in the shoulder pattern: one
+    pattern per exercise).
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: chair_pec_stretch
+  name: Chest stretch (forearm on a chair)
+  pattern: mobility
+  difficulty: 1
+  unilateral: true
+  measure: seconds
+  load: bodyweight
+  equipment: [[support]]
+  support: medium
+  muscles:
+    primary: [chest]
+    secondary: [front_delts]
+  joint_stress:
+    shoulder: 1
+  instructions:
+  - Kneel on the mat beside a sturdy chair. Rest one forearm on the seat, elbow at or slightly below shoulder height, bent about 90 degrees.
+  - Turn the chest slowly away from that arm until you feel a mild stretch across the chest.
+  - Hold, then switch sides.
+  cues:
+  - Shoulder blade gently back and down.
+  - Turn the trunk, not the arm.
+  mistakes:
+  - Lifting the elbow above shoulder height.
+  - Pushing into the front of the shoulder.
+  mobility: { areas: [thoracic_shoulders], kind: hold }
+  review_notes: >-
+    Instead of a doorway stretch (no door frame in the owner's setup). Low arm angle on purpose.
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: kneeling_lat_stretch_chair
+  name: Kneeling lat stretch (hands on a chair)
+  pattern: mobility
+  difficulty: 2
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: [[support]]
+  support: medium
+  muscles:
+    primary: [lats]
+    secondary: [upper_back, triceps]
+  joint_stress:
+    shoulder: 1
+  easier: childs_pose
+  instructions:
+  - Kneel facing a sturdy chair, about an arm's length away. Put both hands (or forearms) on the seat.
+  - Sit the hips back towards the heels and let the chest sink down between the arms.
+  - Hold, breathing slowly.
+  cues:
+  - Head between the arms; ribs down.
+  - Only as far as the shoulders feel easy.
+  mistakes:
+  - Arching the lower back to sink deeper.
+  - Bouncing the chest.
+  mobility: { areas: [thoracic_shoulders], kind: hold }
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated
+
+- id: passive_dead_hang
+  name: Passive hang (short)
+  pattern: mobility
+  difficulty: 2
+  unilateral: false
+  measure: seconds
+  load: bodyweight
+  equipment: [[pull_up_bar], [support]]
+  support: medium
+  muscles:
+    primary: [lats]
+    secondary: [forearms, upper_back]
+  joint_stress:
+    shoulder: 1
+  instructions:
+  - Stand on a sturdy chair under the pull-up bar and take an overhand grip, shoulder-width.
+  - Bend the knees or step the feet off the chair so you hang, keeping the toes near the chair.
+  - Hang relaxed for a short time, then step back onto the chair.
+  cues:
+  - Short and easy; step down before the grip gets tired.
+  - Let the shoulders rise gently towards the ears; breathe.
+  mistakes:
+  - Hanging until the grip fails.
+  - Dropping down from the bar instead of stepping onto the chair.
+  mobility: { areas: [thoracic_shoulders], kind: hold }
+  review_notes: >-
+    Optional and short (mobility.yaml caps the hold). Grip work: never the day before a climbing
+    or sport day.
+  source: { dataset: vector, source_id: null, license: project, url: null }
+  status: curated

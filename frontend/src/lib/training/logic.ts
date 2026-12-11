@@ -159,6 +159,50 @@ export interface RestTimer {
 	planItemId: number;
 	endsAt: number; // epoch ms: correct after the screen locks or the tab sleeps
 	total: number; // seconds, for the progress ring
+	/** TASK-021: a mobility hold uses the same timer ("Start 40 s"); a rest when absent. */
+	kind?: 'rest' | 'hold';
+	/** A hold done on each side: "Switch sides" halfway. */
+	sides?: boolean;
+}
+
+// --- mobility holds (TASK-021) ------------------------------------------------------------------
+
+/** The hold's whole time: the planned hold, twice for a per-side item. */
+export function holdTotal(item: Pick<PlanItemRead, 'seconds_max' | 'unilateral'>): number {
+	const s = item.seconds_max ?? 0;
+	return item.unilateral ? s * 2 : s;
+}
+
+export function startHold(
+	item: Pick<PlanItemRead, 'id' | 'seconds_max' | 'unilateral'>,
+	now: number
+): RestTimer {
+	const total = holdTotal(item);
+	return {
+		planItemId: item.id,
+		endsAt: now + total * 1000,
+		total,
+		kind: 'hold',
+		sides: item.unilateral
+	};
+}
+
+/** "Switch sides": a per-side hold past its half (and still running). */
+export function holdSwitched(timer: RestTimer | null, now: number): boolean {
+	if (!timer || timer.kind !== 'hold' || !timer.sides) return false;
+	return now >= timer.endsAt - (timer.total * 1000) / 2 && now < timer.endsAt;
+}
+
+/** A mobility item is a hold (seconds) or dynamic (reps). */
+export function isHold(item: Pick<PlanItemRead, 'seconds_max'>): boolean {
+	return item.seconds_max !== null;
+}
+
+/** The values a mobility round logs: the planned hold or reps; no load, no RIR. */
+export function mobilityValues(item: Pick<PlanItemRead, 'seconds_max' | 'reps_max'>): SetValues {
+	return isHold(item)
+		? { reps: null, seconds: item.seconds_max, load_kg: null, rir: null }
+		: { reps: item.reps_max, seconds: null, load_kg: null, rir: null };
 }
 
 export function startRest(planItemId: number, restSec: number, now: number): RestTimer {
@@ -256,7 +300,7 @@ export function restAfter(
 }
 
 function rank(i: Pick<PlanItemRead, 'block'>): number {
-	return { main: 0, accessory: 1, finisher: 2 }[i.block] ?? 1;
+	return { main: 0, accessory: 1, finisher: 2, mobility: 3 }[i.block] ?? 1;
 }
 
 // --- tap guard and undo ---------------------------------------------------------------------------
@@ -333,7 +377,12 @@ export function parseOpenSession(raw: string | null): OpenSession | null {
 		const r = v.rest as Partial<RestTimer> | null | undefined;
 		const rest =
 			r && typeof r.planItemId === 'number' && typeof r.endsAt === 'number'
-				? { planItemId: r.planItemId, endsAt: r.endsAt, total: Number(r.total) || 0 }
+				? {
+						planItemId: r.planItemId,
+						endsAt: r.endsAt,
+						total: Number(r.total) || 0,
+						...(r.kind === 'hold' ? { kind: 'hold' as const, sides: Boolean(r.sides) } : {})
+					}
 				: null;
 		return { id: v.id, planSessionId: v.planSessionId, rest };
 	} catch {

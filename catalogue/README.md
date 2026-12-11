@@ -34,6 +34,9 @@ Every file carries the same `version`. The catalogue `content_hash` (SHA-256 ove
 | `easier` / `harder` | progression ladder (rules §8.2); must be mutual and acyclic, same pattern |
 | `substitutes` | explicit substitutes (rules §10.3) |
 | `instructions` | short steps, plain English, metric |
+| `cues` | optional; 2–3 short cues shown on the card (required for `mobility`, TASK-021) |
+| `mistakes` | optional; common mistakes, plain English |
+| `mobility` | `mobility` pattern only: `areas` (vocab `mobility_areas`) and `kind` (`hold` in seconds or `dynamic` in reps); bodyweight, mat / chair / table / bar only, joint stress ≤ 1, difficulty ≤ 3 |
 | `source` | `dataset`, `source_id`, `license`, `url` |
 | `status` | `draft` or `curated`; only `curated` exercises count for the rules §2 check |
 | `review_notes` | why a value was chosen or what is uncertain (`Check:` marks open questions) |

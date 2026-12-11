@@ -141,7 +141,18 @@
 		(toBack ? backButton : infoButton)?.focus();
 	}
 
-	const swapCandidates = $derived(canSwap && item.candidates_named.length > 1);
+	// TASK-021: a mobility item can also be skipped while logging (the swap sheet's "Skip")
+	const mobility = $derived(card.isMobility);
+	const skipped = $derived(Boolean(training?.skipped.includes(item.id)));
+	const swapCandidates = $derived(
+		canSwap && (item.candidates_named.length > 1 || (mobility && logState === 'active'))
+	);
+	const holding = $derived(
+		training?.rest?.kind === 'hold' && training.rest.planItemId === item.id
+			? training.restLeft
+			: null
+	);
+	const roundsDone = $derived(logged.length >= item.sets);
 </script>
 
 {#snippet setLine(s: LocalSet)}
@@ -182,9 +193,9 @@
 					<div class="dose-compact">
 						<span class="big">{card.sets}×{card.target}</span>
 						<span class="meta">
-							{card.perSide
-								? `${m.card_per_side()} · `
-								: ''}{#if card.interval}{card.interval}{:else}{card.rir
+							{#if mobility}{card.perSide ? m.card_per_side() : ''}{:else}{card.perSide
+									? `${m.card_per_side()} · `
+									: ''}{/if}{#if mobility}{:else if card.interval}{card.interval}{:else}{card.rir
 									? `RIR ${card.rir} · `
 									: ''}{#if training && item.rest_sec > 0}{@render restChip(
 										'inline'
@@ -227,7 +238,9 @@
 				</div>
 				<div class="meta-chips">
 					{#if card.perSide}<span class="meta-chip">{m.card_per_side()}</span>{/if}
-					{#if card.interval}
+					{#if mobility}
+						<!-- TASK-021: no RIR, no rest chip: a short move to the next item -->
+					{:else if card.interval}
 						<span class="meta-chip">{card.interval}</span>
 					{:else}
 						{#if card.rir}<span class="meta-chip">RIR {card.rir}</span>{/if}
@@ -328,7 +341,20 @@
 				</ol>
 			{/if}
 
-			{#if resting !== null && training}
+			{#if holding !== null && training}
+				<!-- TASK-021: the hold's countdown (the app's timer); its end logs the round -->
+				<div class="rest hold" role="timer" aria-live="off">
+					<span class="rest-label">
+						{training.switchSides ? m.mobility_switch_sides() : m.mobility_hold()}
+					</span>
+					<span class="rest-clock">{formatClock(holding)}</span>
+					<button type="button" class="rest-btn" onclick={() => training?.stopHold()}>
+						{m.mobility_stop()}
+					</button>
+				</div>
+			{/if}
+
+			{#if resting !== null && training && !mobility}
 				<div class="rest" class:over={training.restDone} role="timer" aria-live="off">
 					<span class="rest-label">{m.card_rest()}</span>
 					<span class="rest-clock">{formatClock(resting)}</span>
@@ -341,7 +367,31 @@
 				</div>
 			{/if}
 
-			{#if logState === 'active'}
+			{#if mobility && logState === 'active'}
+				{#if skipped}
+					<p class="soon">{m.mobility_skipped()}</p>
+					<button type="button" class="link-btn" onclick={() => training?.unskip(item)}>
+						{m.mobility_unskip()}
+					</button>
+				{:else if roundsDone}
+					<p class="soon">{m.mobility_item_done()}</p>
+				{:else if card.unit === 'seconds'}
+					{#if holding === null}
+						<button
+							type="button"
+							class="log live"
+							disabled={Boolean(training?.rest?.kind === 'hold')}
+							onclick={() => training?.startHold(item)}
+						>
+							{m.mobility_start({ s: String(item.seconds_max ?? 0) })}
+						</button>
+					{/if}
+				{:else}
+					<button type="button" class="log live" onclick={() => training?.logMobility(item)}>
+						{m.mobility_done_round({ n: String(logged.length + 1) })}
+					</button>
+				{/if}
+			{:else if logState === 'active'}
 				<button type="button" class="log live" onclick={logSet}>
 					{card.isFinisher
 						? m.card_log_round({ n: String(logged.length + 1) })
@@ -423,7 +473,15 @@
 </div>
 
 {#if swapCandidates}
-	<SwapSheet bind:open={swapOpen} {planId} {item} {onswapped} {weekSessions} {sessionId} />
+	<SwapSheet
+		bind:open={swapOpen}
+		{planId}
+		{item}
+		{onswapped}
+		{weekSessions}
+		{sessionId}
+		onskip={mobility && logState === 'active' && training ? () => training?.skip(item) : undefined}
+	/>
 {/if}
 
 {#if card.loads.length && logState === 'active'}

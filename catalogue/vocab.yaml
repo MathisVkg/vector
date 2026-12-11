@@ -46,3 +46,9 @@ equipment:
   # Hanging under a table is `row_anchor`, never `support`.
 
 stability: [low, medium, high]
+
+# Curation 05 (TASK-021): mobility exercises (pattern `mobility`). Areas: one or more per
+# exercise; `ankles` is kept for later (no plan uses it by default). Kinds: `dynamic` =
+# controlled reps (warm-ups, rest-day openers), `hold` = static, seconds per side.
+mobility_areas: [hamstrings, lower_back, hips, thoracic_shoulders, ankles]
+mobility_kinds: [dynamic, hold]

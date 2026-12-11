@@ -10,14 +10,20 @@
 
 	let { plan, today = null }: { plan: PlanRead; today?: string | null } = $props();
 
+	// TASK-021: rest-day mobility sessions between the training days (by date)
+	const sessions = $derived(
+		[...plan.sessions].sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order)
+	);
+
 	function day(iso: string, weekday: string): string {
 		return `${label('weekday', weekday)} ${dateParts(iso).day}`;
 	}
 </script>
 
 <div class="cols">
-	{#each plan.sessions as s (s.id)}
-		<section class="col" class:today={s.date === today}>
+	{#each sessions as s (s.id)}
+		{@const mob = s.kind === 'mobility'}
+		<section class="col" class:today={s.date === today} class:mob>
 			<div class="col-head">
 				<h3>
 					{#if s.date === today}
@@ -27,14 +33,21 @@
 					{/if}
 				</h3>
 				<span class="muted small">
-					{s.title ?? m.plan_session({ name: s.template })} · ≈ {m.plan_minutes({
-						n: String(Math.round(s.estimated_min))
-					})}
+					{#if mob}
+						{m.mobility_session({ min: String(s.length_min ?? Math.round(s.estimated_min)) })}
+					{:else}
+						{s.title ?? m.plan_session({ name: s.template })} · ≈ {m.plan_minutes({
+							n: String(Math.round(s.estimated_min))
+						})}
+					{/if}
 				</span>
 			</div>
 			<ul>
-				{#each orderedItems(s) as it (it.id)}
+				{#each orderedItems(s) as it, i (it.id)}
 					{@const dose = doseText(it)}
+					{#if !mob && it.block === 'mobility' && orderedItems(s)[i - 1]?.block !== 'mobility'}
+						<li class="part">{m.mobility_title()}</li>
+					{/if}
 					<li>
 						<a href={resolve('/exercises/[id]', { id: it.exercise_id })}>{it.name}</a>
 						<span class="dose">{dose.main.replaceAll(' × ', '×')}</span>
@@ -64,6 +77,17 @@
 
 	.col.today {
 		border-color: var(--accent);
+	}
+
+	.col.mob {
+		border-style: dashed;
+	}
+
+	.part {
+		color: var(--muted);
+		font-size: 12px;
+		text-transform: uppercase;
+		letter-spacing: 0.04em;
 	}
 
 	.col-head {

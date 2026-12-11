@@ -270,6 +270,7 @@ def options_from(request: dict[str, Any]) -> GenerateOptions:
         extra_focus=request.get("extra_focus") or None,
         prefer=tuple(request.get("prefer") or ()),
         avoid=tuple(request.get("avoid") or ()),
+        mobility=request.get("mobility"),  # TASK-021
     )
 
 
@@ -399,18 +400,23 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
         s.add(block)
         await s.flush()
         plan = await _save_week(s, user_id, draft, meta, block_id=block.id, week_index=1)
-        await _remember_goal(s, user_id, strategy.goal_id)
+        await _remember_goal(s, user_id, strategy.goal_id, request.get("mobility"))
         await s.commit()
         block_id, plan_id = block.id, plan.id
     await steps("save", "done", None)
     return {"block_id": block_id, "plan_id": plan_id}
 
 
-async def _remember_goal(s: AsyncSession, user_id: uuid.UUID, goal_id: str | None) -> None:
-    """The Plan sheet's default goal is the profile's last goal."""
+async def _remember_goal(
+    s: AsyncSession, user_id: uuid.UUID, goal_id: str | None, mobility: dict | None = None
+) -> None:
+    """The Plan sheet's default goal is the profile's last goal. TASK-021: mobility settings
+    changed in the sheet are the profile's too (one set of settings)."""
     profile = await s.get(Profile, user_id)
     if profile is not None and goal_id:
         profile.goal_id = goal_id
+    if profile is not None and mobility is not None:
+        profile.mobility = mobility
 
 
 async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]:
@@ -431,6 +437,8 @@ async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]
     }
     sessions = []
     for srow, items in rows:
+        if store.is_mobility_session(srow):
+            continue  # TASK-021: rest-day mobility isn't a training session
         status = next((lg.status for lg in logs if lg.plan_session_id == srow.id
                        and lg.status == "completed"), "not logged")  # fmt: skip
         sessions.append({
@@ -523,8 +531,10 @@ async def _goal_test(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
             profile = transient_profile(profile, level=request["level"])
         for goal_id in goals:
             await steps(f"goal:{goal_id}", "running", None)
+            # TASK-021: the tester's mobility toggle (default settings) wins over the profile
+            mobility = {"enabled": bool(request.get("mobility"))}
             opts = options_from({**request, "goal_id": goal_id, "test_skip_break": True,
-                                 "goal_mode": None})  # fmt: skip
+                                 "goal_mode": None, "mobility": mobility})  # fmt: skip
             try:
                 draft, meta, _ = await plan_for_goal(s, user_id, profile, opts, rules, cat, today)
             except (InvalidRequest, PlanRejected, PlanInvalid) as exc:

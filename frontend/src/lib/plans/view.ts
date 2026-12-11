@@ -28,6 +28,12 @@ export function doseText(item: PlanItemRead): DoseText {
 	let main: string;
 	if (item.block === 'finisher') {
 		main = `${item.sets} × ${item.seconds_max ?? 0} s`;
+	} else if (item.block === 'mobility') {
+		// TASK-021: the planned hold (or reps), per side when one-sided
+		main =
+			item.seconds_max !== null
+				? `${item.sets} × ${item.seconds_max} s${side}`
+				: `${item.sets} × ${item.reps_max ?? 0}${side}`;
 	} else if (item.seconds_min !== null) {
 		main = `${item.sets} × ${range(item.seconds_min, item.seconds_max)} s${side}`;
 	} else {

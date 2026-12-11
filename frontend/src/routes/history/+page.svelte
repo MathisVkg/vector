@@ -14,6 +14,7 @@
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Sheet from '#lib/components/ui/Sheet.svelte';
+	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { groupSets } from '#lib/training/history.js';
 	import { setText } from '#lib/training/logic.js';
@@ -94,12 +95,18 @@
 			<li>
 				<button type="button" onclick={() => show(s)}>
 					<span class="when">{longDate(s.date)}</span>
-					{#if s.template}<span class="tpl">{m.plan_session({ name: s.template })}</span>{/if}
+					{#if s.kind === 'mobility'}
+						<!-- TASK-021: a rest-day mobility session, with its duration -->
+						<span class="tpl">{m.history_mobility()}</span>
+					{:else if s.template}<span class="tpl">{m.plan_session({ name: s.template })}</span>{/if}
 					{#if s.status === 'abandoned'}<Badge tone="warn">{m.history_abandoned()}</Badge>{/if}
 					<span class="meta">
-						<span>
-							{m.history_sets({ done: String(s.sets_done), total: String(s.sets_prescribed) })}
-						</span>
+						{#if s.kind !== 'mobility'}
+							<span>
+								{m.history_sets({ done: String(s.sets_done), total: String(s.sets_prescribed) })}
+							</span>
+						{/if}
+						{#if s.feeling}<span>{label('mobility_feeling', s.feeling)}</span>{/if}
 						{#if s.effort !== null}<span>{m.history_effort({ n: String(s.effort) })}</span>{/if}
 						{#if s.duration_min !== null}<span>{s.duration_min} min</span>{/if}
 					</span>

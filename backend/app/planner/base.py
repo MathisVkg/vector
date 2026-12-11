@@ -71,6 +71,8 @@ class PreviousPlan:
     goal_id: str | None = None  # 0.4.0: the goal the week was planned for (strategist plans)
     # 0.5.2: slots whose exercise the user swapped (kept for the rest of the block)
     swapped: frozenset[str] = frozenset()
+    # 0.6.0 (§19): last week's mobility items (session parts and rest-day sessions)
+    mobility: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -203,6 +205,8 @@ def previous_from_draft(draft) -> PreviousPlan:
     swapped: set[str] = set()
     for session in sorted(draft.sessions, key=lambda s: s.order):
         for item in session.items:
+            if item.block == "mobility":
+                continue  # 0.6.0: kept apart (`mobility`), never a strength slot
             # 0.5.2: a swap in any session of the week wins (the user's choice for the slot)
             if any(r.code == "user_swap" for r in item.reasons):
                 if item.slot_id not in swapped:
@@ -219,4 +223,10 @@ def previous_from_draft(draft) -> PreviousPlan:
         last_session_date=max((s.date for s in draft.sessions), default=draft.week_start),
         goal_id=(draft.inputs.strategy or {}).get("goal_id"),
         swapped=frozenset(swapped),
+        mobility=tuple(
+            it
+            for s in (*draft.sessions, *getattr(draft, "mobility_sessions", []))
+            for it in s.items
+            if it.block == "mobility"
+        ),
     )

@@ -38,7 +38,7 @@
 #   min_session_min        – 0.5.0: shortest session the goal can plan (sweep exception; the
 #                            form offers no shorter one for this goal)
 
-version: 0.5.2
+version: 0.6.0
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal

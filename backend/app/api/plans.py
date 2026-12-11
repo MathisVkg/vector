@@ -9,6 +9,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock
+from app.api import mobility as mobility_api
 from app.api.blocks import PlanOptions, check_goal_fields
 from app.config import get_settings
 from app.db import get_async_session
@@ -120,6 +121,9 @@ class SessionRead(BaseModel):
     # TASK-011: LLMPlanner sessions have a title and a focus
     title: str | None = None
     focus: str | None = None
+    # TASK-021: `mobility` = a rest-day mobility session (M1 / M2) with its chosen length
+    kind: Literal["training", "mobility"] = "training"
+    length_min: int | None = None
 
 
 class PlanRead(BaseModel):
@@ -190,6 +194,7 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
             logs[ps_id] = (log_id, log_status)
     sessions = []
     for s, items in rows:
+        mobility_day = store.is_mobility_session(s)
         read_items = []
         for row in items:
             item = store.row_item(row)
@@ -230,21 +235,33 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
                 weekday=s.weekday,
                 template=s.template,
                 estimated_min=s.estimated_min,
-                fixed_blocks=blocks,
+                # TASK-021: a mobility part replaces the cool-down; a rest-day session has none
+                fixed_blocks=(
+                    []
+                    if mobility_day
+                    else [
+                        b
+                        for b in blocks
+                        if b.name != "cooldown" or not any(i.block == "mobility" for i in items)
+                    ]
+                ),
                 items=read_items,
                 removed=[RemovedSlot.model_validate(r) for r in s.removed],
                 log_id=logs.get(s.id, (None, None))[0],
                 log_status=logs.get(s.id, (None, None))[1],
                 title=s.title,
                 focus=s.focus,
+                kind="mobility" if mobility_day else "training",
+                length_min=s.length_min,
             )
         )
     today = await clock.today_for(session, plan.user_id)
-    completed = sum(1 for _, st in logs.values() if st == "completed")
+    training = {s.id for s, _ in rows if not store.is_mobility_session(s)}  # TASK-021
+    completed = sum(1 for k, (_, st) in logs.items() if st == "completed" and k in training)
     return PlanRead(
         id=plan.id,
         status=plan.status,
-        state=plan_status.state(plan.status, plan.week_start, today, len(rows), completed),
+        state=plan_status.state(plan.status, plan.week_start, today, len(training), completed),
         logs_changed=await _logs_changed(session, plan),
         week_start=plan.week_start,
         planner=plan.planner,
@@ -320,6 +337,8 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
         ) from None
     plan = await store.save_draft(session, user.id, draft, meta=meta)
     profile.goal_id = strategy.goal_id  # the Plan sheet's default goal is the last one
+    if body.mobility is not None:  # TASK-021: the sheet's mobility settings are the profile's
+        profile.mobility = body.mobility.model_dump(mode="json")
     await session.commit()
     return await _read(session, plan)
 
@@ -351,7 +370,8 @@ async def list_plans(
         ids = [p.id for p in plans]
         rows = await session.execute(
             select(PlanSessionRow.plan_id, PlanSessionRow.date).where(
-                PlanSessionRow.plan_id.in_(ids)
+                PlanSessionRow.plan_id.in_(ids),
+                PlanSessionRow.length_min.is_(None),  # TASK-021: training sessions only
             )
         )
         for pid, day in rows:
@@ -359,7 +379,11 @@ async def list_plans(
             last_day[pid] = max(day, last_day.get(pid, day))
         rows = await session.execute(
             select(SessionLog.plan_id, func.count(func.distinct(SessionLog.plan_session_id)))
-            .where(SessionLog.plan_id.in_(ids), SessionLog.status == "completed")
+            .where(
+                SessionLog.plan_id.in_(ids),
+                SessionLog.status == "completed",
+                SessionLog.kind == "training",  # TASK-021
+            )
             .group_by(SessionLog.plan_id)
         )
         done = dict(rows.all())
@@ -500,6 +524,17 @@ async def swap_item(
     if target is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="item not found")
     srow, irow = target
+    if irow.block == "mobility":  # TASK-021: a mobility item (same kind, same dose)
+        try:
+            await mobility_api.swap_mobility_item(session, plan, rows, srow, irow,
+                                                  body.exercise_id)  # fmt: skip
+        except mobility_api.SwapRefusedError as exc:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail={"code": exc.code, "message": exc.message, "violations": []},
+            ) from None
+        await session.commit()
+        return await _read(session, plan)
     draft = store.to_draft(plan, rows)
     try:
         updated = swap(draft, srow.order, irow.slot_id, body.exercise_id, get_rules(),
@@ -518,6 +553,8 @@ async def swap_item(
 async def _store_swap(session: AsyncSession, plan: Plan, rows, updated: PlanDraft) -> None:
     by_order: dict[int, PlanSession] = {s.order: s for s in updated.sessions}
     for srow, items in rows:
+        if store.is_mobility_session(srow):
+            continue  # TASK-021: a strength swap never changes the rest-day sessions
         new = by_order[srow.order]
         srow.estimated_min = new.estimated_min
         new_items = {i.slot_id: i for i in new.items}

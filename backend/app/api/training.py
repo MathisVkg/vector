@@ -80,6 +80,8 @@ class FinishBody(BaseModel):
     effort: int | None = Field(default=None, ge=1, le=10)
     note: str | None = Field(default=None, max_length=500)
     pain: list[str] = Field(default=[], max_length=30)
+    # TASK-021: the optional one-tap feeling after a mobility session
+    feeling: Literal["looser", "same", "tighter"] | None = None
 
 
 class SetRead(BaseModel):
@@ -111,6 +113,8 @@ class SessionRead(BaseModel):
     sets: list[SetRead]
     pain: list[str]  # pain-flagged exercise ids (only with consent)
     sets_prescribed: int
+    kind: Literal["training", "mobility"] = "training"  # TASK-021
+    feeling: str | None = None
 
 
 class SessionSummary(BaseModel):
@@ -126,6 +130,8 @@ class SessionSummary(BaseModel):
     effort: int | None
     sets_done: int
     sets_prescribed: int
+    kind: Literal["training", "mobility"] = "training"  # TASK-021
+    feeling: str | None = None
 
 
 class ExerciseSessionRead(BaseModel):
@@ -316,6 +322,8 @@ async def _session_read(session: AsyncSession, user: CurrentUser, log: SessionLo
         sets=[_set_read(s, prescribed.get(s.plan_item_id)) for s in sets],
         pain=sorted(pain),
         sets_prescribed=sum(prescribed.values()),
+        kind=log.kind or "training",  # type: ignore[arg-type]
+        feeling=log.feeling,
     )
 
 
@@ -353,6 +361,7 @@ async def start_session(body: StartBody, user: CurrentUser, session: Session) ->
         date=today,
         started_at=datetime.now(UTC),
         status="in_progress",
+        kind="mobility" if ps.length_min is not None else "training",  # TASK-021
     )
     session.add(log)
     await session.commit()
@@ -401,6 +410,8 @@ async def finish_session(
     log.finished_at = datetime.now(UTC)
     log.effort = body.effort
     log.note = (body.note or "").strip() or None
+    if body.feeling is not None and log.kind == "mobility":  # TASK-021
+        log.feeling = body.feeling
     await session.commit()
     return await _session_read(session, user, log)
 
@@ -621,6 +632,8 @@ async def history_sessions(
                 effort=log.effort,
                 sets_done=done.get(log.id, 0),
                 sets_prescribed=int(prescribed.get(log.plan_session_id) or 0),
+                kind=log.kind or "training",  # type: ignore[arg-type]
+                feeling=log.feeling,
             )
         )
     return out

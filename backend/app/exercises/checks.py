@@ -8,6 +8,13 @@ from app.exercises.models import LOAD_EQUIPMENT, Coverage, Exercise, PatternCove
 from app.rules import Issue, RuleSet
 from app.rules.models import Stability
 
+MOBILITY = "mobility"  # Curation 05 (TASK-021)
+# Curation 05: mobility needs no more than a mat / carpet, a chair or table (support) and the
+# pull-up bar; bodyweight only, every joint stress <= 1 (gentle, never loaded end range)
+MOBILITY_EQUIPMENT = frozenset({"mat", "support", "pull_up_bar"})
+MOBILITY_MAX_STRESS = 1
+MOBILITY_MAX_DIFFICULTY = 3
+
 
 def check_catalogue(
     vocab: Vocab,
@@ -72,6 +79,20 @@ def check_catalogue(
         named_muscles += [
             ("recovery.yaml climbing_day.grip_heavy", m) for m in grip.primary_muscles
         ]
+    # 0.6.0 (§19): mobility.yaml names areas and exercise ids
+    mob = rules.mobility
+    named_ids += [("mobility.yaml grip_items", i) for i in mob.grip_items]
+    named_ids += [("mobility.yaml hold_caps", i) for i in mob.hold_caps]
+    mob_areas = {
+        *mob.areas.all(),
+        *mob.session_part.first_areas,
+        *mob.session_part.favour,
+        *(a for t in mob.rest_day.templates.values() for a in t),
+    }
+    for area in sorted(mob_areas - set(vocab.mobility_areas)):
+        out.append(
+            Issue("vocab.yaml", "mobility_areas", f"area {area!r} (rules mobility.yaml) is missing")
+        )
     for where, ex_id in named_ids:
         if ex_id not in by_id_all:
             out.append(Issue("exercises", ex_id, f"exercise named in rules {where} is missing"))
@@ -180,6 +201,7 @@ def check_catalogue(
                     issue(field, f"{target!r} has another pattern ({other.pattern})")
                 if field == "harder" and other.difficulty < ex.difficulty:
                     issue(field, f"{target!r} is easier (difficulty {other.difficulty})")
+        _check_mobility(ex, vocab, issue)
         for sub in ex.substitutes:
             if sub == ex.id:
                 issue("substitutes", "lists itself")
@@ -202,6 +224,37 @@ def check_catalogue(
             path.append(current.harder)
             current = by_id[current.harder]
     return out
+
+
+def _check_mobility(ex: Exercise, vocab: Vocab, issue) -> None:
+    """Curation 05: a `mobility` exercise has its tags and stays gentle; other patterns have
+    no mobility tag."""
+    if ex.pattern != MOBILITY:
+        if ex.mobility is not None:
+            issue("mobility", "only exercises of the mobility pattern have mobility tags")
+        return
+    if ex.mobility is None:
+        issue("mobility", "a mobility exercise needs `mobility: {areas, kind}`")
+        return
+    for area in ex.mobility.areas:
+        if area not in vocab.mobility_areas:
+            issue("mobility.areas", f"unknown area {area!r}")
+    if ex.mobility.kind not in vocab.mobility_kinds:
+        issue("mobility.kind", f"unknown kind {ex.mobility.kind!r}")
+    want = "seconds" if ex.mobility.kind == "hold" else "reps"
+    if ex.measure != want:
+        issue("measure", f"a {ex.mobility.kind} item is measured in {want}")
+    if ex.load != "bodyweight":
+        issue("load", "mobility is bodyweight only")
+    extra = {i for g in ex.equipment for i in g} - MOBILITY_EQUIPMENT
+    if extra:
+        issue("equipment", f"mobility uses a mat, a chair / table or the bar only: {sorted(extra)}")
+    if any(v > MOBILITY_MAX_STRESS for v in ex.joint_stress.values()):
+        issue("joint_stress", f"mobility keeps every joint stress <= {MOBILITY_MAX_STRESS}")
+    if ex.difficulty > MOBILITY_MAX_DIFFICULTY:
+        issue("difficulty", f"mobility difficulty is at most {MOBILITY_MAX_DIFFICULTY}")
+    if not ex.cues:
+        issue("cues", "a mobility exercise needs at least one cue")
 
 
 def coverage(exercises: list[Exercise], rules: RuleSet) -> Coverage:

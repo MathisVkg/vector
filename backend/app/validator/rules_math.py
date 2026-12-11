@@ -249,8 +249,13 @@ def session_seconds(
     rules: RuleSet,
     max_session_min: int | None = None,
 ) -> int:
-    """The §4 estimate; `max_session_min` says whether the session is short (its warm-up)."""
-    return fixed_block_seconds(rules, max_session_min) + sum(
+    """The §4 estimate; `max_session_min` says whether the session is short (its warm-up).
+    0.6.0 (§19.2): a session with a mobility part has no cool-down (the part replaces it)."""
+    items = list(items)
+    fixed = fixed_blocks(rules, max_session_min)
+    if any(i.block == "mobility" for i in items):
+        fixed.pop("cooldown", None)
+    return sum(fixed.values()) + sum(
         item_seconds(i, catalogue.get(i.exercise_id), rules) for i in items
     )
 
@@ -267,7 +272,7 @@ def weekly_volume(sessions: Iterable[PlanSession], ctx: RuleContext) -> dict[str
     for session in sessions:
         for item in session.items:
             ex = ctx.exercise(item.exercise_id)
-            if ex is None or item.role == "finisher":
+            if ex is None or item.role in ("finisher", "mobility"):  # 0.6.0: mobility never counts
                 continue
             for m in ex.muscles.primary:
                 if m not in exempt:

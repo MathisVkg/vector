@@ -3,6 +3,7 @@
 	// health consent), a note. Unlogged sets ask for confirmation first.
 	import { m } from '../../paraglide/messages.js';
 	import type { Summary } from '../../training/logic.js';
+	import type { Feeling } from '../../api/types.js';
 	import Button from '../ui/Button.svelte';
 	import Chip from '../ui/Chip.svelte';
 	import Sheet from '../ui/Sheet.svelte';
@@ -12,14 +13,24 @@
 		summary,
 		consent,
 		busy = false,
+		mobility = false,
 		onfinish
 	}: {
 		open?: boolean;
 		summary: Summary;
 		consent: boolean;
 		busy?: boolean;
-		onfinish: (body: { effort: number | null; note: string | null; pain: string[] }) => void;
+		/** TASK-021: a rest-day mobility session: an optional Looser / Same / Tighter, no effort */
+		mobility?: boolean;
+		onfinish: (body: {
+			effort: number | null;
+			note: string | null;
+			pain: string[];
+			feeling?: Feeling | null;
+		}) => void;
 	} = $props();
+
+	let feeling = $state<Feeling | null>(null);
 
 	let effort = $state<number | null>(null);
 	let note = $state('');
@@ -39,6 +50,10 @@
 			confirming = true;
 			return;
 		}
+		if (mobility) {
+			onfinish({ effort: null, note: note.trim() || null, pain: [], feeling });
+			return;
+		}
 		onfinish({ effort, note: note.trim() || null, pain: consent ? pain : [] });
 	}
 </script>
@@ -53,37 +68,63 @@
 			<div><b>{summary.minutes}</b><span>min</span><small>{m.finish_time()}</small></div>
 		</div>
 
-		<fieldset>
-			<legend>{m.finish_effort()}</legend>
-			<div class="effort" role="group" aria-label={m.finish_effort()}>
-				{#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
-					<Chip selected={effort === n} onclick={() => (effort = effort === n ? null : n)}>
-						{n}
-					</Chip>
-				{/each}
-			</div>
-			<small class="muted">{m.finish_effort_help()}</small>
-		</fieldset>
+		{#if mobility}
+			<fieldset>
+				<legend>{m.mobility_feeling_title()}</legend>
+				<div class="effort" role="group" aria-label={m.mobility_feeling_title()}>
+					{#each ['looser', 'same', 'tighter'] as const as f (f)}
+						<Chip
+							shape="pill"
+							selected={feeling === f}
+							onclick={() => (feeling = feeling === f ? null : f)}
+						>
+							{f === 'looser'
+								? m.mobility_feeling_looser()
+								: f === 'same'
+									? m.mobility_feeling_same()
+									: m.mobility_feeling_tighter()}
+						</Chip>
+					{/each}
+				</div>
+				<small class="muted">{m.mobility_feeling_help()}</small>
+			</fieldset>
+		{:else}
+			<fieldset>
+				<legend>{m.finish_effort()}</legend>
+				<div class="effort" role="group" aria-label={m.finish_effort()}>
+					{#each Array.from({ length: 10 }, (_, i) => i + 1) as n (n)}
+						<Chip selected={effort === n} onclick={() => (effort = effort === n ? null : n)}>
+							{n}
+						</Chip>
+					{/each}
+				</div>
+				<small class="muted">{m.finish_effort_help()}</small>
+			</fieldset>
 
-		<fieldset>
-			<legend>{m.finish_pain()}</legend>
-			{#if consent}
-				{#if summary.exercises.length}
-					<div class="pain" role="group" aria-label={m.finish_pain()}>
-						{#each summary.exercises as ex (ex.id)}
-							<Chip shape="pill" selected={pain.includes(ex.id)} onclick={() => togglePain(ex.id)}>
-								{ex.name}
-							</Chip>
-						{/each}
-					</div>
-					<small class="muted">{m.finish_pain_help()}</small>
+			<fieldset>
+				<legend>{m.finish_pain()}</legend>
+				{#if consent}
+					{#if summary.exercises.length}
+						<div class="pain" role="group" aria-label={m.finish_pain()}>
+							{#each summary.exercises as ex (ex.id)}
+								<Chip
+									shape="pill"
+									selected={pain.includes(ex.id)}
+									onclick={() => togglePain(ex.id)}
+								>
+									{ex.name}
+								</Chip>
+							{/each}
+						</div>
+						<small class="muted">{m.finish_pain_help()}</small>
+					{:else}
+						<small class="muted">{m.finish_no_sets()}</small>
+					{/if}
 				{:else}
-					<small class="muted">{m.finish_no_sets()}</small>
+					<small class="muted">{m.finish_pain_consent()}</small>
 				{/if}
-			{:else}
-				<small class="muted">{m.finish_pain_consent()}</small>
-			{/if}
-		</fieldset>
+			</fieldset>
+		{/if}
 
 		<label class="note">
 			<span>{m.finish_note()}</span>

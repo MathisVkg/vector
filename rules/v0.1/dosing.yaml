@@ -4,7 +4,7 @@
 # A value is a single number or a [min, max] pair. RIR = reps in reserve.
 # Levels: beginner | intermediate, or `all` for both.
 
-version: 0.5.2
+version: 0.6.0
 units: { rest: seconds, duration: seconds }
 
 # §5.1 – general_fitness
@@ -27,6 +27,10 @@ general_fitness:
   forearm:           # 0.5.1: the weekly wrist / forearm item (racket sports): light, short rest
     # 0.5.2: 12-15 reps (was 12-20): with shoulder care kept at 2 x 45 the session fits
     all: { sets: 2, reps: [12, 15], rir: 2, rest: 30, note: light }
+  mobility:          # 0.6.0 (§19): holds in seconds per side, dynamic items in reps per side;
+    # no RIR; rest = transitions only. Holds 30-45 s (beginner 20-30 s), 1-2 rounds.
+    beginner:     { sets: [1, 2], reps: [6, 10], seconds: [20, 30], rest: [0, 15], note: "mild stretch, never pain" }
+    intermediate: { sets: [1, 2], reps: [6, 10], seconds: [30, 45], rest: [0, 15], note: "mild stretch, never pain" }
 
 # §5.2 – climbing_complement
 # The spec lists differences only, for intermediate. Beginners use the §5.1 beginner main
@@ -56,6 +60,10 @@ climbing_complement:
     all: { sets: 2, reps: [4, 6], rir: 3, rest: 60, note: "low volume, full recovery" }
   forearm:           # same as §5.1
     all: { sets: 2, reps: [12, 15], rir: 2, rest: 30, note: light }
+  mobility:          # same as §5.1 (0.6.0, §19): holds in seconds per side, dynamic items in reps per side;
+    # no RIR; rest = transitions only. Holds 30-45 s (beginner 20-30 s), 1-2 rounds.
+    beginner:     { sets: [1, 2], reps: [6, 10], seconds: [20, 30], rest: [0, 15], note: "mild stretch, never pain" }
+    intermediate: { sets: [1, 2], reps: [6, 10], seconds: [30, 45], rest: [0, 15], note: "mild stretch, never pain" }
 
 # 0.5.0 (TASK-019, §5.3) – dosing variants. A goal (goals.yaml `dosing_variant`) or a preset
 # (emphasis.yaml `dosing_variant`) uses them: a variant's profile replaces the mode's profile of

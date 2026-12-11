@@ -77,6 +77,8 @@ class PlanSessionRow(Base):
     removed: Mapped[list[Any]] = mapped_column(JsonType)  # slots without an item, and why
     title: Mapped[str | None] = mapped_column(String(40), default=None)  # LLMPlanner sessions
     focus: Mapped[str | None] = mapped_column(String(80), default=None)
+    # 0.6.0 (TASK-021): a rest-day mobility session's chosen length (10 / 15 min)
+    length_min: Mapped[int | None] = mapped_column(Integer, default=None)
 
 
 class PlanItemRow(Base):

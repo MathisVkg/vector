@@ -15,6 +15,7 @@
 	import { ApiError, api, clearCaches } from '#lib/api/client.js';
 	import type { Limitation, Profile, Severity } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import MobilityCard from '#lib/components/MobilityCard.svelte';
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
@@ -317,6 +318,8 @@
 				</form>
 			{/if}
 		</Card>
+
+		{#if data.mobility}<MobilityCard initial={data.mobility} />{/if}
 
 		<Card>
 			<h2>{m.data_title()}</h2>

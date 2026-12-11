@@ -9,6 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { ChevronDown, Sparkles, X } from '@lucide/svelte';
 	import { onMount, untrack } from 'svelte';
+	import MobilityFields from '../MobilityFields.svelte';
 	import { ApiError, api } from '../../api/client.js';
 	import type { BlockRead, GoalsRead, JobRead, Profile, RulesContent } from '../../api/types.js';
 	import { label, message } from '../../i18n.js';
@@ -31,6 +32,7 @@
 		goalById,
 		groupedGoals,
 		markEdited,
+		mobilityFields,
 		requestOf,
 		toggle,
 		type SheetField,
@@ -86,7 +88,8 @@
 			extraFocus: null,
 			prefer: [],
 			avoid: [],
-			testSkip: false
+			testSkip: false,
+			...mobilityFields(profile?.mobility) // TASK-021
 		};
 		if (mode === 'change' && block) {
 			return formFromBlock(block.options, block.goal_id ?? goals.default_goal, base);
@@ -460,9 +463,27 @@
 			</fieldset>
 		{/if}
 
-		<details class="advanced" ontoggle={loadExercises}>
+		<details
+			class="advanced"
+			ontoggle={loadExercises}
+			open={form.mobilityOn && !!quote('mobilityOn')}
+		>
 			<summary><ChevronDown aria-hidden="true" />{m.sheet_advanced()}</summary>
 			<div class="advanced-body">
+				<!-- TASK-021: mobility (the profile's settings; planning saves them there too) -->
+				<MobilityFields
+					bind:on={form.mobilityOn}
+					bind:areas={form.mobilityAreas}
+					bind:inSessions={form.mobilityInSessions}
+					bind:restDays={form.mobilityRestDays}
+					bind:restMin={form.mobilityRestMin}
+					trainingDays={form.days}
+					onedit={(f: 'mobilityOn' | 'mobilityAreas' | 'other') => {
+						if (f !== 'other') edit(f);
+					}}
+					{chip}
+				/>
+				{#if mode === 'change'}<small class="muted">{m.mobility_from_next_week()}</small>{/if}
 				{#if mode === 'plan'}
 					<fieldset>
 						<legend>{m.plan_days_since()}</legend>

@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 FEATURE = "goal_suggest"
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+MobilityArea = Literal["hamstrings", "lower_back", "hips", "thoracic_shoulders"]
 FIELDS = ("other_sport_days", "sessions_per_week", "max_session_min", "training_days",
           "extra_focus")  # fmt: skip
 MAX_FIELDS_PER_QUOTE = 2
@@ -143,6 +144,11 @@ def answer_model(goal_ids: tuple[str, ...], presets: tuple[str, ...]) -> type[Ba
         training_days_quote=quote,
         extra_focus=(Literal[presets] | None, None),  # type: ignore[valid-type]
         extra_focus_quote=quote,
+        # TASK-021 (goal_suggest/4): mobility, only for flexibility / stiffness words
+        mobility=(bool, Field(default=False)),
+        mobility_quote=quote,
+        mobility_areas=(list[MobilityArea], Field(default=[], json_schema_extra={"maxItems": 4})),
+        mobility_areas_quote=quote,
     )
 
 
@@ -302,7 +308,85 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
             continue
         uses[key] = uses.get(key, 0) + 1
         out.fields[name] = SuggestedField(value=value, quote=quote)
+    _check_mobility(a, text, out)
     return out
+
+
+# --- TASK-021: mobility (spec §19.6) -----------------------------------------------------------
+# Only words about flexibility or stiffness turn mobility on. Pain, injury or a diagnosis never
+# does: "back pain" alone suggests nothing and nothing about it is kept (no health inference).
+MOBILITY_WORDS = (
+    "flexib", "flexy", "stiff", "tight", "mobility", "mobile", "posture", "supple", "stretch",
+    "limber", "touch my toes", "touch the floor", "touch my feet", "hunch", "slouch",
+    "loosen", "range of motion",
+)  # fmt: skip
+HEALTH_WORDS = (
+    "pain", "ache", "aching", "hurt", "injur", "sciatica", "hernia", "disc", "scoliosis",
+    "arthritis", "physio", "doctor", "surgery", "operation", "diagnos", "sore", "strain",
+    "sprain",
+)  # fmt: skip
+AREA_WORDS: dict[str, tuple[str, ...]] = {
+    "hamstrings": ("hamstring", "toes", "toe touch", "back of my legs", "back of the legs",
+                   "touch the floor", "touch my feet"),
+    "lower_back": ("lower back", "low back", "back"),
+    "hips": ("hip", "groin", "squat"),
+    "thoracic_shoulders": ("shoulder", "upper back", "posture", "hunch", "slouch", "chest",
+                           "neck", "desk"),
+}  # fmt: skip
+
+
+def mobility_named(quote: str) -> bool:
+    q = normalize(quote)
+    return any(w in q for w in MOBILITY_WORDS)
+
+
+def health_only(quote: str) -> bool:
+    """A quote about pain / injury without a flexibility or stiffness word."""
+    q = normalize(quote)
+    return any(w in q for w in HEALTH_WORDS) and not mobility_named(quote)
+
+
+def areas_in(quote: str) -> set[str]:
+    q = normalize(quote)
+    return {a for a, words in AREA_WORDS.items() if any(w in q for w in words)}
+
+
+def _check_mobility(a: dict[str, Any], text: str, out: SuggestResult) -> None:
+    on, quote = bool(a.get("mobility")), (a.get("mobility_quote") or "").strip()
+    areas, a_quote = list(a.get("mobility_areas") or []), (a.get("mobility_areas_quote") or "")
+    a_quote = a_quote.strip()
+    if not on:
+        if areas:
+            out.dropped.append(Dropped(field="mobility_areas", reason="mobility_off"))
+        return
+    reason = None
+    if not quote:
+        reason = "no_quote"
+    elif not quote_ok(quote, text):
+        reason = "quote_not_in_text"
+    elif health_only(quote) or not mobility_named(quote):
+        reason = "not_mobility"  # "back pain" alone turns nothing on (and isn't kept)
+    if reason is not None:
+        # a dropped health quote is not echoed back: the field name and reason only
+        out.dropped.append(Dropped(field="mobility", reason=reason))
+        if areas:
+            out.dropped.append(Dropped(field="mobility_areas", reason="mobility_off"))
+        return
+    out.fields["mobility"] = SuggestedField(value=True, quote=quote)
+    if not areas:
+        return
+    if not a_quote:
+        a_quote = quote
+    if not quote_ok(a_quote, text) or health_only(a_quote):
+        out.dropped.append(Dropped(field="mobility_areas", reason="quote_not_in_text"
+                                   if not quote_ok(a_quote, text) else "not_mobility"))  # fmt: skip
+        return
+    named = areas_in(a_quote) | areas_in(quote)
+    kept = [x for x in areas if x in named]
+    if not kept:
+        out.dropped.append(Dropped(field="mobility_areas", reason="value_not_in_quote"))
+        return
+    out.fields["mobility_areas"] = SuggestedField(value=kept, quote=a_quote)
 
 
 # --- the call ---------------------------------------------------------------------------------

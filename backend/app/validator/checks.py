@@ -21,6 +21,7 @@ from app.validator.rules_math import (
     allowed_reps,
     dose_for,
     exclusion,
+    item_seconds,
     measure_fits,
     rir_range,
     session_seconds,
@@ -568,9 +569,123 @@ CHECKS: tuple[Check, ...] = (
 )
 
 
+def strength_view(plan: PlanDraft) -> PlanDraft:
+    """0.6.0 (§19): the plan without its mobility (the strength checks' view). A slot the
+    mobility part made room for reads as a §4 time-budget trim."""
+    has = (
+        bool(plan.mobility_sessions)
+        or any(it.block == "mobility" for s in plan.sessions for it in s.items)
+        or any(r.reason == "mobility_room" for s in plan.sessions for r in s.removed)
+    )
+    if not has:
+        return plan
+    sessions = [
+        s.model_copy(
+            update={
+                "items": [it for it in s.items if it.block != "mobility"],
+                "removed": [
+                    r.model_copy(update={"reason": "time_budget_trim"})
+                    if r.reason == "mobility_room"
+                    else r
+                    for r in s.removed
+                ],
+            }
+        )
+        for s in plan.sessions
+    ]
+    return plan.model_copy(update={"sessions": sessions, "mobility_sessions": []})
+
+
+def check_mobility(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
+    """0.6.0 (§19): mobility items are gentle catalogue `mobility` exercises that pass the
+    §10.1 filters; a session's mobility part is the last block, 3–4 holds, 5–8 min, with a
+    hamstring or lower-back item; a rest-day session is on a non-training day, 5–7 items with
+    the dynamic openers first, within ±1 min of its length."""
+    out: list[Violation] = []
+    mob = ctx.rules.mobility
+    dose = dose_for(ctx, "mobility", "mobility")
+    training = {s.date for s in plan.sessions}
+
+    def item_checks(order: int, it) -> None:
+        ex = ctx.exercise(it.exercise_id)
+        if ex is None or ex.pattern != "mobility" or ex.mobility is None:
+            out.append(Violation("mobility", order, it.slot_id,
+                                 f"{it.exercise_id!r} is not a mobility exercise"))  # fmt: skip
+            return
+        if (it.role, it.pattern, it.slot_pattern, it.dosing_profile) != (
+            "mobility",
+            "mobility",
+            "mobility",
+            "mobility",
+        ):
+            out.append(Violation("mobility", order, it.slot_id, "not a mobility item"))
+        why = exclusion(ex, "mobility", ctx, dose)
+        if why is not None:
+            out.append(Violation("mobility", order, it.slot_id,
+                                 f"{ex.id} fails the §10.1 filter {why!r}"))  # fmt: skip
+        if it.sets not in dose.sets if dose else False:
+            out.append(Violation("mobility", order, it.slot_id, f"{it.sets} rounds"))
+
+    for s in plan.sessions:
+        part = [it for it in s.items if it.block == "mobility"]
+        if not part:
+            continue
+        for it in part:
+            item_checks(s.order, it)
+        others = [it.order for it in s.items if it.block != "mobility"]
+        if others and min(it.order for it in part) < max(others):
+            out.append(Violation("mobility", s.order, None, "the mobility part comes last"))
+        cfg = mob.session_part
+        if len(part) not in cfg.items:
+            out.append(Violation("mobility", s.order, None, f"{len(part)} mobility items"))
+        seconds = sum(item_seconds(it, ctx.exercise(it.exercise_id), ctx.rules) for it in part)
+        if seconds not in cfg.duration:
+            out.append(Violation("mobility", s.order, None,
+                                 f"mobility part {seconds / 60:.1f} min"))  # fmt: skip
+        kinds = {(ex.mobility.kind if (ex := ctx.exercise(it.exercise_id)) and ex.mobility
+                  else None) for it in part}  # fmt: skip
+        if kinds != {cfg.kind}:
+            out.append(Violation("mobility", s.order, None, "the mobility part is holds only"))
+        areas = {a for it in part if (ex := ctx.exercise(it.exercise_id)) and ex.mobility
+                 for a in ex.mobility.areas}  # fmt: skip
+        if not areas & set(cfg.first_areas):
+            out.append(Violation("mobility", s.order, None, "no hamstring or lower-back item"))
+    days: set = set()
+    rd = mob.rest_day
+    for s in plan.mobility_sessions:
+        if s.template not in rd.templates:
+            out.append(Violation("mobility", s.order, None, f"unknown template {s.template!r}"))
+        if s.date in training or s.date in days:
+            out.append(Violation("mobility", s.order, None, "a rest-day session on a busy day"))
+        days.add(s.date)
+        if len(s.items) not in rd.items:
+            out.append(Violation("mobility", s.order, None, f"{len(s.items)} items"))
+        kinds = [
+            ex.mobility.kind
+            for it in s.items
+            if (ex := ctx.exercise(it.exercise_id)) is not None and ex.mobility is not None
+        ]
+        openers = len(kinds) - len(kinds[next((i for i, k in enumerate(kinds) if k == "hold"),
+                                              len(kinds)):])  # fmt: skip
+        if openers not in rd.openers or "dynamic" in kinds[openers:]:
+            out.append(Violation("mobility", s.order, None, "1–2 dynamic openers, then holds"))
+        for it in s.items:
+            if it.block != "mobility":
+                out.append(Violation("mobility", s.order, it.slot_id, "not a mobility item"))
+            item_checks(s.order, it)
+        seconds = sum(item_seconds(it, ctx.exercise(it.exercise_id), ctx.rules) for it in s.items)
+        if s.length_min is not None and abs(seconds - s.length_min * 60) > rd.fit_tolerance_sec:
+            text = f"{seconds / 60:.1f} min for a {s.length_min}-min session"
+            out.append(Violation("mobility", s.order, None, text))
+    return out
+
+
 def validate_plan(plan: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> list[Violation]:
     ctx = context_for(plan, rules, catalogue)
+    strength = strength_view(plan)  # 0.6.0: mobility is checked on its own
     out: list[Violation] = []
     for check in CHECKS:
-        out += check(plan, ctx)
+        out += check(plan if check is check_session_time else strength, ctx)
+    if strength is not plan:
+        out += check_mobility(plan, ctx)
     return out

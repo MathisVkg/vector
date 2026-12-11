@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.exercises.models import Load
 from app.rules.models import Stability
 
-Block = Literal["main", "accessory", "finisher"]
+Block = Literal["main", "accessory", "finisher", "mobility"]  # 0.6.0: mobility (§19)
 Weekday = Literal["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 WEEKDAYS: tuple[Weekday, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
@@ -57,6 +57,9 @@ class Progression(Model):
     tempo_eccentric_s: int | None = None  # tempo rung: seconds down
     tempo_pause_s: int | None = None  # tempo rung: pause at the bottom
     stall_sessions: int = 0  # sessions in a row without progress (§8.4)
+    # 0.6.0 (§19.4): mobility items – weeks at the current hold / reps (a step every 2 weeks);
+    # left out of the JSON when None (strength items, older plans)
+    weeks_at: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class ItemTempo(Model):
@@ -111,6 +114,7 @@ class RemovedSlot(Model):
         "volume_limit",  # 0.4.0: the §6 cap dropped an accessory (no one-set extras)
         "item_cap",  # 0.3.1: over max_items_per_session (preset slots)
         "goal_rule_met",  # 0.4.1: a goal rule's backup slot; another item already meets it
+        "mobility_room",  # 0.6.0: left out so the mobility part fits the session (§19.2)
     ]
 
 
@@ -118,10 +122,12 @@ class PlanSession(Model):
     order: int
     date: date
     weekday: Weekday
-    template: str  # A / B
+    template: str  # A / B; 0.6.0: M1 / M2 for rest-day mobility sessions
     estimated_min: float
     items: list[PlanItem]
     removed: list[RemovedSlot] = []
+    # 0.6.0: a rest-day mobility session's chosen length (10 / 15 min); left out otherwise
+    length_min: int | None = Field(default=None, exclude_if=lambda v: v is None)
 
 
 class WeekModifier(Model):
@@ -206,3 +212,6 @@ class PlanDraft(Model):
     sessions: list[PlanSession]
     volume: dict[str, VolumeLine] = {}
     warnings: list[PlanWarning] = []
+    # 0.6.0 (§19.3): rest-day mobility sessions (not training sessions: no volume, spacing,
+    # break rule or deload); left out of the JSON when empty
+    mobility_sessions: list[PlanSession] = Field(default=[], exclude_if=lambda v: not v)

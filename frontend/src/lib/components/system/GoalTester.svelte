@@ -42,7 +42,8 @@
 			minutes: 60,
 			days: layoutDays(rules.templates.weekly_layouts, 3),
 			otherSportDays: [],
-			level: null
+			level: null,
+			mobility: false
 		}))
 	);
 	let job = $state<JobRead | null>(untrack(() => latestJob));
@@ -186,6 +187,10 @@
 						<option value={lv}>{label('level', lv)}</option>
 					{/each}
 				</select>
+			</label>
+			<label class="check">
+				<input type="checkbox" bind:checked={form.mobility} />
+				{m.goaltest_mobility()}
 			</label>
 		</div>
 

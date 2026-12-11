@@ -66,7 +66,16 @@ def _apply(row: ExerciseRow, ex: Exercise, digest: str, now: datetime) -> None:
 def _children(ex: Exercise) -> list:
     rows: list = [
         ExerciseTranslation(
-            exercise_id=ex.id, locale="en", name=ex.name, instructions=list(ex.instructions)
+            exercise_id=ex.id,
+            locale="en",
+            name=ex.name,
+            instructions=list(ex.instructions),
+            # Curation 05: cues and common mistakes (None when the exercise has none)
+            cues=(
+                {"cues": list(ex.cues), "mistakes": list(ex.mistakes)}
+                if ex.cues or ex.mistakes
+                else None
+            ),
         )
     ]
     rows += [

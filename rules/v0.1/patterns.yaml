@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §2
 # Examples are documentation only; the real exercises live in the exercise catalogue.
 
-version: 0.5.2
+version: 0.6.0
 
 # §2 – every exercise has exactly one primary pattern.
 # §2 [HARD] – every pattern needs at least one curated bodyweight, no-equipment exercise with joint
@@ -58,3 +58,9 @@ patterns:
   conditioning:
     description: Short intervals to raise the heart rate.
     examples: [burpees, jumping jacks, DB complexes]
+  mobility:
+    # 0.6.0 (curation-05, TASK-021): mobility add-on only (the mobility part at the end of a
+    # session and rest-day mobility sessions, mobility.yaml); never an A / B / C slot, never
+    # counted toward volume, the break rule or deloads (§19).
+    description: Gentle mobility work (dynamic reps or holds) for hamstrings, lower back, hips, upper back and shoulders.
+    examples: [cat-cow, lying hamstring stretch, 90/90 hip switches, open book]

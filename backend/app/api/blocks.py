@@ -19,6 +19,7 @@ from app import clock
 from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.planner.base import InvalidRequest
+from app.planner.mobility import MobilitySettings
 from app.plans import jobs
 from app.plans.schema import WEEKDAYS
 from app.plans.service import resolve_strategy
@@ -43,6 +44,8 @@ class GoalFields(BaseModel):
     extra_focus: str | None = Field(default=None, max_length=40)
     prefer: list[Id] = Field(default=[], max_length=10)
     avoid: list[Id] = Field(default=[], max_length=20)
+    # TASK-021: the mobility settings (the Plan sheet's Advanced section); None = the profile's
+    mobility: MobilitySettings | None = None
 
 
 class PlanOptions(GoalFields):
@@ -77,6 +80,7 @@ class GoalTestBody(BaseModel):
     days: list[str] | None = None
     other_sport_days: list[str] = Field(default=[], max_length=7)
     level: Literal["beginner", "intermediate", "advanced"] | None = None
+    mobility: bool = False  # TASK-021: the goal tester's mobility toggle (default settings)
 
 
 class JobRead(BaseModel):

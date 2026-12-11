@@ -16,7 +16,8 @@
 		item,
 		onswapped,
 		weekSessions = [],
-		sessionId = null
+		sessionId = null,
+		onskip
 	}: {
 		open?: boolean;
 		planId: number;
@@ -24,6 +25,8 @@
 		onswapped?: (plan: PlanRead) => void;
 		weekSessions?: PlanSessionRead[];
 		sessionId?: number | null;
+		/** TASK-021: mobility items only, while logging: skip it this session. */
+		onskip?: () => void;
 	} = $props();
 
 	// TASK-017: an exercise already in the week may be chosen; its option says where.
@@ -55,6 +58,16 @@
 </script>
 
 <Sheet bind:open title={m.swap_title({ name: item.name })}>
+	{#if onskip}
+		<Button
+			onclick={() => {
+				onskip?.();
+				open = false;
+			}}
+		>
+			{m.mobility_skip()}
+		</Button>
+	{/if}
 	<p class="muted small">{m.swap_help()}</p>
 	<!-- TASK-020 (0.5.2): the next block weeks reuse this slot's exercise -->
 	<p class="muted small">{m.swap_block_keeps()}</p>

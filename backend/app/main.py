@@ -18,6 +18,7 @@ from app.api import (
     health,
     llm,
     me,
+    mobility,
     plans,
     rules,
     setups,
@@ -186,6 +187,7 @@ def create_app() -> FastAPI:
     app.include_router(plans.router)  # its router requires login itself
     app.include_router(training.router)  # its router requires login itself
     app.include_router(blocks.router)  # its router requires login itself
+    app.include_router(mobility.router)  # TASK-021; its router requires login itself
     app.include_router(llm.router, dependencies=logged_in)
     app.include_router(admin.router)  # admin only
     return app

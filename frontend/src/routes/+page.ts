@@ -13,17 +13,19 @@ export const load: PageLoad = async ({ fetch, depends, parent }) => {
 	monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
 	const sunday = new Date(monday);
 	sunday.setDate(monday.getDate() + 6);
-	const [current, session, summary, activities, { me }, jobs, drafts, rests] = await Promise.all([
-		attempt(api.currentPlan(fetch)),
-		api.currentSession(fetch).catch(() => null as SessionRead | null),
-		attempt(api.historySummary(fetch)),
-		attempt(api.activities({ from: localIsoDate(monday), to: localIsoDate(sunday) }, fetch)),
-		parent(),
-		attempt(api.jobs(1, fetch)),
-		// TASK-016: no active plan but a draft of this week → "Your week is ready · Activate"
-		attempt(api.plans({ status: 'draft', week: localIsoDate(monday) }, fetch)),
-		attempt(api.rests(fetch)) // TASK-017: the rest chosen per exercise
-	]);
+	const [current, session, summary, activities, { me }, jobs, drafts, rests, mobility] =
+		await Promise.all([
+			attempt(api.currentPlan(fetch)),
+			api.currentSession(fetch).catch(() => null as SessionRead | null),
+			attempt(api.historySummary(fetch)),
+			attempt(api.activities({ from: localIsoDate(monday), to: localIsoDate(sunday) }, fetch)),
+			parent(),
+			attempt(api.jobs(1, fetch)),
+			// TASK-016: no active plan but a draft of this week → "Your week is ready · Activate"
+			attempt(api.plans({ status: 'draft', week: localIsoDate(monday) }, fetch)),
+			attempt(api.rests(fetch)), // TASK-017: the rest chosen per exercise
+			attempt(api.mobility(fetch)) // TASK-021: the checks reminder
+		]);
 	return {
 		current,
 		session,
@@ -32,6 +34,7 @@ export const load: PageLoad = async ({ fetch, depends, parent }) => {
 		consent: Boolean(me?.profile.health_consent_at),
 		rests: rests.ok ? rests.data : {},
 		restMode: me?.profile.rest_mode ?? 'planned',
+		mobility: mobility.ok ? mobility.data : null,
 		readyWeek: drafts.ok
 			? ([...drafts.data].sort(
 					(a, b) => Number(b.block_id != null) - Number(a.block_id != null) || b.id - a.id

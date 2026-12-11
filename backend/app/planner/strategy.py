@@ -26,6 +26,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
 from app.planner.base import InvalidRequest, check_days, default_days
+from app.planner.mobility import MobilitySettings
 from app.plans.schema import WEEKDAYS, Weekday
 from app.rules.models import Goal, GoalMode, RuleSet
 from app.validator.emphasis import active_presets, dropped_presets
@@ -155,6 +156,9 @@ class PlanStrategy(BaseModel):
     # 0.5.1: the days are spaced as this many sessions (a started week, TASK-016; or 1 rest
     # day between gym sessions to keep off the day before the key sport day); None: normal
     spacing_sessions: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    # 0.6.0 (§19): the mobility add-on when it is on; left out of the JSON when off (None), so
+    # plans without mobility are the 0.5.2 plans
+    mobility: MobilitySettings | None = Field(default=None, exclude_if=lambda v: v is None)
     summary: str = ""
     notes: Annotated[list[Note], BeforeValidator(_old_notes)] = []
     fallback: bool = False
@@ -192,6 +196,7 @@ class FormValues:
     prefer: tuple[str, ...] = ()
     avoid: tuple[str, ...] = ()
     spacing_sessions: int | None = None  # TASK-016: a started week (see `check_days`)
+    mobility: MobilitySettings | None = None  # 0.6.0: the mobility settings (None: off)
 
     def value(self, name: str) -> Any:
         return {
@@ -201,6 +206,11 @@ class FormValues:
             "days": list(self.days),
             "finisher": profile_to_choice(self.finisher),
         }[name]
+
+
+def mobility_on(m: MobilitySettings | None) -> MobilitySettings | None:
+    """0.6.0: the strategy keeps the mobility settings only when mobility is on."""
+    return m if m is not None and m.enabled else None
 
 
 def profile_to_choice(profile_finisher: str) -> FinisherChoice:
@@ -218,6 +228,7 @@ def default_strategy(form: FormValues, notes: list[Note] | None = None) -> PlanS
         external_activity=ExternalActivity(type="climbing" if climbing else "none"),
         finisher=profile_to_choice(form.finisher),
         notes=list(notes or []),
+        mobility=mobility_on(form.mobility),
     )
 
 
@@ -307,6 +318,7 @@ def strategy_for_goal(form: FormValues, checks: Checks) -> PlanStrategy:
         if goal.ramp
         else [],  # fmt: skip
         notes=notes,
+        mobility=mobility_on(form.mobility),
     )
     s = clamp(strategy, form, checks)
     s.goal_rules = goal_rules_for(rules, goal, s.sessions_per_week, s.max_session_min, checks.level)
