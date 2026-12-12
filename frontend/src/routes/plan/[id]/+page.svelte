@@ -101,6 +101,7 @@
 		{/snippet}
 	</PlanHeader>
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
+	{#if activation.notice}<p class="muted small" role="status">{activation.notice}</p>{/if}
 	{#if plan.planner_meta && plan.planner_meta.planner !== 'rule'}
 		{@const r = report(plan.planner_meta)}
 		<aside class="assistant">

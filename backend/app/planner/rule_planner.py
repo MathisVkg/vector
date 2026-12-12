@@ -12,7 +12,7 @@ from datetime import timedelta
 
 from app.exercises.models import Exercise
 from app.planner import progression, scoring
-from app.planner.base import PlanContext, PlanRejected, check_days
+from app.planner.base import PlanContext, PlanRejected, check_days, split_order
 from app.plans.schema import (
     WEEKDAYS,
     Candidate,
@@ -296,6 +296,9 @@ class _Run:
         layout = self.rules.templates.weekly_layouts[req.sessions_per_week]
         layout_week = self._layout_week(len(layout.weeks))
         order = list(layout.weeks[layout_week])
+        asked = self.rules.templates.weekly_layouts.get(req.spacing_sessions or 0)
+        if asked is not None and asked.split_rest_days_between is not None:
+            order = list(split_order(asked, len(days)))  # 0.7.0: a started split week
         templates = self.rules.templates.resolved(self.mode, short=self.short)
         order = self._climbing_days(order, days, templates)
         if self.strategy is not None:
@@ -460,9 +463,15 @@ class _Run:
             near = any(abs((c - when).days) <= rule.days_around for c in climbing)
             if near and avoided(name):
                 # 0.3.0: an alternative not yet in the week (A / B / C), else the first one
-                options = [
-                    a for a in (alt, *rule.other_alternatives) if a in templates and not avoided(a)
-                ]
+                region = self.rules.templates.region_of(name)
+                if region is None:
+                    options = [a for a in (alt, *rule.other_alternatives)
+                               if a in templates and not avoided(a)]  # fmt: skip
+                else:  # 0.7.0 (§3.5): another session of the same region (Upper 2 → Upper 1)
+                    options = [a for a in order if a in templates and not avoided(a)
+                               and self.rules.templates.region_of(a) == region]  # fmt: skip
+                    if not options:
+                        continue
                 alt = next((a for a in options if a not in out), alt)
                 out[i] = alt
                 self.warnings.append(
@@ -1475,6 +1484,8 @@ class _Run:
             ex = self.ctx.catalogue.get(eid)
             if ex is None or ex.id in here or ex.measure != "seconds":
                 continue
+            if not self.rules.templates.allows(template, ex.pattern):
+                continue  # 0.7.0 (§3.5): a hang in an upper session, a wall sit in a lower one
             if exclusion(ex, ex.pattern, self.rctx, None) is not None or ex.id in self.avoid:
                 continue
             if (

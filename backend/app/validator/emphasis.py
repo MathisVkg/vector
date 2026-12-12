@@ -86,6 +86,24 @@ def dropped_presets(rules: RuleSet, names: Iterable[str]) -> list[str]:
     return [n for n in names if n not in kept]
 
 
+def rule_patterns(q) -> set[str]:
+    """0.7.0 (§3.5): the patterns a per-session rule is about (its match, the slots it may
+    restrict, what it adds). Empty: no pattern (it applies to every session)."""
+    out = {p.value for p in q.match.patterns} | {p.value for p in q.restrict_patterns}
+    if getattr(q, "add", None) is not None:
+        out |= {p.value for p in q.add.patterns}
+    return out
+
+
+def takes(rules: RuleSet, template: str | None, patterns: Iterable[str]) -> bool:
+    """0.7.0 (§3.5): whether a session of `template` takes a rule about `patterns`: a full-body
+    session always, a split session when its region has one of them."""
+    patterns = set(patterns)
+    if template is None or not patterns:
+        return True
+    return any(rules.templates.allows(template, p) for p in patterns)
+
+
 def accessory_dosing(pattern: str) -> str:
     if pattern.startswith("core"):
         return "core"
@@ -174,6 +192,8 @@ def strategy_layout(
         (the session with the most time left; ties: the later one). 0.5.0: `among` limits the
         templates (spread adds, sport days)."""
         pool = list(among) if among else names
+        fit = [n for n in pool if takes(rules, n, {p.value for p in add.patterns})]
+        pool = fit or pool  # 0.7.0 (§3.5): a session of the add's region
         if add.take_set_from is not None:  # 0.5.2: a session with the item that gives a set
             t = add.take_set_from
             pats = {x.value for x in t.patterns}
@@ -198,12 +218,13 @@ def strategy_layout(
         # main_sessions: swaps and promotions
         for m in preset.main_sessions:
             pattern = m.pattern.value
-            need = len(order) if m.min == "all" else min(m.min, len(order))
+            fit = [o for o in order if rules.templates.allows(o, pattern)]  # 0.7.0: its region
+            need = len(fit) if m.min == "all" else min(m.min, len(fit))
             have = sum(occurrences[n] for n in names if has_main(n, pattern))
             for n in names:
                 if have >= need:
                     break
-                if has_main(n, pattern):
+                if has_main(n, pattern) or not rules.templates.allows(n, pattern):
                     continue
                 if (
                     n in blocked_names
@@ -246,6 +267,8 @@ def strategy_layout(
             patterns = {p.value for p in q.match.patterns}
             pick_level = bool(q.match.ids or q.match.muscles or q.match.unilateral is not None)
             for si, n in enumerate(names):
+                if not takes(rules, n, rule_patterns(q)):
+                    continue  # 0.7.0 (§3.5): a lower session has no shoulder rule (and back)
                 # 0.5.1: `rotate` – this session's own match (arms: biceps, side delts, triceps)
                 here = q.rotate[si % len(q.rotate)] if q.rotate else q.match
                 if not pick_level:
@@ -270,7 +293,7 @@ def strategy_layout(
                             pat = (
                                 q.add.patterns[si % len(q.add.patterns)].value
                                 if q.add.alternate
-                                else _add_pattern(q.add.patterns, slots[n])
+                                else _add_pattern(q.add.patterns, slots[n], rules, n)
                             )
                             add_slot(n, pat, q.add.role, q.add.dosing, key,
                                      keep=preset.internal, soft=q.optional)  # fmt: skip
@@ -307,7 +330,7 @@ def strategy_layout(
                     pat = (
                         q.add.patterns[si % len(q.add.patterns)].value
                         if q.add.alternate  # 0.5.0: lateral_power, a lunge / squat in turn
-                        else _add_pattern(q.add.patterns, slots[n])
+                        else _add_pattern(q.add.patterns, slots[n], rules, n)
                     )
                     s = add_slot(n, pat, q.add.role, q.add.dosing, key,
                                  keep=preset.internal, soft=q.optional)  # fmt: skip
@@ -327,7 +350,7 @@ def strategy_layout(
                 if count < q.min and "add" in q.fix and q.add is not None:
                     n = add_target(q.add)
                     for _ in range(q.min - count):
-                        add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                        add_slot(n, _add_pattern(q.add.patterns, slots[n], rules, n), q.add.role,
                                  q.add.dosing, key, keep=preset.internal)  # fmt: skip
                 continue
             found = 0
@@ -338,6 +361,8 @@ def strategy_layout(
                         if found >= q.min:
                             break
                         where = {p.value for p in q.restrict_patterns} or patterns or LOWER_BODY
+                        if not takes(rules, n, where):
+                            continue  # 0.7.0 (§3.5)
                         free = [
                             i for i in pattern_slots(n, where, q.role)
                             if not restricted(slots[n][i].id)
@@ -364,7 +389,7 @@ def strategy_layout(
                         break
                     n = add_target(q.add, free)
                     done.append(n)
-                    s = add_slot(n, _add_pattern(q.add.patterns, slots[n]), q.add.role,
+                    s = add_slot(n, _add_pattern(q.add.patterns, slots[n], rules, n), q.add.role,
                                  q.add.dosing, key, keep=preset.internal,
                                  soft=q.optional)  # fmt: skip
                     lay.restrict.setdefault(s.id, []).append((key, q.match))
@@ -377,6 +402,8 @@ def strategy_layout(
         if p not in {x.value for x in Pattern} or p == "conditioning":
             continue
         for n in names:
+            if not rules.templates.allows(n, p):
+                continue  # 0.7.0 (§3.5): the goal's upper pattern in the upper sessions
             if not any(s.pattern.value == p for s in slots[n]):
                 add_slot(n, p, "accessory", accessory_dosing(p), f"goal.every_session.{p}")
     # required patterns: an item of each somewhere in the week
@@ -385,7 +412,8 @@ def strategy_layout(
             continue
         if any(s.pattern.value == p for n in names for s in slots[n]):
             continue
-        add_slot(names[-1], p, "accessory", accessory_dosing(p), f"required.{p}")
+        where = [n for n in names if rules.templates.allows(n, p)] or names  # 0.7.0
+        add_slot(where[-1], p, "accessory", accessory_dosing(p), f"required.{p}")
     _light_pass(rules, order, light, heavy, slots, lay, add_slot, required)
     lay.templates = {n: tuple(s) for n, s in slots.items()}
     return lay
@@ -405,6 +433,12 @@ def _light_pass(
     heavy_name = order[heavy] if heavy is not None and 0 <= heavy < len(order) else None
     if heavy_name in light_names:
         heavy_name = None
+    lower_all = [p.value for p in rule.lower_patterns]
+    if heavy_name is not None and not all(rules.templates.allows(heavy_name, p) for p in lower_all):
+        # 0.7.0 (§3.5): the legs move to a lower session, never to an upper one
+        lowers = [n for n in dict.fromkeys(order) if n not in light_names
+                  and all(rules.templates.allows(n, p) for p in lower_all)]  # fmt: skip
+        heavy_name = lowers[-1] if lowers else None
     lay.light |= light_names
     lower = {p.value for p in rule.lower_patterns}
     rank = {Role.main: 0, Role.secondary: 1, Role.accessory: 2}
@@ -483,7 +517,12 @@ def light_sessions(
     return light, heavy
 
 
-def _add_pattern(patterns: Sequence[Pattern], slots: list[Slot]) -> str:
+def _add_pattern(
+    patterns: Sequence[Pattern], slots: list[Slot], rules: RuleSet | None = None, name: str = ""
+) -> str:
+    """The first pattern the session lacks; 0.7.0: of the session's region."""
+    if rules is not None:
+        patterns = [p for p in patterns if rules.templates.allows(name, p.value)] or patterns
     have = {s.pattern for s in slots}
     for p in patterns:
         if p not in have:
@@ -575,10 +614,12 @@ def unmet(
     skipped = skipped_balances(rules, rctx.goal_mode, emphasis)
     for pname, preset in active_presets(rules, emphasis):
         for m in preset.main_sessions:
-            need = len(sessions) if m.min == "all" else min(m.min, len(sessions))
+            fit = [s for s in sessions
+                   if takes(rules, getattr(s, "template", None), {m.pattern.value})]  # fmt: skip
+            need = len(fit) if m.min == "all" else min(m.min, len(fit))
             have = sum(
                 1
-                for s in sessions
+                for s in fit
                 if any(it.role == "main" and it.pattern == m.pattern.value for it in s.items)
             )
             if have < need:
@@ -590,6 +631,8 @@ def unmet(
             prev: set[str] | None = None
             legs = _lower_match(q.match, rules, catalogue)
             for s in sessions:
+                if not takes(rules, getattr(s, "template", None), rule_patterns(q)):
+                    continue  # 0.7.0 (§3.5)
                 if legs and _is_light(s, rules):
                     continue  # 0.5.1: the day before the key sport day keeps its legs light
                 hits = [

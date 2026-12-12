@@ -4,7 +4,7 @@
 # A value is a single number or a [min, max] pair. RIR = reps in reserve.
 # Levels: beginner | intermediate, or `all` for both.
 
-version: 0.6.1
+version: 0.7.0
 units: { rest: seconds, duration: seconds }
 
 # §5.1 – general_fitness

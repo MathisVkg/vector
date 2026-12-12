@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.6.1
+version: 0.7.0
 
 codes:
   - code: fits_equipment

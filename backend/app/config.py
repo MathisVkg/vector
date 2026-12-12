@@ -15,7 +15,7 @@ def _default_dir(name: str) -> Path:
     return next((c for c in candidates if c.is_dir()), candidates[-1])
 
 
-DEFAULT_RULES_VERSION = "0.6.1"
+DEFAULT_RULES_VERSION = "0.7.0"
 
 # RFC 1918, loopback, IPv6 unique-local and link-local (TASK-020: trusted proxies, the LAN).
 PRIVATE_RANGES = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,127.0.0.0/8,::1/128,fc00::/7,fe80::/10"

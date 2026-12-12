@@ -11,6 +11,7 @@ import type {
 	MobilityCheckCreate,
 	MobilityOnlyPreview,
 	MobilityOnlyRequest,
+	PlanEstimate,
 	MobilityRead,
 	MobilitySettings,
 	Health,
@@ -314,6 +315,8 @@ export const api = {
 	addMobilityCheck: (body: MobilityCheckCreate) =>
 		request<MobilityCheck>('POST', '/me/mobility/checks', body),
 	deleteMobilityCheck: (id: number) => request<void>('DELETE', `/me/mobility/checks/${id}`),
+	// TASK-022: the sheet's "about N min" (the week planned in memory, nothing stored)
+	estimatePlan: (body: GenerateRequest) => request<PlanEstimate>('POST', '/plans/estimate', body),
 	// TASK-022: "Mobility only" (replaces "Add mobility to this week")
 	mobilityOnlyPreview: (body: MobilityOnlyRequest) =>
 		request<MobilityOnlyPreview>('POST', '/plans/mobility-only/preview', body),

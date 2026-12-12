@@ -188,15 +188,26 @@ def check_days(
     if len(days) != sessions_per_week:
         raise InvalidRequest("days", f"pick exactly {sessions_per_week} days")
     ordered = tuple(sorted(days, key=WEEKDAYS.index))
-    gap = layout.min_rest_days_between + 1
-    for a, b in zip(ordered, ordered[1:], strict=False):
-        if WEEKDAYS.index(b) - WEEKDAYS.index(a) < gap:
+    regions = [rules.templates.region_of(t) for t in split_order(layout, len(ordered))]
+    for k, (a, b) in enumerate(zip(ordered, ordered[1:], strict=False)):
+        rest = layout.rest_days(regions[k], regions[k + 1])  # 0.7.0: upper then lower: 0
+        if WEEKDAYS.index(b) - WEEKDAYS.index(a) < rest + 1:
             raise InvalidRequest(
                 "days",
-                f"{a} and {b} are too close: at least {layout.min_rest_days_between} rest "
+                f"{a} and {b} are too close: at least {rest} rest "
                 "day(s) between sessions (rules §3.2, §7)",
             )
     return ordered  # type: ignore[return-value]
+
+
+def split_order(layout, n: int) -> tuple[str, ...]:
+    """The templates of `n` sessions in week order. 0.7.0 (§3.5): a split layout planned from a
+    started week keeps the templates of the days left (the last `n`: Upper 2 / Lower 2 from
+    Thursday); other layouts: their first week (only its regions matter here)."""
+    week = layout.weeks[0]
+    if layout.split_rest_days_between is not None and n <= len(week):
+        return tuple(week[len(week) - n :])
+    return tuple((list(week) * n)[:n])
 
 
 def previous_from_draft(draft) -> PreviousPlan:

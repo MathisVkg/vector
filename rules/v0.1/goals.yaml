@@ -38,7 +38,7 @@
 #   min_session_min        – 0.5.0: shortest session the goal can plan (sweep exception; the
 #                            form offers no shorter one for this goal)
 
-version: 0.6.1
+version: 0.7.0
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -85,6 +85,7 @@ goals:
     difficulty_offset: -1
     finisher: auto
     ramp: true
+    max_sessions: 3                 # 0.7.0 (TASK-022): build back up first
     block:
       - { volume_level: normal, sets_factor: 0.6, rir_delta: 3, finisher: never }
       - { volume_level: normal, sets_factor: 0.75, rir_delta: 2, finisher: never }

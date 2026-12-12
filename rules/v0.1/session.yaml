@@ -1,7 +1,7 @@
 # session.yaml – session structure, time budget and finisher
 # Source: docs/training-rules-v0.1.md §4, §4.1
 
-version: 0.6.1
+version: 0.7.0
 units: { duration: seconds, rest: seconds }
 
 # §4 – blocks in session order
@@ -93,4 +93,38 @@ time_fill:
     - { pattern: core_ext, dosing: core }
     - { pattern: core_rot, dosing: core }
   new_item_min_sets: 2
+  # 0.7.0 (§3.5): split sessions (4 a week) hold fewer patterns each, so they fill while below
+  # `split_below` (not `below`): sets first, then new items, to fit their length.
+  split_below: 0.95
+  # 0.7.0 (§3.5): split sessions (Upper / Lower) may also add these, after new_items and only
+  # patterns of their region: the other plane of push or pull, more legs. Full-body sessions
+  # (2–3 a week) never use them.
+  # `repeat`: a second, different exercise of a pattern the session has (at most 2 of it).
+  split_new_items:
+    - { pattern: isolation, dosing: accessory }
+    - { pattern: v_push,    dosing: accessory }
+    - { pattern: h_pull,    dosing: accessory }
+    - { pattern: lunge,     dosing: accessory }
+    - { pattern: squat,     dosing: accessory }
+    - { pattern: isolation, dosing: accessory, repeat: true }   # the other arm muscle
+    - { pattern: shoulder,  dosing: shoulder,  repeat: true }
+    - { pattern: hinge,     dosing: accessory, repeat: true }
+    - { pattern: lunge,     dosing: accessory, repeat: true }
+    - { pattern: calves,    dosing: accessory }
   reason_code: time_fill
+
+# §4.3 (0.7.0, TASK-022) – long sessions (75 min). After the time fill, while a session is below
+# `target` × its length: rests to the top of the dose's range for `rest_roles` (no extra volume),
+# a longer conditioning finisher (up to finisher.duration max), then up to `extra_items` more
+# accessories over max_items_per_session (`new_items` first, then time_fill.new_items), with
+# their sets. Never past a §6 cap or the time budget; never in a lighter week (§9, a goal's ramp);
+# `skip_goals` stay short by design. Changed items carry the time_fill reason code.
+long_sessions:
+  min_session_min: 70
+  target: 0.87                      # about 65 of 75 minutes
+  rest_roles: [main, secondary, accessory]
+  longer_finisher: true
+  extra_items: 1
+  new_items:
+    - { pattern: isolation, dosing: accessory }
+  skip_goals: [back_after_break]

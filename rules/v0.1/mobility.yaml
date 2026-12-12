@@ -5,7 +5,7 @@
 # the §6 volume caps, the §9 break rule or deloads. Exercises: catalogue pattern `mobility`
 # (`mobility.areas`, `mobility.kind`). Dose: dosing.yaml profile `mobility`.
 
-version: 0.6.1
+version: 0.7.0
 units: { duration: seconds, rest: seconds }
 
 # Shown on every mobility card and session (translation key; English sentence for reference).

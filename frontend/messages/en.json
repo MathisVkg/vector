@@ -1134,5 +1134,17 @@
 	"summary_no_free_days": "no free day left this week",
 	"summary_change": "Change from the next planned week",
 	"api_error_no_free_days": "None of these days is free from today on (training days and logged sessions stay as they are).",
-	"api_error_not_monday": "The week must start on a Monday."
+	"api_error_not_monday": "The week must start on a Monday.",
+	"sheet_mobility_from_profile": "Default from your Profile.",
+	"summary_frame_about": "{sessions} × {min} min (about {about} min)",
+	"plan_mobility_week_replaced": "Your mobility-only week was replaced by this plan; its mobility sessions are on this plan's free days.",
+	"strategy_note_goal_max_sessions": "Build back up first: up to {max} sessions for this goal ({value} asked).",
+	"sheet_goal_max_sessions": "Build back up first: up to {max} sessions for this goal.",
+	"sheet_four_sessions_sport": "4 strength sessions plus your sport: keep at least one full rest day.",
+	"sheet_split_days": "Upper / lower split: {days}",
+	"sheet_split_upper": "Upper",
+	"sheet_split_lower": "Lower",
+	"sheet_days_too_close": "{a} and {b} are too close for these sessions.",
+	"sheet_days_use": "Use {days}",
+	"api_error_no_estimate": "These settings can't be estimated yet."
 }

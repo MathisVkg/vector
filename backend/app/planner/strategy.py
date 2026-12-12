@@ -25,7 +25,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field
 
-from app.planner.base import InvalidRequest, check_days, default_days
+from app.planner.base import InvalidRequest, check_days, default_days, split_order
 from app.planner.mobility import MobilitySettings
 from app.plans.schema import WEEKDAYS, Weekday
 from app.rules.models import Goal, GoalMode, RuleSet
@@ -368,6 +368,11 @@ def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrat
     if spw != s.sessions_per_week:
         add(note("range", field="sessions_per_week", value=str(s.sessions_per_week),
                  min=str(lo), max=str(hi)))  # fmt: skip
+    goal = rules.goals.get(s.goal_id) if s.goal_id else None
+    if goal is not None and goal.max_sessions is not None and spw > goal.max_sessions:
+        # 0.7.0 (TASK-022): back after a break builds up first (up to 3 sessions)
+        add(note("goal_max_sessions", value=str(spw), max=str(goal.max_sessions)))
+        spw = goal.max_sessions
     s.sessions_per_week = spw
     lo, hi = inputs.max_session_min.min, inputs.max_session_min.max
     minutes = min(max(s.max_session_min, lo), hi)
@@ -473,7 +478,11 @@ def _fit_light_days(rules, spw, asked, sport, form, light):
     def wraps(days, spacing) -> bool:  # the gap from the last day to next week's first one
         lay = rules.templates.weekly_layouts.get(spacing or spw)
         idx = sorted(WEEKDAYS.index(d) for d in days)
-        return lay is None or len(idx) < 2 or idx[0] + 7 - idx[-1] > lay.min_rest_days_between
+        if lay is None or len(idx) < 2:
+            return True
+        order = split_order(lay, len(idx))  # 0.7.0: Lower 2 then Upper 1 may be Sun / Mon
+        region = rules.templates.region_of
+        return idx[0] + 7 - idx[-1] > lay.rest_days(region(order[-1]), region(order[0]))
 
     clean = [d for d in dict.fromkeys(asked) if d in WEEKDAYS]
     if not sport & set(clean):

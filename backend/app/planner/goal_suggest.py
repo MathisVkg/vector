@@ -275,6 +275,10 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
             if value not in rng:
                 drop("range")
                 continue
+            most = chosen.max_sessions if name == "sessions_per_week" else None
+            if most is not None and value > most:
+                drop("goal_max_sessions")  # 0.7.0: Back after a break plans up to 3
+                continue
         if name in ("other_sport_days", "training_days"):
             if not set(value) <= days_in(quote) and name == "other_sport_days":
                 # 0.5.1 (F1): the sentence of the text that holds the quote ("Football on

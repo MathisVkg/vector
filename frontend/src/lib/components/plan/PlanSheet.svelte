@@ -44,13 +44,18 @@
 		goalById,
 		groupedGoals,
 		markEdited,
+		maxSessions,
 		minMinutes,
 		mobilityFields,
 		mobilityOnlyOf,
 		nearestMinutes,
+		nearestValidDays,
+		needsRestDayNote,
 		requestOf,
+		splitRegions,
 		tabsFor,
 		toggle,
+		tooClose,
 		type Length,
 		type ProblemField,
 		type SheetField,
@@ -137,7 +142,22 @@
 		// 0.5.0: a goal with a minimum session length (Preparing for skiing: 45 min)
 		const least = minMinutes(goalById(goals.goals, id));
 		if (form.minutes < least) form.minutes = nearestMinutes(least);
+		// 0.7.0: Back after a break plans up to 3 sessions (the 4 option is dimmed)
+		const most = maxSessions(goalById(goals.goals, id));
+		if (most !== null && form.sessions > most) {
+			form.sessions = most;
+			form.days = layoutDays(layouts, most);
+		}
 	}
+
+	// 0.7.0 (§3.5): the split's day labels (Upper / Lower) and days too close for the layout
+	const split = $derived(splitRegions(rules.templates, form.sessions, form.days));
+	const close = $derived(tooClose(rules.templates, form.sessions, form.days));
+	const nearest = $derived(
+		close.length ? nearestValidDays(rules.templates, form.sessions, form.days) : null
+	);
+	const regionLabel = (r: string) =>
+		r === 'upper' ? m.sheet_split_upper() : r === 'lower' ? m.sheet_split_lower() : r;
 
 	function setSessions(n: number) {
 		form.sessions = n;
@@ -285,7 +305,32 @@
 		};
 	});
 
-	const summary = $derived(summaryOf(form, goal, mode, only ? preview : null));
+	// TASK-022: "about N min" — the week planned in memory (nothing stored) when it plans shorter
+	let about = $state<number | null>(null);
+	$effect(() => {
+		if (mode !== 'plan' || only || formProblems(form, goal).length) {
+			about = null;
+			return;
+		}
+		const body = requestOf({ ...$state.snapshot(form), length: 'week' }, goal);
+		let live = true;
+		const timer = setTimeout(() => {
+			api.estimatePlan(body).then(
+				(e) => {
+					if (live) about = e.about;
+				},
+				() => {
+					if (live) about = null;
+				}
+			);
+		}, 400);
+		return () => {
+			live = false;
+			clearTimeout(timer);
+		};
+	});
+
+	const summary = $derived(summaryOf(form, goal, mode, only ? preview : null, only ? null : about));
 
 	// --- prefer / avoid ----------------------------------------------------------------------------
 	let exerciseNames = $state<Record<string, string>>({});
@@ -570,7 +615,7 @@
 							<small class="muted">{m.sheet_mobility_only_help()}</small>
 						</fieldset>
 					{:else}
-						<div class="field">
+						<div class="field" class:invalid={bad('sessions')}>
 							<span class="field-label">
 								{m.profile_sessions_per_week()}
 								{@render chip('sessions')}
@@ -581,9 +626,21 @@
 								options={range(
 									rules.rule_set.inputs.sessions_per_week.min,
 									rules.rule_set.inputs.sessions_per_week.max
-								).map((n) => ({ value: String(n), label: String(n) }))}
+								).map((n) => ({
+									value: String(n),
+									label: String(n),
+									disabled: n > (maxSessions(goal) ?? n)
+								}))}
 								onchange={(v) => setSessions(Number(v))}
 							/>
+							{#if maxSessions(goal) !== null && (maxSessions(goal) ?? 0) < rules.rule_set.inputs.sessions_per_week.max}
+								<small class="muted">
+									{m.sheet_goal_max_sessions({ max: String(maxSessions(goal)) })}
+								</small>
+							{/if}
+							{#if needsRestDayNote(goal, form.sessions)}
+								<small class="muted" role="note">{m.sheet_four_sessions_sport()}</small>
+							{/if}
 						</div>
 						<div class="field" class:invalid={bad('minutes')}>
 							<span class="field-label">{m.sheet_session_length()} {@render chip('minutes')}</span>
@@ -618,6 +675,36 @@
 								form.days = toggle(form.days, d);
 								edit('days');
 							})}
+							{#if split}
+								<small class="muted split-days">
+									{m.sheet_split_days({
+										days: split
+											.map((x) => `${label('weekday', x.day)} ${regionLabel(x.region)}`)
+											.join(' · ')
+									})}
+								</small>
+							{/if}
+							{#if close.length}
+								<p class="small days-close" role="status">
+									{m.sheet_days_too_close({
+										a: label('weekday', close[0][0]),
+										b: label('weekday', close[0][1])
+									})}
+									{#if nearest}
+										<Button
+											variant="ghost"
+											onclick={() => {
+												form.days = nearest ?? form.days;
+												edit('days');
+											}}
+										>
+											{m.sheet_days_use({
+												days: nearest.map((d) => label('weekday', d)).join(', ')
+											})}
+										</Button>
+									{/if}
+								</p>
+							{/if}
 						</fieldset>
 						{#if asksSportDays(goal)}
 							<fieldset class="field">
@@ -634,7 +721,8 @@
 						{/if}
 					{/if}
 				{:else if tab === 'mobility'}
-					<!-- TASK-021: the profile's settings (planning saves them there too) -->
+					<!-- TASK-022: starts from Profile → Mobility; changes here are this plan's only -->
+					{#if !only}<p class="muted small from-profile">{m.sheet_mobility_from_profile()}</p>{/if}
 					<MobilityFields
 						bind:on={form.mobilityOn}
 						bind:areas={form.mobilityAreas}
@@ -761,10 +849,12 @@
 		min-height: 0;
 	}
 
+	/* TASK-022 fixes: roomier — 30 px inside (18 on a phone), 20–24 px between sections,
+	   10 px between a label and its control */
 	.top {
 		display: grid;
-		gap: var(--space-2);
-		padding: 0 18px var(--space-3);
+		gap: 10px;
+		padding: 0 var(--sheet-pad, 18px) 20px;
 	}
 
 	.week-line {
@@ -777,9 +867,9 @@
 		flex: 1;
 		min-height: 0;
 		display: grid;
-		grid-template-columns: 340px minmax(0, 1fr);
-		gap: var(--space-5);
-		padding: 0 18px;
+		grid-template-columns: 400px minmax(0, 1fr);
+		gap: 28px;
+		padding: 0 var(--sheet-pad, 18px);
 	}
 
 	.phone .main {
@@ -793,28 +883,29 @@
 		min-width: 0;
 	}
 
-	.left {
+	/* a 12 px gap between each scroll bar and the content: cards never touch it */
+	.left,
+	.panel {
 		overflow-y: auto;
 		overscroll-behavior: contain;
-		padding-right: var(--space-2);
 		scrollbar-gutter: stable;
+		padding-right: 12px;
 	}
 
 	.right {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-3);
+		gap: 20px;
 	}
 
 	.panel {
 		flex: 1;
 		min-height: 0;
-		overflow-y: auto;
-		overscroll-behavior: contain;
 		display: grid;
 		align-content: start;
-		gap: var(--space-4);
-		padding: var(--space-1) var(--space-1) var(--space-3) 0;
+		gap: 24px;
+		padding-top: 4px;
+		padding-bottom: 20px;
 	}
 
 	.tabs {
@@ -876,7 +967,7 @@
 		flex-shrink: 0;
 		display: grid;
 		gap: var(--space-1);
-		padding: var(--space-2) 18px var(--space-4);
+		padding: 12px var(--sheet-pad, 18px) 22px;
 		border-top: 1px solid var(--border-subtle);
 		background: var(--surface);
 	}
@@ -929,7 +1020,7 @@
 
 	.field {
 		display: grid;
-		gap: var(--space-2);
+		gap: 10px;
 		border-radius: var(--radius-control);
 	}
 
@@ -958,14 +1049,14 @@
 	}
 
 	legend {
-		margin-bottom: var(--space-2);
+		margin-bottom: 10px;
 		padding: 0;
 	}
 
 	label {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: 10px;
 	}
 
 	.goals legend {
@@ -980,7 +1071,7 @@
 	.group {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: 6px;
 	}
 
 	.group-name {
@@ -995,7 +1086,7 @@
 		flex-direction: row;
 		align-items: flex-start;
 		gap: var(--space-3);
-		padding: 6px var(--space-3);
+		padding: 10px 14px;
 		border: 1px solid var(--border);
 		border-radius: var(--radius-control);
 		cursor: pointer;
@@ -1034,7 +1125,7 @@
 	.describe {
 		display: flex;
 		flex-direction: column;
-		gap: var(--space-1);
+		gap: 10px;
 	}
 
 	.describe-row {
@@ -1092,6 +1183,19 @@
 	.suggested :global(svg) {
 		width: 12px;
 		height: 12px;
+	}
+
+	.days-close {
+		margin: 0;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px;
+		color: var(--warn);
+	}
+
+	.from-profile {
+		margin: 0;
 	}
 
 	.check {

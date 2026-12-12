@@ -133,8 +133,17 @@
 		justify-content: flex-end;
 	}
 
+	/* TASK-022: the Plan sheet's inner padding (the PlanSheet uses --sheet-pad too) */
+	.sheet.plan {
+		--sheet-pad: 18px;
+	}
+
 	.sheet.plan .inner {
 		height: 100%;
+	}
+
+	.sheet.plan header {
+		padding: var(--space-4) var(--space-3) var(--space-2) var(--sheet-pad);
 	}
 
 	.sheet.plan .body {
@@ -147,10 +156,16 @@
 	}
 
 	@media (min-width: 800px) {
+		/* TASK-022 fixes: about 1120 × up to 90vh (max 920 px), 30 px inside */
 		.sheet.plan {
-			width: min(980px, calc(100% - 2 * var(--space-6)));
-			height: min(800px, calc(100dvh - 2 * var(--space-6)));
+			--sheet-pad: 30px;
+			width: min(1120px, calc(100% - 2 * var(--space-6)));
+			height: min(920px, 90vh);
 			max-height: none;
+		}
+
+		.sheet.plan header {
+			padding: 26px 20px 10px var(--sheet-pad);
 		}
 	}
 

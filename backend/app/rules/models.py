@@ -185,12 +185,27 @@ class Slot(Frozen):
 
 class SessionTemplate(Frozen):
     slots: tuple[Slot, ...] = Field(min_length=1)
+    region: Name | None = None  # 0.7.0 (§3.5): a split session (templates.yaml `regions`)
 
 
 class WeeklyLayout(Frozen):
     weeks: tuple[tuple[str, ...], ...] = Field(min_length=1)
     min_rest_days_between: StrictInt = Field(ge=0)
     example_days: tuple[Weekday, ...] = ()
+    # 0.7.0 (§3.5): rest days between sessions of different regions (upper then lower); None:
+    # `min_rest_days_between` between any two sessions
+    split_rest_days_between: StrictInt | None = Field(default=None, ge=0)
+
+    def rest_days(self, region_a: str | None, region_b: str | None) -> int:
+        """Rest days needed between two sessions in a row (0.7.0: by their regions)."""
+        if (
+            self.split_rest_days_between is not None
+            and region_a is not None
+            and region_b is not None
+            and region_a != region_b
+        ):
+            return self.split_rest_days_between
+        return self.min_rest_days_between
 
 
 class SlotChange(Frozen):
@@ -248,6 +263,20 @@ class TemplatesFile(Frozen):
     weekly_layouts: dict[StrictInt, WeeklyLayout]
     climbing_complement: ClimbingModifications
     short_sessions: ShortTemplates | None = None
+    regions: dict[Name, tuple[Pattern, ...]] = {}  # 0.7.0 (§3.5)
+
+    def region_of(self, template: str) -> str | None:
+        """A split session's region (0.7.0), None for a full-body template."""
+        t = self.sessions.get(template)
+        return t.region if t is not None else None
+
+    def allows(self, template: str, pattern: str) -> bool:
+        """0.7.0: whether a session of `template` takes items of `pattern` (full body: all;
+        the finisher and mobility belong to every session)."""
+        region = self.region_of(template)
+        if region is None or pattern in ("conditioning", "mobility"):
+            return True
+        return pattern in {p.value for p in self.regions.get(region, ())}
 
     def resolved(self, mode: GoalMode, short: bool = False) -> dict[str, tuple[Slot, ...]]:
         """Sessions for a goal mode, with the §3.3 modifications applied; `short`: the short
@@ -367,6 +396,9 @@ class FillItem(Frozen):
 
     pattern: Pattern
     dosing: str
+    # 0.7.0 (§3.5): may add a second exercise of a pattern the session already has (another
+    # exercise; at most 2 of the pattern in the session)
+    repeat: bool = False
 
 
 class TimeFill(Frozen):
@@ -381,6 +413,8 @@ class TimeFill(Frozen):
     new_items: tuple[FillItem, ...] = ()
     new_item_min_sets: StrictInt = Field(ge=1)
     reason_code: Name
+    split_new_items: tuple[FillItem, ...] = ()  # 0.7.0: split sessions only (§3.5)
+    split_below: float | None = Field(default=None, gt=0, le=1)  # 0.7.0 (§3.5)
 
     @model_validator(mode="after")
     def _order(self) -> "TimeFill":
@@ -389,6 +423,23 @@ class TimeFill(Frozen):
         if Role.finisher in self.set_roles:
             raise ValueError("time_fill.set_roles: the finisher has rounds, not sets")
         return self
+
+
+class LongSessions(Frozen):
+    """0.7.0 (TASK-022): sessions of at least `min_session_min` minutes use more of their time.
+    After the §4.2 fill, while the session is below `target` × its length: rests to the top of
+    the dose's range for `rest_roles`, a longer conditioning finisher (up to its maximum), then
+    up to `extra_items` accessories over `max_items_per_session` (from `new_items`, then the
+    time fill's). Never past a §6 cap or the time budget; never in a lighter week (§9 / a goal's
+    ramp) or for `skip_goals` (short by design)."""
+
+    min_session_min: StrictInt = Field(gt=0)
+    target: float = Field(gt=0, le=1)
+    rest_roles: tuple[Role, ...] = ()
+    longer_finisher: bool = True
+    extra_items: StrictInt = Field(default=0, ge=0)
+    new_items: tuple[FillItem, ...] = ()
+    skip_goals: tuple[Name, ...] = ()
 
 
 class ShortSessions(Frozen):
@@ -411,6 +462,18 @@ class SessionFile(Frozen):
     finisher: Finisher
     time_fill: TimeFill
     short_sessions: ShortSessions | None = None
+    long_sessions: LongSessions | None = None  # 0.7.0
+
+    def is_long(self, max_session_min: int | None) -> bool:
+        s = self.long_sessions
+        return (
+            s is not None and max_session_min is not None and max_session_min >= s.min_session_min
+        )
+
+    def item_cap(self, max_session_min: int | None) -> int:
+        """Items a session may have: `max_items_per_session`, plus the long sessions' extra."""
+        extra = self.long_sessions.extra_items if self.is_long(max_session_min) else 0
+        return self.max_items_per_session + extra
 
     def is_short(self, max_session_min: int | None) -> bool:
         s = self.short_sessions
@@ -1294,6 +1357,8 @@ class Goal(Frozen):
     fill_items: tuple[GoalFillItem, ...] = ()
     # 0.5.0: frames the goal can't plan (the sweep's known exceptions): the form prevents them
     min_session_min: StrictInt | None = None
+    # 0.7.0 (TASK-022): at most this many sessions a week (None: the rules' maximum)
+    max_sessions: StrictInt | None = Field(default=None, ge=1)
     # 0.5.1: §6 minimum warnings of these muscles are kept but marked suppressed (trained less
     # on purpose by this goal; added to its presets' lists)
     quiet_volume_muscles: tuple[str, ...] = ()

@@ -60,11 +60,15 @@ function mobilityOnlyText(form: SheetForm, preview: MobilityOnlyPreview | null):
 	return parts.join(' · ');
 }
 
+/** Sessions that plan this much shorter than the chosen length say "about N min". */
+export const ABOUT_GAP = 5;
+
 export function summaryOf(
 	form: SheetForm,
 	goal: GoalRead | undefined,
 	mode: 'plan' | 'change' = 'plan',
-	preview: MobilityOnlyPreview | null = null
+	preview: MobilityOnlyPreview | null = null,
+	about: number | null = null
 ): Summary {
 	if (mode === 'plan' && form.length === 'mobility') {
 		return {
@@ -78,7 +82,12 @@ export function summaryOf(
 			: form.length === 'block'
 				? m.sheet_length_block()
 				: m.sheet_length_week();
-	const frame = m.summary_frame({ sessions: String(form.sessions), min: String(form.minutes) });
+	const params = { sessions: String(form.sessions), min: String(form.minutes) };
+	// TASK-022: a goal that stays shorter (back after a break) says how long it really is
+	const frame =
+		about !== null && about <= form.minutes - ABOUT_GAP
+			? m.summary_frame_about({ ...params, about: String(about) })
+			: m.summary_frame(params);
 	return {
 		title: [goalName(goal), lengthText].filter(Boolean).join(' · '),
 		line: [frame, days(form.days), mobilityText(form)].filter(Boolean).join(' · ')

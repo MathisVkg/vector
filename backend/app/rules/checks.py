@@ -107,6 +107,39 @@ def check_templates(r: RuleSet, out: list[Issue]) -> None:
         seen.add(added.slot.id)
 
 
+def _takes_push(r: RuleSet, name: str) -> bool:
+    """0.7.0: the §3.3 push minimum and shoulder slot apply to sessions that train the upper
+    body (full body, or a split region with push patterns), not to lower sessions."""
+    t = r.templates
+    return all(t.allows(name, p.value) for p in t.climbing_complement.push_patterns)
+
+
+def check_regions(r: RuleSet, out: list[Issue]) -> None:
+    """0.7.0 (§3.5): a template's region exists, its slots fit it (the finisher fits all), a
+    split layout alternates regions so that sessions in a row differ."""
+    t = r.templates
+    f = "templates.yaml"
+    for name, tpl in t.sessions.items():
+        if tpl.region is None:
+            continue
+        if tpl.region not in t.regions:
+            out.append(Issue(f, f"sessions.{name}.region", f"unknown region {tpl.region!r}"))
+            continue
+        for slot in tpl.slots:
+            if not t.allows(name, slot.pattern.value):
+                why = f"pattern {slot.pattern.value} is not in region {tpl.region}"
+                out.append(Issue(f, f"sessions.{name}.{slot.id}", why))
+    for n, layout in t.weekly_layouts.items():
+        if layout.split_rest_days_between is None:
+            continue
+        for week in layout.weeks:
+            regions = [t.region_of(x) for x in week]
+            if None in regions:
+                out.append(Issue(f, f"weekly_layouts.{n}", "a split layout needs split sessions"))
+            elif any(a == b for a, b in zip(regions, [*regions[1:], regions[0]], strict=True)):
+                out.append(Issue(f, f"weekly_layouts.{n}", "sessions in a row share a region"))
+
+
 def check_resolved_templates(r: RuleSet, out: list[Issue]) -> None:
     """Every slot (after mode modifications) has dosing for every level, plus §3.3 rules."""
     f = "templates.yaml"
@@ -138,7 +171,7 @@ def check_resolved_templates(r: RuleSet, out: list[Issue]) -> None:
                                     f"({r.session.main_min_sets}) in session.yaml",
                                 )
                             )
-            if mode is GoalMode.climbing_complement:
+            if mode is GoalMode.climbing_complement and _takes_push(r, name):
                 mods = r.templates.climbing_complement
                 pushes = sum(s.pattern in mods.push_patterns for s in slots)
                 if pushes < mods.min_push_slots_per_session:
@@ -627,13 +660,18 @@ def check_time_fill(r: RuleSet, out: list[Issue]) -> None:
     reason code exists; templates fit the item cap."""
     f = "session.yaml"
     tf = r.session.time_fill
-    for i, item in enumerate(tf.new_items):
-        for mode in r.rule_set.goal_modes:
-            if item.dosing not in r.dosing.profiles(mode):
-                out.append(
-                    Issue(f, f"time_fill.new_items[{i}].dosing",
-                          f"unknown dosing profile {item.dosing!r} in {mode.value}")
-                )  # fmt: skip
+    lists = {"new_items": tf.new_items, "split_new_items": tf.split_new_items}  # 0.7.0
+    long = r.session.long_sessions
+    if long is not None:
+        lists["long_sessions.new_items"] = long.new_items
+    for key, items in lists.items():
+        for i, item in enumerate(items):
+            for mode in r.rule_set.goal_modes:
+                if item.dosing not in r.dosing.profiles(mode):
+                    out.append(
+                        Issue(f, f"time_fill.{key}[{i}].dosing",
+                              f"unknown dosing profile {item.dosing!r} in {mode.value}")
+                    )  # fmt: skip
     if r.reason_codes.get(tf.reason_code) is None:
         out.append(Issue(f, "time_fill.reason_code", f"unknown reason code {tf.reason_code!r}"))
     for mode in r.rule_set.goal_modes:
@@ -764,7 +802,7 @@ def check_short_sessions(r: RuleSet, out: list[Issue]) -> None:
             short = [s for s in full[name] if s.id in ids]
             if not any(s.role is Role.main for s in short):
                 out.append(Issue("templates.yaml", key, "keeps no main slot"))
-            if mode is GoalMode.climbing_complement:
+            if mode is GoalMode.climbing_complement and _takes_push(r, name):
                 mods = r.templates.climbing_complement
                 push = [s for s in short if s.pattern in mods.push_patterns]
                 if len(push) < mods.min_push_slots_per_session:
@@ -902,6 +940,7 @@ STRUCTURAL_CHECKS: tuple[Check, ...] = (
 )
 DEPENDENT_CHECKS: tuple[Check, ...] = (
     check_resolved_templates,
+    check_regions,  # 0.7.0
     check_session,
     check_volume,
     check_recovery,

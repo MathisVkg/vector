@@ -139,6 +139,96 @@ export function minMinutes(goal: GoalRead | undefined): number {
 	return goal?.min_session_min ?? 0;
 }
 
+/** 0.7.0: the most sessions a week the goal plans (null: the rules' maximum). */
+export function maxSessions(goal: GoalRead | undefined): number | null {
+	return goal?.max_sessions ?? null;
+}
+
+/** 0.7.0: "4 strength sessions plus your sport": a goal with another sport and 4 sessions. */
+export function needsRestDayNote(goal: GoalRead | undefined, sessions: number): boolean {
+	return sessions >= 4 && Boolean(goal && goal.other_sport.type !== 'none');
+}
+
+type SplitLayout = {
+	weeks: string[][];
+	min_rest_days_between: number;
+	split_rest_days_between?: number | null;
+};
+type SplitTemplates = {
+	sessions: Record<string, { region?: string | null }>;
+	weekly_layouts: Record<string, SplitLayout>;
+};
+
+/**
+ * 0.7.0 (§3.5): the region of each picked day, in week order ("upper" / "lower"), when the
+ * layout is a split (4 sessions: Upper 1 / Lower 1 / Upper 2 / Lower 2); null otherwise.
+ */
+export function splitRegions(
+	t: SplitTemplates,
+	sessions: number,
+	days: Weekday[]
+): { day: Weekday; region: string }[] | null {
+	const layout = t.weekly_layouts[String(sessions)];
+	if (!layout || layout.split_rest_days_between == null || days.length !== sessions) return null;
+	const order = layout.weeks[0];
+	return sortDays(days).map((day, i) => ({
+		day,
+		region: t.sessions[order[i % order.length]]?.region ?? ''
+	}));
+}
+
+/** The pairs of picked days (week order) closer than the layout's rest days (backend check_days). */
+export function tooClose(
+	t: SplitTemplates,
+	sessions: number,
+	days: Weekday[]
+): [Weekday, Weekday][] {
+	const layout = t.weekly_layouts[String(sessions)];
+	if (!layout || days.length !== sessions) return [];
+	const sorted = sortDays(days);
+	const regions = splitRegions(t, sessions, sorted)?.map((r) => r.region);
+	const out: [Weekday, Weekday][] = [];
+	for (let i = 0; i + 1 < sorted.length; i++) {
+		const split =
+			layout.split_rest_days_between != null &&
+			regions &&
+			regions[i] &&
+			regions[i + 1] &&
+			regions[i] !== regions[i + 1];
+		const rest = split ? (layout.split_rest_days_between as number) : layout.min_rest_days_between;
+		if (WEEK.indexOf(sorted[i + 1]) - WEEK.indexOf(sorted[i]) < rest + 1) {
+			out.push([sorted[i], sorted[i + 1]]);
+		}
+	}
+	return out;
+}
+
+/** The valid days nearest the picked ones (most kept, then closest), for "Use these days". */
+export function nearestValidDays(
+	t: SplitTemplates,
+	sessions: number,
+	days: Weekday[]
+): Weekday[] | null {
+	let best: { key: [number, number, number]; days: Weekday[] } | null = null;
+	const picked = new Set(days);
+	const dist = (d: Weekday) =>
+		Math.min(...days.map((p) => Math.abs(WEEK.indexOf(p) - WEEK.indexOf(d))));
+	for (let mask = 0; mask < 128; mask++) {
+		const combo = WEEK.filter((_, i) => mask & (1 << i));
+		if (combo.length !== sessions || tooClose(t, sessions, combo).length) continue;
+		const kept = combo.filter((d) => picked.has(d)).length;
+		const moved = combo.reduce((n, d) => n + (picked.has(d) ? 0 : dist(d)), 0);
+		const key: [number, number, number] = [-kept, moved, mask];
+		if (!best || before(key, best.key)) best = { key, days: combo };
+	}
+	return best?.days ?? null;
+}
+
+function before(a: number[], b: number[]): boolean {
+	for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+	return false;
+}
+
 /** The goal asks for the other sport's days (climbing, running, team and racket sports). */
 export function asksSportDays(goal: GoalRead | undefined): boolean {
 	return Boolean(goal && goal.other_sport.type !== 'none' && goal.other_sport.ask_days);
@@ -235,7 +325,8 @@ export function applySuggestion(
 }
 
 /** TASK-022: the field a problem is about (orange border) and the tab that holds it. */
-export type ProblemField = 'minutes' | 'weekStart' | 'days' | 'mobilityDays' | 'daysSince';
+export type ProblemField =
+	'sessions' | 'minutes' | 'weekStart' | 'days' | 'mobilityDays' | 'daysSince';
 
 export interface Problem {
 	key: string;
@@ -244,6 +335,7 @@ export interface Problem {
 }
 
 export const TAB_OF: Record<ProblemField, SheetTab> = {
+	sessions: 'week',
 	minutes: 'week',
 	weekStart: 'week',
 	days: 'week',
@@ -267,6 +359,10 @@ export function formProblems(form: SheetForm, goal?: GoalRead): Problem[] {
 			out.push({ key: 'sheet_pick_mobility_days', params: {}, field: 'mobilityDays' });
 		}
 		return out;
+	}
+	const most = maxSessions(goal);
+	if (most !== null && form.sessions > most) {
+		out.push({ key: 'sheet_goal_max_sessions', params: { max: String(most) }, field: 'sessions' });
 	}
 	if (form.days.length !== form.sessions) {
 		out.push({ key: 'plan_pick_days', params: { n: String(form.sessions) }, field: 'days' });

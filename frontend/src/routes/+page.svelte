@@ -231,6 +231,7 @@
 					</Button>
 				</div>
 				{#if activateError}<p class="form-error" role="alert">{activateError}</p>{/if}
+				{#if activation.notice}<p class="muted small" role="status">{activation.notice}</p>{/if}
 			{/snippet}
 		</EmptyState>
 	{:else}

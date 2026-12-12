@@ -10,10 +10,13 @@ Never past the time budget or a §6 volume cap, never undoes a trim (time budget
 stall). Changed and added items carry the `time_fill` reason code.
 """
 
+from collections import Counter
+
 from app.planner.base import PlanContext
 from app.planner.rule_planner import _dedupe, _Pick, _Run, held_sets
 from app.plans.schema import PlanDraft, PlanItem, Reason
 from app.rules.models import Match, Role, Slot
+from app.validator.emphasis import all_presets, unmet
 from app.validator.rules_math import (
     dose_for,
     session_seconds,
@@ -48,28 +51,114 @@ class TimeFill:
         self.ctx = ctx
         self.run = run
         self.tf = ctx.rules.session.time_fill
-        self.cap = ctx.rules.session.max_items_per_session
+        self.cap = ctx.rules.session.item_cap(ctx.request.max_session_min)  # 0.7.0
         self.budget = ctx.request.max_session_min * 60
         self.actions: list[str] = []
+        self.presets = all_presets(ctx.strategy)
+        self.unmet_before: set[tuple[str, str]] = set()
+
+    def _unmet(self, draft: PlanDraft) -> set[tuple[str, str]]:
+        """0.7.0: the week's unmet emphasis rules (a fill never adds one: skiing's legs-over-
+        upper balance, a maintenance cap)."""
+        if not self.presets:
+            return set()
+        return set(unmet(draft.sessions, self.ctx.rules, self.ctx.catalogue, self.run.rctx,
+                         self.presets, self.ctx.profile.finisher))  # fmt: skip
 
     def fill(self, draft: PlanDraft) -> PlanDraft:
+        self.unmet_before = self._unmet(draft)
         for idx in range(len(draft.sessions)):
-            if self._seconds(draft, idx) >= self.tf.below * self.budget:
+            below, target = self._limits(draft, idx)
+            if self._seconds(draft, idx) >= below * self.budget:
                 draft = self._fill_goal_items(draft, idx)
                 continue
             for role in self.tf.set_roles:
-                draft = self._fill_sets(draft, idx, role.value)
-                if self._seconds(draft, idx) >= self.tf.target * self.budget:
+                draft = self._fill_sets(draft, idx, role.value, target * self.budget)
+                if self._seconds(draft, idx) >= target * self.budget:
                     break
             while (
-                self._seconds(draft, idx) < self.tf.below * self.budget
+                self._seconds(draft, idx) < below * self.budget
                 and len(draft.sessions[idx].items) < self.cap
             ):
                 draft, added = self._add_item(draft, idx)
                 if not added:
                     break
             draft = self._fill_goal_items(draft, idx)
+        if self._long():
+            for idx in range(len(draft.sessions)):
+                draft = self._fill_long(draft, idx)
         return refresh_estimates(draft, self.ctx, self.run)
+
+    def _limits(self, draft: PlanDraft, idx: int) -> tuple[float, float]:
+        """(below, target): 0.7.0 (§3.5) a split session fills while below `split_below`."""
+        split = self.tf.split_below
+        template = draft.sessions[idx].template
+        if split is not None and self.ctx.rules.templates.region_of(template) is not None:
+            return split, max(split, self.tf.target)
+        return self.tf.below, self.tf.target
+
+    # --- 0.7.0: long sessions -------------------------------------------------------------
+
+    def _long(self):
+        """The long-session rules when they apply to this plan, else None."""
+        rules = self.ctx.rules.session
+        if not rules.is_long(self.ctx.request.max_session_min) or self.run.modifier is not None:
+            return None
+        st = self.ctx.strategy
+        if getattr(st, "goal_id", None) in rules.long_sessions.skip_goals:
+            return None
+        return rules.long_sessions
+
+    def _fill_long(self, draft: PlanDraft, idx: int) -> PlanDraft:
+        long = self._long()
+        target = long.target * self.budget
+        if self._seconds(draft, idx) >= target:
+            return draft
+        # 1. longer rests (the top of the dose's range), mains first
+        for role in long.rest_roles:
+            for k, it in enumerate(draft.sessions[idx].items):
+                if self._seconds(draft, idx) >= target:
+                    return draft
+                if it.role != role.value or not it.dosing_profile:
+                    continue
+                dose = dose_for(self.run.rctx, it.dosing_profile, it.slot_pattern)
+                if dose is None or it.rest_sec >= dose.rest.max:
+                    continue
+                items = list(draft.sessions[idx].items)
+                items[k] = it.model_copy(update={"rest_sec": dose.rest.max,
+                                                 "reasons": self._reasons(it)})  # fmt: skip
+                trial = self._with(draft, idx, items)
+                if self._fits(trial, idx):
+                    draft = trial
+                    self.actions.append(
+                        f"longer rest {it.slot_id} ({dose.rest.max} s), session {idx + 1}"
+                    )
+        # 2. a longer conditioning finisher (up to its maximum)
+        fin = self.ctx.rules.session.finisher
+        interval = fin.formats.intervals.work + fin.formats.intervals.rest
+        while long.longer_finisher and self._seconds(draft, idx) < target:
+            items = list(draft.sessions[idx].items)
+            k = next((i for i, it in enumerate(items) if it.role == "finisher"
+                      and it.dosing_profile is None), None)  # fmt: skip
+            if k is None or (items[k].sets + 1) * interval > fin.duration.max:
+                break
+            items[k] = items[k].model_copy(update={"sets": items[k].sets + 1})
+            trial = self._with(draft, idx, items)
+            if not self._fits(trial, idx):
+                break
+            draft = trial
+            self.actions.append(f"finisher +1 round, session {idx + 1}")
+        # 3. one more accessory (over the usual cap), then its sets
+        options = [*self._goal_items(), *long.new_items, *self.tf.new_items]
+        if self.ctx.rules.templates.region_of(draft.sessions[idx].template) is not None:
+            options += list(self.tf.split_new_items)  # 0.7.0 (§3.5)
+        while self._seconds(draft, idx) < target and len(draft.sessions[idx].items) < self.cap:
+            draft, added = self._add_item(draft, idx, options)
+            if not added:
+                break
+            for role in self.tf.set_roles:
+                draft = self._fill_sets(draft, idx, role.value, target)
+        return draft
 
     def _fill_goal_items(self, draft: PlanDraft, idx: int) -> PlanDraft:
         """0.5.0: the goal's own items ("when time allows", e.g. wrist work) while the session
@@ -105,19 +194,24 @@ class TimeFill:
         if self._seconds(draft, idx) > self.budget:
             return False
         volume = weekly_volume(draft.sessions, self.run.rctx)
-        return all(v <= volume_maximum(self.run.rctx, m) + 1e-9 for m, v in volume.items())
+        if not all(v <= volume_maximum(self.run.rctx, m) + 1e-9 for m, v in volume.items()):
+            return False
+        return self._unmet(draft) <= self.unmet_before
 
     def _reasons(self, it: PlanItem) -> list[Reason]:
         return _dedupe([*it.reasons, Reason(code=self.tf.reason_code)])
 
     # --- 1. sets, role by role ------------------------------------------------------------
 
-    def _fill_sets(self, draft: PlanDraft, idx: int, role: str) -> PlanDraft:
+    def _fill_sets(
+        self, draft: PlanDraft, idx: int, role: str, target: float | None = None
+    ) -> PlanDraft:
+        target = self.tf.target * self.budget if target is None else target
         changed = True
         while changed:  # one set per item per round, until full or nothing fits
             changed = False
             for k in range(len(draft.sessions[idx].items)):
-                if self._seconds(draft, idx) >= self.tf.target * self.budget:
+                if self._seconds(draft, idx) >= target:
                     return draft
                 it = draft.sessions[idx].items[k]
                 if it.role != role or not it.dosing_profile or trims_of(it.reasons):
@@ -147,17 +241,23 @@ class TimeFill:
         here = {it.exercise_id for it in items}
         if options is None:
             options = [*self._goal_items(), *self.tf.new_items]
+            if self.ctx.rules.templates.region_of(session.template) is not None:
+                options += list(self.tf.split_new_items)  # 0.7.0 (§3.5)
         light = self.ctx.rules.recovery.sport_day_light
         light_lower = (
             {p.value for p in light.lower_patterns}
             if light is not None and session.template in self.run.light
             else set()
         )  # 0.5.1: no leg item is added the day before the key sport day
+        count = Counter(it.pattern for it in items if it.role != "finisher")
         for option in options:
             pattern = option.pattern.value
             ids = set(getattr(option, "ids", ()))
-            if pattern in have or (ids and ids & here) or pattern in light_lower:
+            again = getattr(option, "repeat", False) and count[pattern] < 2  # 0.7.0
+            if (pattern in have and not again) or (ids and ids & here) or pattern in light_lower:
                 continue
+            if not self.ctx.rules.templates.allows(session.template, pattern):
+                continue  # 0.7.0 (§3.5): an upper session takes no core, a lower no shoulder
             n = 1
             while f"{session.template}F{n}" in taken:
                 n += 1
@@ -165,6 +265,9 @@ class TimeFill:
                         dosing=option.dosing)  # fmt: skip
             item = self._new_item(slot, session.template, len(items), ids)
             if item is None:
+                continue
+            if item.exercise_id in here:  # a repeat is another exercise of the pattern
+                self.run.used.pop(item.exercise_id, None)
                 continue
             fin = [i for i, it in enumerate(items) if it.role == "finisher"]
             at = fin[0] if fin else len(items)

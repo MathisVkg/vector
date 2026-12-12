@@ -129,6 +129,8 @@ class SessionRead(BaseModel):
 class PlanRead(BaseModel):
     id: int
     status: str
+    # TASK-022: set by activation when this plan replaced a mobility-only week (a notice)
+    replaced_mobility_only: bool = False
     # TASK-017: what the app shows (draft | planned | active | done | ended | archived)
     state: str = "draft"
     # TASK-017: a set of the week before was edited or deleted after this plan was made
@@ -337,10 +339,37 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
         ) from None
     plan = await store.save_draft(session, user.id, draft, meta=meta)
     profile.goal_id = strategy.goal_id  # the Plan sheet's default goal is the last one
-    if body.mobility is not None:  # TASK-021: the sheet's mobility settings are the profile's
-        profile.mobility = body.mobility.model_dump(mode="json")
+    # TASK-022: the sheet's mobility is this plan's only; Profile → Mobility is the default
     await session.commit()
     return await _read(session, plan)
+
+
+class EstimateRead(BaseModel):
+    """TASK-022: what a week of the sheet's choices would take (nothing is stored)."""
+
+    minutes: list[float]  # per training session
+    about: int  # their average, rounded
+
+
+@router.post("/plans/estimate", response_model=EstimateRead)
+async def estimate_plan(body: GenerateBody, user: CurrentUser, session: Session) -> EstimateRead:
+    """The Plan sheet's "about N min": the week planned in memory, never stored; the profile
+    is not changed. A week that can't be planned answers 422 like /plans/generate."""
+    check_goal_fields(body)
+    profile = await session.get(Profile, user.id) or default_profile(user)
+    options = jobs.options_from(body.model_dump(mode="json") | {"goal_mode": None})
+    try:
+        today = await clock.today_for(session, user.id)
+        draft, _, _ = await plan_for_goal(
+            session, user.id, profile, options, get_rules(), get_catalogue(), today
+        )
+    except (InvalidRequest, PlanRejected, PlanInvalid):
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT,
+                            detail={"code": "NO_ESTIMATE"}) from None  # fmt: skip
+    finally:
+        await session.rollback()  # nothing planned here is kept
+    minutes = [s.estimated_min for s in draft.sessions]
+    return EstimateRead(minutes=minutes, about=round(sum(minutes) / max(1, len(minutes))))
 
 
 @router.get("/plans", response_model=list[PlanListItem])
@@ -468,6 +497,9 @@ async def activate_plan(
         if moved_from is not None:
             await mobility_api.take_over_mobility(session, moved_from, plan)
         await session.commit()
+        if moved_from is not None:
+            read = await _read(session, plan)
+            return read.model_copy(update={"replaced_mobility_only": True})
     return await _read(session, plan)
 
 

@@ -268,6 +268,8 @@ export interface WeeklyLayout {
 	weeks: string[][];
 	min_rest_days_between: number;
 	example_days: string[];
+	/** 0.7.0: rest days between an upper and a lower session (null: not a split). */
+	split_rest_days_between?: number | null;
 }
 
 export interface SlotChange {
@@ -351,8 +353,10 @@ export interface RulesContent {
 		inputs: { sessions_per_week: Range; max_session_min: Range };
 	};
 	templates: {
-		sessions: Record<string, { slots: Slot[] }>;
+		sessions: Record<string, { slots: Slot[]; region?: string | null }>;
 		weekly_layouts: Record<string, WeeklyLayout>;
+		/** 0.7.0: the patterns of each split region (upper, lower). */
+		regions?: Record<string, string[]>;
 		climbing_complement: {
 			slot_changes: SlotChange[];
 			added_slots: { after: string; slot: Slot; reason_code: string | null }[];
@@ -519,6 +523,8 @@ export interface VolumeLine {
 }
 
 export interface PlanRead {
+	/** TASK-022: activation replaced a mobility-only week (a one-line notice) */
+	replaced_mobility_only?: boolean;
 	id: number;
 	status: PlanStatus;
 	state: PlanState;
@@ -616,6 +622,12 @@ export interface MobilityCheck {
 }
 
 export type MobilityCheckCreate = Omit<MobilityCheck, 'id' | 'date'> & { date?: string };
+
+/** TASK-022: what a week of the sheet's choices would take (nothing is stored). */
+export interface PlanEstimate {
+	minutes: number[];
+	about: number;
+}
 
 /** TASK-022: "Mobility only" (one week; the strength plan isn't changed). */
 export interface MobilityOnlyRequest {
@@ -968,6 +980,8 @@ export interface GoalRead {
 	extra_focus_allowed: boolean;
 	/** 0.5.0: shortest session the goal can plan (the form offers no shorter one). */
 	min_session_min?: number | null;
+	/** 0.7.0: most sessions a week the goal plans (Back after a break: 3). */
+	max_sessions?: number | null;
 }
 
 export interface GoalsRead {

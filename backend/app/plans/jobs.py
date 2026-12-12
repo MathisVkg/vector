@@ -410,13 +410,12 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
 async def _remember_goal(
     s: AsyncSession, user_id: uuid.UUID, goal_id: str | None, mobility: dict | None = None
 ) -> None:
-    """The Plan sheet's default goal is the profile's last goal. TASK-021: mobility settings
-    changed in the sheet are the profile's too (one set of settings)."""
+    """The Plan sheet's default goal is the profile's last goal. TASK-022: the sheet's mobility
+    settings are the block's only (`mobility` is ignored); Profile → Mobility is the default."""
+    del mobility
     profile = await s.get(Profile, user_id)
     if profile is not None and goal_id:
         profile.goal_id = goal_id
-    if profile is not None and mobility is not None:
-        profile.mobility = mobility
 
 
 async def last_week_summary(session: AsyncSession, plan: Plan) -> dict[str, Any]:

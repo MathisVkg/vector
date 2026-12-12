@@ -251,7 +251,7 @@ def check_structure(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
 
 
 def check_items_per_session(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
-    cap = ctx.rules.session.max_items_per_session
+    cap = ctx.rules.session.item_cap(plan.inputs.max_session_min)  # 0.7.0: long sessions
     return [
         Violation("structure", s.order, None, f"{len(s.items)} items; at most {cap} a session")
         for s in plan.sessions
@@ -276,6 +276,8 @@ def check_strategy(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     # 0.4.0 goal profiles: patterns in every session, weekly limits
     for p in st.get("required_every_session", []):
         for s in plan.sessions:
+            if not ctx.rules.templates.allows(s.template, p):
+                continue  # 0.7.0 (§3.5): every session of its region
             if not any(p in (it.pattern, it.slot_pattern) for it in s.items):
                 out.append(Violation("strategy", s.order, None, f"{p} is required every session"))
     for lim in st.get("limits", []):
@@ -355,7 +357,8 @@ def check_volume(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
 
 
 def check_spacing(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
-    """§7: no two sessions on consecutive days; at most sessions_per_week; dates in the week."""
+    """§7: no two sessions on consecutive days (0.7.0: except upper / lower of a split); at most
+    sessions_per_week; dates in the week."""
     out = []
     if len(plan.sessions) > ctx.sessions_per_week:
         out.append(
@@ -367,15 +370,25 @@ def check_spacing(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
             )
         )
     week_end = plan.week_start + timedelta(days=6)
-    dates = sorted(s.date for s in plan.sessions)
     for s in plan.sessions:
         if not plan.week_start <= s.date <= week_end:
             out.append(Violation("spacing", s.order, None, f"{s.date} is outside the week"))
         if WEEKDAYS[s.date.weekday()] != s.weekday:
             out.append(Violation("spacing", s.order, None, f"{s.date} is not a {s.weekday}"))
-    for a, b in zip(dates, dates[1:], strict=False):
-        if (b - a).days < 2:
-            out.append(Violation("spacing", None, None, f"sessions on {a} and {b} are too close"))
+    # 0.7.0 (§3.5): an upper and a lower session may be on consecutive days (a split layout);
+    # never two sessions of the same region or a full-body one (no muscle hard two days in a row)
+    t = ctx.rules.templates
+    by_date = sorted(plan.sessions, key=lambda x: x.date)
+    split = any(lay.split_rest_days_between is not None for lay in t.weekly_layouts.values())
+    for x, y in zip(by_date, by_date[1:], strict=False):
+        if (y.date - x.date).days >= 2:
+            continue
+        ra, rb = t.region_of(x.template), t.region_of(y.template)
+        if split and ra is not None and rb is not None and ra != rb and x.date != y.date:
+            continue
+        out.append(
+            Violation("spacing", None, None, f"sessions on {x.date} and {y.date} are too close")
+        )
     return out
 
 

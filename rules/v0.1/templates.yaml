@@ -1,11 +1,12 @@
 # templates.yaml – session templates and weekly layouts
 # Source: docs/training-rules-v0.1.md §3
 #
-# All templates are full body (§3). Slots are listed in session order.
+# Sessions A / B / C are full body (§3); 0.7.0 adds a split for four sessions (Upper 1 / Lower 1 /
+# Upper 2 / Lower 2, §3.5). Slots are listed in session order.
 #   role   – structural role used by the time budget (§4): main | secondary | accessory | finisher
 #   dosing – dosing profile in dosing.yaml (§5); finisher slots are dosed by session.yaml finisher
 
-version: 0.6.1
+version: 0.7.0
 
 # §3.1 – Session A / B (general_fitness)
 sessions:
@@ -44,6 +45,54 @@ sessions:
       - { id: C6, pattern: shoulder,     role: accessory, dosing: shoulder }
       - { id: C7, pattern: conditioning, role: finisher,  optional: true }
 
+  # 0.7.0 (§3.5) – the four-session split. A template's `region` names the patterns it trains
+  # (`regions` below): per-session requirements of a preset or goal go only to sessions whose
+  # region has their patterns, and sessions of different regions may be on consecutive days
+  # (weekly_layouts `split_rest_days_between`). Upper 1 is horizontal (push and pull mains),
+  # Upper 2 vertical; Lower 1 knee-dominant (squat main), Lower 2 hip-dominant (hinge main).
+  # Each lower session has a core item; each upper session a shoulder-care item. Weekly volume
+  # stays within the §6 caps (the split spreads it, it adds none).
+  U1:
+    region: upper
+    slots:
+      - { id: U1a, pattern: h_push,       role: main,      dosing: main }
+      - { id: U1b, pattern: h_pull,       role: main,      dosing: main }
+      - { id: U1c, pattern: v_pull,       role: secondary, dosing: secondary }
+      - { id: U1d, pattern: shoulder,     role: accessory, dosing: shoulder }
+      - { id: U1e, pattern: isolation,    role: accessory, dosing: accessory }
+      - { id: U1f, pattern: conditioning, role: finisher,  optional: true }
+  L1:
+    region: lower
+    slots:
+      - { id: L1a, pattern: squat,        role: main,      dosing: main }
+      - { id: L1b, pattern: hinge,        role: secondary, dosing: secondary }
+      - { id: L1c, pattern: core_ext,     role: accessory, dosing: core }
+      - { id: L1d, pattern: lunge,        role: accessory, dosing: accessory }
+      - { id: L1e, pattern: conditioning, role: finisher,  optional: true }
+  U2:
+    region: upper
+    slots:
+      - { id: U2a, pattern: v_push,       role: main,      dosing: main }
+      - { id: U2b, pattern: v_pull,       role: main,      dosing: main }
+      - { id: U2c, pattern: h_push,       role: secondary, dosing: secondary }
+      - { id: U2d, pattern: shoulder,     role: accessory, dosing: shoulder }
+      - { id: U2e, pattern: isolation,    role: accessory, dosing: accessory }
+      - { id: U2f, pattern: conditioning, role: finisher,  optional: true }
+  L2:
+    region: lower
+    slots:
+      - { id: L2a, pattern: hinge,        role: main,      dosing: main }
+      - { id: L2b, pattern: lunge,        role: secondary, dosing: secondary }
+      - { id: L2c, pattern: core_rot,     role: accessory, dosing: core }
+      - { id: L2d, pattern: squat,        role: accessory, dosing: accessory }
+      - { id: L2e, pattern: conditioning, role: finisher,  optional: true }
+
+# 0.7.0 (§3.5) – the patterns of each region (a template without `region` is full body: all).
+# The finisher (conditioning) and mobility belong to every session.
+regions:
+  upper: [h_push, v_push, h_pull, v_pull, shoulder, isolation]
+  lower: [squat, lunge, hinge, core_ext, core_rot, calves]
+
 # 0.4.0 (§3.4) – short variants, used when max_session_min ≤ session.yaml short_sessions
 # (40 min): each session keeps only these slots, per goal mode (ids after the §3.3 changes).
 # General fitness: the three mains and the core item. Climbing complement: the three push and
@@ -54,10 +103,18 @@ short_sessions:
       A: [A1, A2, A3, A5]
       B: [B1, B2, B3, B5]
       C: [C1, C2, C3, C5]
+      U1: [U1a, U1b, U1d, U1e]      # 0.7.0: four items (≥ 4 exercises, §3.5): 2 mains + 2 short
+      L1: [L1a, L1b, L1c, L1d]
+      U2: [U2a, U2b, U2d, U2e]
+      L2: [L2a, L2b, L2c, L2d]
     climbing_complement:
       A: [A1, A2, A3, A6]
       B: [B1, B2, B2a, B6]
       C: [C1, C2, C2a, C6]
+      U1: [U1a, U1c, U1d, U1e]      # 0.7.0: the two push slots, shoulder, arms (no pull main)
+      L1: [L1a, L1b, L1c, L1d]
+      U2: [U2a, U2c, U2d, U2e]
+      L2: [L2a, L2b, L2c, L2d]
 
 # §3.2 – weekly layouts, keyed by sessions per week.
 # Two sessions: week 1 / week 2 alternate. Three sessions (0.3.0): A / B / C every week, so no
@@ -71,6 +128,14 @@ weekly_layouts:
     weeks: [[A, B, C]]
     min_rest_days_between: 1      # ">= 1 rest day between", e.g. Mon / Wed / Fri
     example_days: [mon, wed, fri]
+  # 0.7.0 (§3.5): Upper 1 / Lower 1 / Upper 2 / Lower 2 every week. Sessions of different regions
+  # may be on consecutive days (upper then lower); the same region never (no muscle trained hard
+  # two days in a row): the layout alternates, so any four days work in this order.
+  4:
+    weeks: [[U1, L1, U2, L2]]
+    min_rest_days_between: 1      # between sessions of the same region (or full body)
+    split_rest_days_between: 0    # between an upper and a lower session
+    example_days: [mon, tue, thu, fri]
 
 # §3.3 – climbing_complement modifications, applied on top of sessions A / B / C
 climbing_complement:
@@ -86,6 +151,13 @@ climbing_complement:
     - { slot: C2, set_dosing: main_push }
     - { slot: C3, set_dosing: main_pull, reason_code: climbing_recovery }
     - { slot: C4, replace_pattern: hinge }   # C2a already adds the horizontal push
+    # 0.7.0 (§3.5): the upper sessions keep two pushes each and less pulling (climbing is the
+    # pulling): U1's vertical pull becomes a vertical push, the pull mains 2 sets (main_pull).
+    - { slot: U1a, set_dosing: main_push }
+    - { slot: U1b, set_dosing: main_pull, reason_code: climbing_recovery }
+    - { slot: U1c, replace_pattern: v_push, reason_code: climbing_antagonist }
+    - { slot: U2a, set_dosing: main_push }
+    - { slot: U2b, replace_pattern: h_pull, set_dosing: main_pull, reason_code: climbing_recovery }
   added_slots:
     # §3.3 push: ">= 2 push slots per session (h_push + v_push)" – B only has v_push
     - after: B2
@@ -94,9 +166,9 @@ climbing_complement:
     - after: C2
       reason_code: climbing_antagonist
       slot: { id: C2a, pattern: h_push, role: main, dosing: main_push }
-  min_push_slots_per_session: 2       # §3.3 push
+  min_push_slots_per_session: 2       # §3.3 push (0.7.0: sessions whose region has push patterns)
   push_patterns: [h_push, v_push]
-  shoulder_slot:                      # §3.3 shoulder slot
+  shoulder_slot:                      # §3.3 shoulder slot (0.7.0: sessions whose region has it)
     mandatory: true                   # never removed by the time budget (§4 step 4)
     prefer: [external_rotation, rear_delt]
   full_volume_patterns: [squat, lunge, hinge]   # §3.3 legs
