@@ -450,7 +450,11 @@ async def activate_plan(
                 Plan.id != plan.id,
             )
         )
+        moved_from = None
         if other is not None:
+            if other.planner == mobility_api.MOBILITY_ONLY:
+                replace = True  # TASK-022: a mobility-only week gives way (its sessions move)
+                moved_from = other
             if not replace:
                 raise HTTPException(
                     status.HTTP_409_CONFLICT,
@@ -461,6 +465,8 @@ async def activate_plan(
             await session.flush()  # the unique "one active per week" index
         plan.status = "active"
         plan.activated_at = datetime.now(UTC)
+        if moved_from is not None:
+            await mobility_api.take_over_mobility(session, moved_from, plan)
         await session.commit()
     return await _read(session, plan)
 

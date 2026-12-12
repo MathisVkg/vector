@@ -617,6 +617,22 @@ export interface MobilityCheck {
 
 export type MobilityCheckCreate = Omit<MobilityCheck, 'id' | 'date'> & { date?: string };
 
+/** TASK-022: "Mobility only" (one week; the strength plan isn't changed). */
+export interface MobilityOnlyRequest {
+	week_start: string;
+	days: Weekday[];
+	settings?: MobilitySettings;
+}
+
+export interface MobilityOnlyPreview {
+	planned: boolean;
+	plan_id: number | null;
+	adds: string[];
+	replaces: number;
+	kept: number;
+	skipped: string[];
+}
+
 export interface MobilityRead {
 	settings: Required<MobilitySettings>;
 	checks: MobilityCheck[];
@@ -820,7 +836,7 @@ export interface BlockOutline {
 }
 
 export interface PlannerMeta {
-	planner: 'llm' | 'rule_fallback' | 'rule' | 'strategist';
+	planner: 'llm' | 'rule_fallback' | 'rule' | 'strategist' | 'mobility_only';
 	model?: string;
 	brief_chars?: number;
 	brief_tokens_est?: number;

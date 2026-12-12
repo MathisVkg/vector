@@ -476,6 +476,9 @@ def add_session_parts(
             continue
         fitted = _Fitter(sel, draft, si, part, removable, valid, max_session_min, cooldown)
         chosen, base, removed, done, shorten = fitted.run()
+        if chosen is None:  # 0.6.1: a short part on the untouched session, nothing dropped
+            chosen = _short_part(sel, draft, si, part, valid, max_session_min, cooldown)
+            base, removed, done, shorten = s, [], ["short part"], True
         if chosen is None:
             actions.append(f"{s.template}{s.order}: no room for the mobility part")
             continue
@@ -489,6 +492,41 @@ def add_session_parts(
         )
     after = [s.estimated_min for s in draft.sessions]
     return PartResult(draft, actions, before, after)
+
+
+def _short_part(
+    sel: Selector,
+    draft: PlanDraft,
+    si: int,
+    part: list[PlanItem],
+    valid: Callable[[PlanDraft], bool],
+    max_session_min: int,
+    cooldown: int,
+) -> list[PlanItem] | None:
+    """0.6.1: when the full part can't fit, 2–3 holds of one round each (2–4 min) within the
+    session's time; it replaces the cool-down too, so a 3-min part costs no time."""
+    short = sel.cfg.session_part.short
+    if short is None:
+        return None
+    s = draft.sessions[si]
+    used = session_seconds(s.items, sel.catalogue, sel.rules, max_session_min)
+    room = max_session_min * 60 - (used - cooldown)
+    first = set(sel.cfg.session_part.first_areas)
+    for n in range(short.items.max, short.items.min - 1, -1):
+        items = [it.model_copy(update={"sets": 1}) for it in part[:n]]
+        if len(items) < n or not any(first & _areas(sel, it) for it in items):
+            continue
+        total = sel.seconds(items)
+        if not short.duration.min <= total <= min(short.duration.max, room):
+            continue
+        if valid(_replace(draft, si, _with(s, items, []))):
+            return items
+    return None
+
+
+def _areas(sel: Selector, it: PlanItem) -> set[str]:
+    ex = sel.catalogue.get(it.exercise_id)
+    return set(ex.mobility.areas) if ex is not None and ex.mobility is not None else set()
 
 
 def _with(base: PlanSession, items: list[PlanItem], removed: list[RemovedSlot]) -> PlanSession:

@@ -1329,9 +1329,17 @@ class MobilityAreas(Frozen):
     always: tuple[Name, ...] = Field(min_length=1)
     optional: tuple[Name, ...] = ()
     later: tuple[Name, ...] = ()
+    labels: dict[Name, str] = {}  # 0.6.1: readable names for reason sentences
 
     def all(self) -> tuple[str, ...]:
         return (*self.always, *self.optional, *self.later)
+
+
+class MobilityShortPart(Frozen):
+    """0.6.1: the short part when the full one can't fit."""
+
+    duration: Range
+    items: Range
 
 
 class MobilityPart(Frozen):
@@ -1345,6 +1353,7 @@ class MobilityPart(Frozen):
     trim_order: tuple[Literal["finisher", "accessory", "shorten"], ...]
     reason_code: Name
     trim_reason_code: Name
+    short: MobilityShortPart | None = None  # 0.6.1
 
 
 class MobilityRestDay(Frozen):

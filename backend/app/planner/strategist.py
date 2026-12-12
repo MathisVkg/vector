@@ -110,9 +110,12 @@ def add_mobility(
     )
     meta: dict[str, Any] = {"settings": settings.model_dump(mode="json")}
     if settings.in_sessions:
+        # TASK-022: the plan's own warnings (an unmet goal rule, a relaxed one) are added after
+        # this step, so a change is valid when it adds no violation the strength plan lacks
+        base = {str(v) for v in validate_plan(draft, ctx.rules, ctx.catalogue)}
 
         def valid(d: PlanDraft) -> bool:
-            return not validate_plan(d, ctx.rules, ctx.catalogue)
+            return {str(v) for v in validate_plan(d, ctx.rules, ctx.catalogue)} <= base
 
         res = mobility.add_session_parts(
             draft,

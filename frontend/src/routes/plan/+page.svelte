@@ -30,7 +30,7 @@
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import { goalLabel, goalOrModeLabel, label, message } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { localIsoDate, weekHasDaysLeft } from '#lib/today.js';
+	import { localIsoDate } from '#lib/today.js';
 	import { CONFIRM_MS, jobOutcome, nextMonday, PAST_SHOWN, planPage } from '#lib/plans/planpage.js';
 	import { dayMonth } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
@@ -41,8 +41,6 @@
 	const rules = $derived(data.rules.ok ? data.rules.data : null);
 	const goals = $derived(data.goals.ok ? data.goals.data : null);
 	const profile = $derived(data.me.ok ? data.me.data.profile : null);
-	// TASK-012: the admin-only test toggle ("plan as if trained recently")
-	const admin = $derived(data.me.ok && data.me.data.is_superuser);
 	const today = localIsoDate(new Date());
 
 	// §7: never switched automatically, only suggested
@@ -112,32 +110,7 @@
 	let weekError = $state<string | null>(null);
 	let weekBusy = $state(false);
 
-	// TASK-021: "Add mobility to this week": rest-day sessions from today (strength untouched)
-	let mobilityBusy = $state(false);
-	let mobilityMsg = $state<string | null>(null);
-	const canAddMobility = $derived(
-		Boolean(
-			current &&
-			current.status === 'active' &&
-			!current.sessions.some((s) => s.kind === 'mobility') &&
-			weekHasDaysLeft(current, today)
-		)
-	);
-	async function addMobility() {
-		if (!current) return;
-		mobilityBusy = true;
-		mobilityMsg = null;
-		try {
-			const plan = await api.addMobilityToWeek(current.id);
-			const n = plan.sessions.filter((s) => s.kind === 'mobility').length;
-			mobilityMsg = n ? m.mobility_added({ n: String(n) }) : m.mobility_added_none();
-			await invalidate('app:plans');
-		} catch (err) {
-			mobilityMsg = errorMessage(err);
-		} finally {
-			mobilityBusy = false;
-		}
-	}
+	// TASK-022: "Add mobility to this week" moved into the Plan sheet ("Mobility only")
 	async function planBlockWeek() {
 		if (!block) return;
 		weekBusy = true;
@@ -244,19 +217,8 @@
 				{/if}
 			</p>
 			{#if activateError}<p class="form-error" role="alert">{activateError}</p>{/if}
-			{#if mobilityMsg}<p class="muted small" role="status">{mobilityMsg}</p>{/if}
 		</div>
 		<div class="row">
-			{#if canAddMobility && week.plan?.id === current?.id}
-				<Button
-					variant="ghost"
-					onclick={addMobility}
-					disabled={mobilityBusy}
-					title={m.mobility_add_week_help()}
-				>
-					{m.mobility_add_week()}
-				</Button>
-			{/if}
 			{#if week.open && week.plan}
 				<Button href={resolve('/plan/[id]', { id: String(week.plan.id) })}>
 					{m.block_open_week()}
@@ -395,7 +357,7 @@
 {#if !data.rules.ok}<ErrorBox error={data.rules.error} />{/if}
 {#if !data.goals.ok}<ErrorBox error={data.goals.error} />{/if}
 {#if rules && goals}
-	<Sheet bind:open={sheetOpen} title={m.sheet_title()} wide>
+	<Sheet bind:open={sheetOpen} title={m.sheet_title()} plan>
 		{#if sheetOpen}
 			<PlanSheet
 				{rules}
@@ -403,8 +365,8 @@
 				{goals}
 				weekStart={sheetWeek}
 				lastSession={data.lastSession}
-				{admin}
 				onstarted={started}
+				oncancel={() => (sheetOpen = false)}
 			/>
 		{/if}
 	</Sheet>

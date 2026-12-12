@@ -99,8 +99,8 @@ export interface Report {
 }
 
 export function report(meta: PlannerMeta | null | undefined): Report | null {
-	// TASK-012: rule and strategist weeks have no assistant report
-	if (!meta || meta.planner === 'rule' || meta.planner === 'strategist') return null;
+	// TASK-012: rule and strategist weeks have no assistant report (TASK-022: nor mobility only)
+	if (!meta || ['rule', 'strategist', 'mobility_only'].includes(meta.planner)) return null;
 	return {
 		byRules: meta.planner === 'rule_fallback',
 		model: meta.model ?? null,

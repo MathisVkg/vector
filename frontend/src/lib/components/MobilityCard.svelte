@@ -157,15 +157,15 @@
 			<tbody>
 				{#each checks as c (c.id)}
 					<tr>
-						<td>{dayMonth(c.date)}</td>
-						<td>
+						<td class="date">{dayMonth(c.date)}</td>
+						<td data-label={m.mobility_check_toe_touch()}>
 							{c.toe_touch_cm === null ? '–' : m.mobility_check_cm({ cm: String(c.toe_touch_cm) })}
 						</td>
-						<td>
+						<td data-label={m.mobility_check_deep_squat()}>
 							{c.deep_squat_s === null ? '–' : m.mobility_check_s({ s: String(c.deep_squat_s) })}
 						</td>
-						<td>{reachText(c.overhead_reach)}</td>
-						<td>
+						<td data-label={m.mobility_check_overhead()}>{reachText(c.overhead_reach)}</td>
+						<td class="del">
 							<IconButton
 								label={m.mobility_check_delete({ date: dayMonth(c.date) })}
 								onclick={() => remove(c)}
@@ -225,5 +225,49 @@
 	.checks th {
 		font-weight: 500;
 		color: var(--text-2);
+	}
+
+	/* TASK-022: on a phone each check is a small block (date and delete, then the three values
+	   with their names), instead of four squeezed columns */
+	@media (max-width: 599px) {
+		.checks thead {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip: rect(0 0 0 0);
+		}
+
+		.checks tr {
+			display: grid;
+			grid-template-columns: 1fr auto;
+			column-gap: var(--space-3);
+			padding: var(--space-2) 0;
+			border-bottom: 1px solid var(--border);
+		}
+
+		.checks td {
+			display: flex;
+			justify-content: space-between;
+			gap: var(--space-3);
+			padding: 2px 0;
+			border: none;
+			grid-column: 1;
+		}
+
+		.checks td[data-label]::before {
+			content: attr(data-label);
+			color: var(--text-2);
+		}
+
+		.checks td.date {
+			font-weight: 600;
+		}
+
+		.checks td.del {
+			grid-column: 2;
+			grid-row: 1;
+			padding: 0;
+		}
 	}
 </style>

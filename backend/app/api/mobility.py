@@ -11,7 +11,8 @@ week" and swapping a mobility item.
 """
 
 import datetime as dt
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -25,12 +26,14 @@ from app.exercises import get_catalogue
 from app.planner import mobility
 from app.planner.mobility import MobilitySettings
 from app.plans import store
-from app.plans.schema import Reason
+from app.plans.schema import WEEKDAYS, PlanDraft, PlanInputs, Reason, Weekday
+from app.plans.service import active_capabilities
 from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
-from app.profiles.tables import Profile
+from app.profiles.tables import Profile, UserExercisePref, UserLimitation
 from app.profiles.users import CurrentUser, current_user, default_profile
 from app.rules import get_rules
-from app.tracking.tables import MobilityCheck
+from app.tracking.history import training_log
+from app.tracking.tables import MobilityCheck, SessionLog
 from app.validator.rules_math import exclusion, item_seconds, session_seconds
 
 router = APIRouter(tags=["mobility"], dependencies=[Depends(current_user)])
@@ -59,12 +62,6 @@ class MobilityRead(BaseModel):
     checks: list[CheckRead]  # newest first
     check_every_weeks: int
     safety_key: str
-
-
-class AddBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    settings: MobilitySettings | None = None  # default: the profile's (turned on)
 
 
 def _check(c: MobilityCheck) -> CheckRead:
@@ -158,13 +155,13 @@ async def _plan(session: AsyncSession, user: CurrentUser, plan_id: int) -> Plan:
     return plan
 
 
-async def _previous_mobility(session: AsyncSession, plan: Plan) -> list:
+async def _previous_mobility(session: AsyncSession, user_id, week_start: dt.date) -> list:
     """Last week's mobility items (progression), from the user's plan of the week before."""
     prev = await session.scalar(
         select(Plan)
         .where(
-            Plan.user_id == plan.user_id,
-            Plan.week_start == plan.week_start - timedelta(days=7),
+            Plan.user_id == user_id,
+            Plan.week_start == week_start - timedelta(days=7),
             Plan.status.in_(("active", "done", "ended")),
         )
         .order_by(Plan.id.desc())
@@ -175,40 +172,160 @@ async def _previous_mobility(session: AsyncSession, plan: Plan) -> list:
     return mobility.mobility_items(store.to_draft(prev, await store.plan_rows(session, prev)))
 
 
-@router.post("/plans/{plan_id}/mobility")
-async def add_mobility_to_week(plan_id: int, body: AddBody, user: CurrentUser, session: Session):
-    """Rest-day mobility sessions for this week, from today on, on days without a training
-    session or a mobility session. The plan's training sessions and logs are not touched."""
-    from app.api.plans import _read as plan_read  # the plans module imports a lot
+# --- "Mobility only" (TASK-022) ------------------------------------------------------------
 
-    plan = await _plan(session, user, plan_id)
-    if plan.status not in ("active", "draft"):
-        raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "PLAN_NOT_CURRENT"})
+MOBILITY_ONLY = "mobility_only"  # the planner name of a week with only mobility sessions
+
+
+class MobilityOnlyBody(BaseModel):
+    """The Plan sheet's "Mobility only": mobility sessions on the chosen days of one week."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    week_start: dt.date
+    days: list[Weekday] = Field(min_length=1, max_length=7)
+    settings: MobilitySettings | None = None  # length and areas; default: the profile's
+
+
+class MobilityOnlyPreview(BaseModel):
+    planned: bool  # the week already has an active plan (its strength sessions never change)
+    plan_id: int | None
+    adds: list[dt.date]  # the new mobility sessions' days
+    replaces: int  # the week's mobility sessions not logged yet (from today on): replaced
+    kept: int  # logged (or past) mobility sessions: never changed
+    skipped: list[dt.date]  # chosen days that are training days, kept sessions or past
+
+
+@dataclass
+class _Week:
+    plan: Plan | None
+    rows: list
+    draft: PlanDraft | None
+    keep: list[PlanSessionRow]
+    replace: list[PlanSessionRow]
+    adds: list[dt.date]
+    skipped: list[dt.date]
+    first: dt.date
+
+
+async def _logged_session_ids(session: AsyncSession, plan_id: int) -> set[int]:
+    return set(
+        await session.scalars(
+            select(SessionLog.plan_session_id).where(
+                SessionLog.plan_id == plan_id, SessionLog.plan_session_id.is_not(None)
+            )
+        )
+    )
+
+
+async def _week(session: AsyncSession, user: CurrentUser, body: MobilityOnlyBody) -> _Week:
+    if body.week_start.weekday() != 0:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"code": "NOT_MONDAY"})
     today = await clock.today_for(session, user.id)
-    if plan.week_start + timedelta(days=6) < today:
+    if body.week_start + timedelta(days=6) < today:
         raise HTTPException(status.HTTP_409_CONFLICT, detail={"code": "WEEK_OVER"})
-    profile = await _profile(session, user)
-    settings = body.settings or settings_of(profile)
-    settings = settings.model_copy(update={"enabled": True})
-    if body.settings is not None or not profile.mobility:
-        profile.mobility = settings.model_dump(mode="json")  # one set of settings
+    first = max(today, body.week_start)
+    chosen = sorted(body.week_start + timedelta(days=WEEKDAYS.index(d)) for d in set(body.days))
+    plan = await session.scalar(
+        select(Plan).where(
+            Plan.user_id == user.id, Plan.week_start == body.week_start, Plan.status == "active"
+        )
+    )
+    if plan is None:
+        adds = [d for d in chosen if d >= first]
+        return _Week(None, [], None, [], [], adds, [d for d in chosen if d < first], first)
     rows = await store.plan_rows(session, plan)
     draft = store.to_draft(plan, rows)
+    logged = await _logged_session_ids(session, plan.id)
+    mob = [r for r, _ in rows if r.length_min is not None]
+    keep = [r for r in mob if r.id in logged or r.date < first]  # logged or past: never changed
+    replace = [r for r in mob if r not in keep]
+    taken = {s.date for s in draft.sessions} | {r.date for r in keep}
+    adds = [d for d in chosen if d >= first and d not in taken]
+    return _Week(plan, rows, draft, keep, replace, adds, [d for d in chosen if d not in adds],
+                 first)  # fmt: skip
+
+
+def _settings(body: MobilityOnlyBody, profile: Profile) -> MobilitySettings:
+    base = body.settings or settings_of(profile)
+    return base.model_copy(update={"enabled": True, "rest_days": list(body.days)})
+
+
+@router.post("/plans/mobility-only/preview", response_model=MobilityOnlyPreview)
+async def mobility_only_preview(
+    body: MobilityOnlyBody, user: CurrentUser, session: Session
+) -> MobilityOnlyPreview:
+    """What "Plan mobility" would do (the sheet's summary line): nothing is changed."""
+    w = await _week(session, user, body)
+    return MobilityOnlyPreview(planned=w.plan is not None,
+                               plan_id=w.plan.id if w.plan else None, adds=w.adds,
+                               replaces=len(w.replace), kept=len(w.keep),
+                               skipped=w.skipped)  # fmt: skip
+
+
+async def _inputs(
+    session: AsyncSession, user_id, profile: Profile, week_start: dt.date
+) -> PlanInputs:
+    """A mobility-only week's inputs: what the mobility selector filters on (equipment, level,
+    likes / dislikes, joint limits with consent, climbing days for the grip rule)."""
+    setup_id, caps = await active_capabilities(session, user_id)
+    limitations = {}
+    if profile.health_consent_at is not None:
+        limitations = {
+            r.joint: r.severity
+            for r in await session.scalars(
+                select(UserLimitation).where(UserLimitation.user_id == user_id)
+            )
+        }
+    prefs = {
+        r.exercise_id: r.pref
+        for r in await session.scalars(
+            select(UserExercisePref).where(UserExercisePref.user_id == user_id)
+        )
+    }
+    window = (week_start - timedelta(days=1), week_start + timedelta(days=7))
+    log = await training_log(session, user_id, week_start, window)
+    return PlanInputs(
+        goal_mode=profile.goal_mode,
+        level=profile.level,
+        sessions_per_week=0,
+        max_session_min=profile.max_session_min,
+        finisher=profile.finisher,
+        days=[],
+        layout_week=0,
+        days_since_last_session=None,
+        limitations=dict(sorted(limitations.items())),
+        prefs=dict(sorted(prefs.items())),
+        climbing_days=sorted(c for c in log.climbing_days if window[0] <= c <= window[1]),
+        setup_id=setup_id,
+        capabilities=caps,
+    )
+
+
+async def add_rest_day_sessions(
+    session: AsyncSession,
+    plan: Plan,
+    rows: list,
+    draft: PlanDraft,
+    settings: MobilitySettings,
+    first: dt.date,
+    skip: set[dt.date],
+) -> int:
+    """Rest-day mobility sessions on the plan's free chosen days from `first` on (never on a
+    training day or a day in `skip`); only new rows: the rest of the plan is not touched."""
     rules, cat = get_rules(), get_catalogue()
     sel = mobility.selector_for(
-        draft, rules, cat, settings, prev_items=await _previous_mobility(session, plan)
-    )
+        draft, rules, cat, settings,
+        prev_items=await _previous_mobility(session, plan.user_id, plan.week_start),
+    )  # fmt: skip
     for it in mobility.mobility_items(draft):  # the week's own mobility counts for variety
         ex = cat.get(it.exercise_id)
         if ex is not None:
             sel.week_used[sel.family(ex)] += 1
     training, sport, matches = mobility.week_days(draft)
-    taken = {s.date for s in draft.mobility_sessions}
-    first = max(today, plan.week_start)
-    new = mobility.rest_day_sessions(sel, plan.week_start, training | taken, sport, matches,
+    new = mobility.rest_day_sessions(sel, plan.week_start, training | skip, sport, matches,
                                      first_day=first)  # fmt: skip
-    start = max((s.order for s, _ in rows), default=0) + 1
-    start = max(start, mobility.FIRST_ORDER + len(draft.mobility_sessions))
+    start = max([mobility.FIRST_ORDER - 1, *(r.order for r, _ in rows)]) + 1
     for k, s in enumerate(new):
         row = PlanSessionRow(plan_id=plan.id, order=start + k, date=s.date, weekday=s.weekday,
                              template=s.template, estimated_min=s.estimated_min, removed=[],
@@ -217,8 +334,77 @@ async def add_mobility_to_week(plan_id: int, body: AddBody, user: CurrentUser, s
         await session.flush()
         for it in s.items:
             session.add(PlanItemRow(session_id=row.id, **store.item_columns(it)))
+    return len(new)
+
+
+@router.post("/plans/mobility-only", status_code=status.HTTP_201_CREATED)
+async def mobility_only(body: MobilityOnlyBody, user: CurrentUser, session: Session):
+    """TASK-022 "Mobility only" (one week). An empty week: a plan with only mobility sessions on
+    the chosen days. A planned week: mobility sessions on its free chosen days; its strength
+    sessions never change, logged (or past) mobility sessions are kept, the others replaced.
+    The profile's settings are not changed (mobility in strength plans stays as chosen)."""
+    from app.api.plans import _read as plan_read  # the plans module imports a lot
+
+    w = await _week(session, user, body)
+    if not w.adds:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, detail={"code": "NO_FREE_DAYS"})
+    profile = await _profile(session, user)
+    settings = _settings(body, profile)
+    rules, cat = get_rules(), get_catalogue()
+    if w.plan is None:
+        inputs = await _inputs(session, user.id, profile, body.week_start)
+        empty = PlanDraft(week_start=body.week_start, planner=MOBILITY_ONLY,
+                          rules_version=rules.version, rules_hash=rules.content_hash,
+                          catalogue_hash=cat.content_hash, inputs=inputs,
+                          sessions=[])  # fmt: skip
+        sel = mobility.selector_for(
+            empty, rules, cat, settings,
+            prev_items=await _previous_mobility(session, user.id, body.week_start),
+        )  # fmt: skip
+        new = mobility.rest_day_sessions(sel, body.week_start, set(), set(), set(),
+                                         first_day=w.first)  # fmt: skip
+        draft = empty.model_copy(update={"mobility_sessions": new})
+        plan = await store.save_draft(session, user.id, draft,
+                                      meta={"planner": MOBILITY_ONLY, "mobility_only": True,
+                                            "mobility": {"settings": settings.model_dump(
+                                                mode="json")}})  # fmt: skip
+        plan.status = "active"
+        plan.activated_at = datetime.now(UTC)
+        await session.commit()
+        return await plan_read(session, plan)
+    items = {r.id: its for r, its in w.rows}
+    for r in w.replace:  # unlogged, from today on: the rows and their items
+        for it in items.get(r.id, []):
+            await session.delete(it)
+        await session.delete(r)
+    await session.flush()
+    plan = w.plan
+    rows = await store.plan_rows(session, plan)
+    draft = store.to_draft(plan, rows)
+    await add_rest_day_sessions(session, plan, rows, draft, settings, w.first,
+                                {r.date for r in w.keep})  # fmt: skip
     await session.commit()
     return await plan_read(session, plan)
+
+
+async def take_over_mobility(session: AsyncSession, old: Plan, new: Plan) -> int:
+    """TASK-022: a strength plan replaces a mobility-only week; the week's unlogged mobility
+    sessions from today on move to the new plan's free days (logged ones stay with the old
+    plan, which is then ended). Returns how many moved."""
+    today = await clock.today_for(session, new.user_id)
+    logged = await _logged_session_ids(session, old.id)
+    new_rows = await store.plan_rows(session, new)
+    busy = {r.date for r, _ in new_rows}
+    order = max([mobility.FIRST_ORDER - 1, *(r.order for r, _ in new_rows)])
+    moved = 0
+    for r, _ in sorted(await store.plan_rows(session, old), key=lambda x: x[0].date):
+        if r.length_min is None or r.id in logged or r.date < today or r.date in busy:
+            continue
+        order += 1
+        r.plan_id, r.order = new.id, order
+        busy.add(r.date)
+        moved += 1
+    return moved
 
 
 # --- swapping a mobility item ----------------------------------------------------------------

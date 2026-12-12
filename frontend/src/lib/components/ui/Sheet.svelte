@@ -10,7 +10,8 @@
 		title,
 		children,
 		footer,
-		wide = false
+		wide = false,
+		plan = false
 	}: {
 		open?: boolean;
 		title: string;
@@ -18,6 +19,9 @@
 		footer?: Snippet;
 		/** TASK-015: a wide dialog on desktop (from 1000 px), e.g. the two-column Plan sheet */
 		wide?: boolean;
+		/** TASK-022: the Plan sheet – a fixed size from 800 px (980 × up to 800 px), a full-height
+		 *  bottom sheet below; the content lays itself out (no padding, no scrolling here) */
+		plan?: boolean;
 	} = $props();
 
 	let dialog: HTMLDialogElement | undefined = $state();
@@ -43,7 +47,15 @@
 	}
 </script>
 
-<dialog bind:this={dialog} class="sheet" class:wide aria-label={title} {onclose} onclick={backdrop}>
+<dialog
+	bind:this={dialog}
+	class="sheet"
+	class:wide
+	class:plan
+	aria-label={title}
+	{onclose}
+	onclick={backdrop}
+>
 	<div class="inner">
 		<header>
 			<h2>{title}</h2>
@@ -121,6 +133,27 @@
 		justify-content: flex-end;
 	}
 
+	.sheet.plan .inner {
+		height: 100%;
+	}
+
+	.sheet.plan .body {
+		flex: 1;
+		min-height: 0;
+		padding: 0;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+	}
+
+	@media (min-width: 800px) {
+		.sheet.plan {
+			width: min(980px, calc(100% - 2 * var(--space-6)));
+			height: min(800px, calc(100dvh - 2 * var(--space-6)));
+			max-height: none;
+		}
+	}
+
 	@media (min-width: 1000px) {
 		.sheet.wide {
 			width: min(68rem, calc(100% - 2 * var(--space-6)));
@@ -137,6 +170,11 @@
 			border-bottom: none;
 			max-height: 88vh;
 			padding-bottom: env(safe-area-inset-bottom);
+		}
+
+		.sheet.plan {
+			height: calc(100dvh - var(--space-3));
+			max-height: none;
 		}
 
 		.sheet[open] {

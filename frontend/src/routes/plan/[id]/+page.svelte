@@ -109,6 +109,9 @@
 					{message(blockWeekKey(plan.planner_meta), { n: String(plan.week_index ?? '') })}
 				</a>
 			{/if}
+			{#if plan.planner_meta.planner === 'mobility_only'}
+				<p>{m.sheet_mobility_only_panel()}</p>
+			{/if}
 			{#if plan.planner_meta.week_note}<p>{plan.planner_meta.week_note}</p>{/if}
 			{#if focusLine}<p class="small">{focusLine}</p>{/if}
 			{#if plan.planner_meta.no_logs_last_week}

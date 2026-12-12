@@ -6,7 +6,8 @@
 		label,
 		onchange
 	}: {
-		options: { value: T; label: string }[];
+		/** TASK-022: `disabled` greys an option out (e.g. a length under the goal's minimum) */
+		options: { value: T; label: string; disabled?: boolean }[];
 		value: T;
 		label: string;
 		onchange?: (value: T) => void;
@@ -26,7 +27,11 @@
 					: 0;
 		if (!dir) return;
 		event.preventDefault();
-		const next = options[(index + dir + options.length) % options.length];
+		let next = options[(index + dir + options.length) % options.length];
+		for (let k = 2; next.disabled && k <= options.length; k++) {
+			next = options[(index + dir * k + options.length * k) % options.length];
+		}
+		if (next.disabled) return;
 		pick(next.value);
 		const group = (event.currentTarget as HTMLElement).parentElement;
 		(group?.querySelector(`[data-value="${next.value}"]`) as HTMLElement | null)?.focus();
@@ -42,6 +47,7 @@
 			tabindex={value === opt.value ? 0 : -1}
 			data-value={opt.value}
 			class:on={value === opt.value}
+			disabled={opt.disabled}
 			onclick={() => pick(opt.value)}
 			onkeydown={(e) => key(e, i)}
 		>
@@ -70,7 +76,12 @@
 		font: 500 13px var(--font);
 	}
 
-	button:hover:not(.on) {
+	button:disabled {
+		opacity: 0.4;
+		cursor: not-allowed;
+	}
+
+	button:hover:not(.on):not(:disabled) {
 		color: var(--text);
 	}
 

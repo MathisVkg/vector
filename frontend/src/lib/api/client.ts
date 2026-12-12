@@ -9,6 +9,8 @@ import type {
 	ExerciseSummary,
 	MobilityCheck,
 	MobilityCheckCreate,
+	MobilityOnlyPreview,
+	MobilityOnlyRequest,
 	MobilityRead,
 	MobilitySettings,
 	Health,
@@ -312,8 +314,11 @@ export const api = {
 	addMobilityCheck: (body: MobilityCheckCreate) =>
 		request<MobilityCheck>('POST', '/me/mobility/checks', body),
 	deleteMobilityCheck: (id: number) => request<void>('DELETE', `/me/mobility/checks/${id}`),
-	addMobilityToWeek: (planId: number, settings: MobilitySettings | null = null) =>
-		request<PlanRead>('POST', `/plans/${planId}/mobility`, { settings }),
+	// TASK-022: "Mobility only" (replaces "Add mobility to this week")
+	mobilityOnlyPreview: (body: MobilityOnlyRequest) =>
+		request<MobilityOnlyPreview>('POST', '/plans/mobility-only/preview', body),
+	mobilityOnly: (body: MobilityOnlyRequest) =>
+		request<PlanRead>('POST', '/plans/mobility-only', body),
 	swapItem: (planId: number, itemId: number, exerciseId: string) =>
 		request<PlanRead>('POST', `/plans/${planId}/items/${itemId}/swap`, { exercise_id: exerciseId }),
 	explainItem: (planId: number, itemId: number) =>

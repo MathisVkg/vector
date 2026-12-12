@@ -174,7 +174,7 @@
 			<label>
 				<span>{m.profile_max_session_min()}</span>
 				<select bind:value={form.minutes}>
-					{#each [30, 35, 40, 45, 50, 55, 60] as n (n)}
+					{#each [30, 35, 40, 45, 50, 55, 60, 75] as n (n)}
 						<option value={n}>{m.profile_minutes({ n: String(n) })}</option>
 					{/each}
 				</select>

@@ -1,7 +1,7 @@
 # rule_set.yaml – training rules v0.1, general settings
 # Source: docs/training-rules-v0.1.md, header + §1 (inputs) + §13 (out of scope)
 
-version: 0.6.0
+version: 0.6.1
 status: reviewed          # spec header
 reviewed_on: 2026-11-29   # spec header / §15
 
@@ -11,7 +11,7 @@ levels: [beginner, intermediate]
 limitation_severities: [none, mild, severe]
 inputs:
   sessions_per_week: [2, 3]
-  max_session_min: [30, 60]   # minutes
+  max_session_min: [30, 75]   # minutes (0.6.1, TASK-022: 75 added; the sheet offers 30 / 45 / 60 / 75)
   history_weeks: 6            # last 6 weeks of set logs
 
 # All measurements are stored in metric units; conversion happens on display only.

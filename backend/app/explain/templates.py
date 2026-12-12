@@ -10,7 +10,11 @@ def sentence(rules: RuleSet, code: str, params: dict[str, str] | None = None) ->
     rc = rules.reason_codes.get(code)
     if rc is None:
         return code
-    values = {k: v.replace("_", " ") for k, v in (params or {}).items()}
+    labels = rules.mobility.areas.labels  # 0.6.1: "shoulders and upper back"
+    values = {
+        k: labels.get(v, v.replace("_", " ")) if k == "area" else v.replace("_", " ")
+        for k, v in (params or {}).items()
+    }
     try:
         return rc.sentence.format(**values)
     except (KeyError, IndexError):

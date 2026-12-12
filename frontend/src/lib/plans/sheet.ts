@@ -11,13 +11,33 @@ import type {
 	GoalGroup,
 	GoalRead,
 	MobilityArea,
+	MobilityOnlyRequest,
 	MobilitySettings,
 	SuggestResult,
 	Weekday
 } from '../api/types.js';
 import { isMonday, layoutDays, sortDays } from './form.js';
 
-export type Length = 'week' | 'block';
+/** TASK-022: "Mobility only" plans one week of mobility sessions (strength unchanged). */
+export type Length = 'week' | 'block' | 'mobility';
+
+/** TASK-022: the session lengths the sheet offers (a segmented control). */
+export const MINUTE_OPTIONS = [30, 45, 60, 75] as const;
+
+/** The offered length closest to a stored one (50 → 45, 55 → 60, 40 → 45). */
+export function nearestMinutes(n: number): number {
+	let best: number = MINUTE_OPTIONS[0];
+	for (const o of MINUTE_OPTIONS) if (Math.abs(o - n) < Math.abs(best - n)) best = o;
+	return best;
+}
+
+/** TASK-022: the sheet's tabs (Goal only on the phone, and not for "Mobility only"). */
+export type SheetTab = 'goal' | 'week' | 'mobility' | 'advanced';
+
+export function tabsFor(length: Length, phone: boolean): SheetTab[] {
+	if (length === 'mobility') return ['week', 'mobility'];
+	return phone ? ['goal', 'week', 'mobility', 'advanced'] : ['week', 'mobility', 'advanced'];
+}
 
 export interface SheetForm {
 	goalId: string;
@@ -33,7 +53,8 @@ export interface SheetForm {
 	extraFocus: string | null;
 	prefer: string[];
 	avoid: string[];
-	testSkip: boolean;
+	/** TASK-022: "Mobility only" days (default: 3 days without training) */
+	mobilityDays: Weekday[];
 	// TASK-021: the mobility settings (Advanced); the profile's are the default
 	mobilityOn: boolean;
 	mobilityAreas: MobilityArea[];
@@ -213,26 +234,64 @@ export function applySuggestion(
 	return { form: next, state: { quotes, edited: state.edited, base } };
 }
 
+/** TASK-022: the field a problem is about (orange border) and the tab that holds it. */
+export type ProblemField = 'minutes' | 'weekStart' | 'days' | 'mobilityDays' | 'daysSince';
+
+export interface Problem {
+	key: string;
+	params: Record<string, string>;
+	field: ProblemField;
+}
+
+export const TAB_OF: Record<ProblemField, SheetTab> = {
+	minutes: 'week',
+	weekStart: 'week',
+	days: 'week',
+	mobilityDays: 'week',
+	daysSince: 'advanced'
+};
+
 /** Problems that stop planning (message keys with params), or [] when the form can plan. */
-export function formProblems(
-	form: SheetForm,
-	goal?: GoalRead
-): { key: string; params: Record<string, string> }[] {
-	const out: { key: string; params: Record<string, string> }[] = [];
-	if (form.minutes < minMinutes(goal)) {
-		out.push({ key: 'sheet_min_minutes', params: { n: String(minMinutes(goal)) } });
+export function formProblems(form: SheetForm, goal?: GoalRead): Problem[] {
+	const out: Problem[] = [];
+	const only = form.length === 'mobility';
+	if (!only && form.minutes < minMinutes(goal)) {
+		const n = String(minMinutes(goal));
+		out.push({ key: 'sheet_min_minutes', params: { n }, field: 'minutes' });
 	}
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(form.weekStart) || !isMonday(form.weekStart)) {
-		out.push({ key: 'plan_week_not_monday', params: {} });
+		out.push({ key: 'plan_week_not_monday', params: {}, field: 'weekStart' });
+	}
+	if (only) {
+		if (!form.mobilityDays.length) {
+			out.push({ key: 'sheet_pick_mobility_days', params: {}, field: 'mobilityDays' });
+		}
+		return out;
 	}
 	if (form.days.length !== form.sessions) {
-		out.push({ key: 'plan_pick_days', params: { n: String(form.sessions) } });
+		out.push({ key: 'plan_pick_days', params: { n: String(form.sessions) }, field: 'days' });
 	}
 	// TASK-016: "I don't know" unticked but no number: say so instead of planning as unknown
 	if (!form.unknownBreak && daysSinceValue(form) === 'unknown') {
-		out.push({ key: 'plan_days_since_missing', params: {} });
+		out.push({ key: 'plan_days_since_missing', params: {}, field: 'daysSince' });
 	}
 	return out;
+}
+
+/** TASK-022: "Mobility only" days by default: the first 3 days without training. */
+export function defaultMobilityDays(training: Weekday[]): Weekday[] {
+	return WEEK.filter((d) => !training.includes(d)).slice(0, 3);
+}
+
+const WEEK: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+/** TASK-022: the "Mobility only" request (one week; the strength plan isn't changed). */
+export function mobilityOnlyOf(form: SheetForm): MobilityOnlyRequest {
+	return {
+		week_start: form.weekStart,
+		days: sortDays(form.mobilityDays),
+		settings: { ...mobilityOf(form), enabled: true, rest_days: sortDays(form.mobilityDays) }
+	};
 }
 
 function daysSinceValue(form: SheetForm): number | 'unknown' {
@@ -243,11 +302,7 @@ function daysSinceValue(form: SheetForm): number | 'unknown' {
 }
 
 /** The request for `/plans/generate` (a week) or `/blocks` (a block). */
-export function requestOf(
-	form: SheetForm,
-	goal: GoalRead | undefined,
-	admin: boolean
-): BlockRequest {
+export function requestOf(form: SheetForm, goal: GoalRead | undefined): BlockRequest {
 	const body: GenerateRequest & BlockRequest = {
 		goal_id: form.goalId,
 		week_start: form.weekStart,
@@ -261,14 +316,13 @@ export function requestOf(
 		avoid: [...form.avoid]
 	};
 	body.mobility = mobilityOf(form); // TASK-021: saved as the profile's settings too
-	if (admin && form.testSkip) body.test_skip_break = true;
 	if (form.length === 'block' && form.goalText.trim()) body.goal_text = form.goalText.trim();
 	return body;
 }
 
 /** "Change goal or focus" on the block page: the fields that apply from the next week. */
 export function changeOf(form: SheetForm, goal: GoalRead | undefined): GoalChange {
-	const r = requestOf(form, goal, false);
+	const r = requestOf(form, goal);
 	return {
 		goal_id: r.goal_id,
 		sessions_per_week: r.sessions_per_week,
@@ -298,6 +352,7 @@ export function formFromBlock(
 		...fallback,
 		goalId,
 		length: 'block',
+		mobilityDays: fallback.mobilityDays,
 		sessions:
 			typeof options.sessions_per_week === 'number' ? options.sessions_per_week : fallback.sessions,
 		minutes:

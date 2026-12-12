@@ -203,9 +203,8 @@
 		</Button>
 	</div>
 
-	<Sheet bind:open={editOpen} title={m.block_change_goal()} wide>
+	<Sheet bind:open={editOpen} title={m.block_change_goal()} plan>
 		{#if editOpen && data.goals && data.rules}
-			<p class="muted small">{m.strategy_edit_block_help()}</p>
 			<PlanSheet
 				mode="change"
 				rules={data.rules}
@@ -213,6 +212,7 @@
 				goals={data.goals}
 				block={b}
 				onchanged={() => (editOpen = false)}
+				oncancel={() => (editOpen = false)}
 			/>
 		{/if}
 	</Sheet>

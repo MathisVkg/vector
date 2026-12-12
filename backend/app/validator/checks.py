@@ -636,10 +636,14 @@ def check_mobility(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
         if others and min(it.order for it in part) < max(others):
             out.append(Violation("mobility", s.order, None, "the mobility part comes last"))
         cfg = mob.session_part
-        if len(part) not in cfg.items:
-            out.append(Violation("mobility", s.order, None, f"{len(part)} mobility items"))
         seconds = sum(item_seconds(it, ctx.exercise(it.exercise_id), ctx.rules) for it in part)
-        if seconds not in cfg.duration:
+        # 0.6.1: a short part (2–3 holds, 2–4 min) when the full one couldn't fit
+        short = (
+            cfg.short is not None and len(part) in cfg.short.items and seconds in cfg.short.duration
+        )
+        if len(part) not in cfg.items and not short:
+            out.append(Violation("mobility", s.order, None, f"{len(part)} mobility items"))
+        if seconds not in cfg.duration and not short:
             out.append(Violation("mobility", s.order, None,
                                  f"mobility part {seconds / 60:.1f} min"))  # fmt: skip
         kinds = {(ex.mobility.kind if (ex := ctx.exercise(it.exercise_id)) and ex.mobility

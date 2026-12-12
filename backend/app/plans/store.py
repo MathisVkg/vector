@@ -165,6 +165,7 @@ async def previous_plans(
                 Plan.user_id == user_id,
                 Plan.status.in_(USED_STATUSES),  # TASK-017: done / ended weeks count too
                 Plan.week_start < before,
+                Plan.planner != "mobility_only",  # TASK-022: no strength history in it
             )
             .order_by(Plan.week_start.desc())
             .limit(limit)

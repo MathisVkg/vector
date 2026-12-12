@@ -1,11 +1,11 @@
-# mobility.yaml – the mobility add-on (0.6.0, TASK-021)
+# mobility.yaml – the mobility add-on (0.6.0, TASK-021; 0.6.1 short part, area labels, TASK-022)
 # Source: docs/training-rules-v0.1.md §19
 #
 # Mobility works with any goal (it is not a goal). It is low intensity: it never counts toward
 # the §6 volume caps, the §9 break rule or deloads. Exercises: catalogue pattern `mobility`
 # (`mobility.areas`, `mobility.kind`). Dose: dosing.yaml profile `mobility`.
 
-version: 0.6.0
+version: 0.6.1
 units: { duration: seconds, rest: seconds }
 
 # Shown on every mobility card and session (translation key; English sentence for reference).
@@ -17,6 +17,13 @@ areas:
   always: [hamstrings, lower_back]          # always on when mobility is on
   optional: [hips, thoracic_shoulders]      # on by default
   later: [ankles]                           # available, off by default
+  # 0.6.1: the readable names in reason sentences ("Chosen for your shoulders and upper back.")
+  labels:
+    hamstrings: hamstrings
+    lower_back: lower back
+    hips: hips
+    thoracic_shoulders: shoulders and upper back
+    ankles: ankles
 
 transition_sec: 10                          # per side and between items (the item's rest)
 
@@ -37,6 +44,12 @@ session_part:
   trim_order: [finisher, accessory, shorten]
   reason_code: mobility_part
   trim_reason_code: mobility_room
+  # 0.6.1: when the full part can't fit (even after the trims above), a short part instead of
+  # none: 2–3 holds, 1 round, within the session's time (it replaces the cool-down too).
+  # Nothing is dropped for it.
+  short:
+    duration: [120, 240]                    # 2–4 min
+    items: [2, 3]
 
 # §19.3 – rest-day mobility sessions
 rest_day:

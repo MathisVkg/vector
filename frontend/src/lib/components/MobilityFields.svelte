@@ -18,6 +18,7 @@
 		restDays = $bindable<Weekday[] | null>(null),
 		restMin = $bindable<10 | 15>(15),
 		trainingDays = [],
+		only = false,
 		onedit,
 		chip
 	}: {
@@ -28,6 +29,8 @@
 		restMin?: 10 | 15;
 		/** training days can't hold a rest-day session */
 		trainingDays?: Weekday[];
+		/** TASK-022 "Mobility only": length and areas (the days are on the Week tab) */
+		only?: boolean;
 		onedit?: (field: 'mobilityOn' | 'mobilityAreas' | 'other') => void;
 		/** the Plan sheet's "suggested" chip */
 		chip?: Snippet<['mobilityOn' | 'mobilityAreas']>;
@@ -47,14 +50,17 @@
 </script>
 
 <fieldset class="mobility">
-	<legend>{m.mobility_settings()}</legend>
-	<label class="check">
-		<input type="checkbox" bind:checked={on} onchange={() => onedit?.('mobilityOn')} />
-		{m.mobility_on()}
-		{@render chip?.('mobilityOn')}
-	</label>
-	<small class="muted">{m.mobility_settings_help()}</small>
-	{#if on}
+	<!-- TASK-022: the card or tab around it already says "Mobility" -->
+	<legend class="visually-hidden">{m.mobility_settings()}</legend>
+	{#if !only}
+		<label class="check">
+			<input type="checkbox" bind:checked={on} onchange={() => onedit?.('mobilityOn')} />
+			{m.mobility_on()}
+			{@render chip?.('mobilityOn')}
+		</label>
+		<small class="muted">{m.mobility_settings_help()}</small>
+	{/if}
+	{#if on || only}
 		<div class="group" role="group" aria-label={m.mobility_areas()}>
 			<span class="small">{m.mobility_areas()} {@render chip?.('mobilityAreas')}</span>
 			<div class="chips">
@@ -75,39 +81,41 @@
 			</div>
 			<small class="muted">{m.mobility_areas_always()}</small>
 		</div>
-		<label class="check">
-			<input type="checkbox" bind:checked={inSessions} onchange={() => onedit?.('other')} />
-			{m.mobility_in_sessions()}
-		</label>
-		<div class="group" role="group" aria-label={m.mobility_rest_days()}>
-			<span class="small">{m.mobility_rest_days()}</span>
+		{#if !only}
 			<label class="check">
-				<input
-					type="checkbox"
-					checked={restDays === null}
-					onchange={(e) => {
-						restDays = e.currentTarget.checked ? null : [];
-						onedit?.('other');
-					}}
-				/>
-				{m.mobility_rest_days_auto()}
+				<input type="checkbox" bind:checked={inSessions} onchange={() => onedit?.('other')} />
+				{m.mobility_in_sessions()}
 			</label>
-			{#if restDays !== null}
-				<div class="chips">
-					{#each WEEKDAYS as d (d)}
-						<Chip
-							selected={restDays.includes(d)}
-							outline={trainingDays.includes(d)}
-							onclick={trainingDays.includes(d) ? undefined : () => toggleDay(d)}
-							label={label('weekday', d)}
-						>
-							{label('weekday', d)}
-						</Chip>
-					{/each}
-				</div>
-			{/if}
-			<small class="muted">{m.mobility_rest_days_help()}</small>
-		</div>
+			<div class="group" role="group" aria-label={m.mobility_rest_days()}>
+				<span class="small">{m.mobility_rest_days()}</span>
+				<label class="check">
+					<input
+						type="checkbox"
+						checked={restDays === null}
+						onchange={(e) => {
+							restDays = e.currentTarget.checked ? null : [];
+							onedit?.('other');
+						}}
+					/>
+					{m.mobility_rest_days_auto()}
+				</label>
+				{#if restDays !== null}
+					<div class="chips">
+						{#each WEEKDAYS as d (d)}
+							<Chip
+								selected={restDays.includes(d)}
+								outline={trainingDays.includes(d)}
+								onclick={trainingDays.includes(d) ? undefined : () => toggleDay(d)}
+								label={label('weekday', d)}
+							>
+								{label('weekday', d)}
+							</Chip>
+						{/each}
+					</div>
+				{/if}
+				<small class="muted">{m.mobility_rest_days_help()}</small>
+			</div>
+		{/if}
 		<div class="group" role="radiogroup" aria-label={m.mobility_length()}>
 			<span class="small">{m.mobility_length()}</span>
 			<div class="chips">
