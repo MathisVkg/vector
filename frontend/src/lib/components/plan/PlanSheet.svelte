@@ -1254,21 +1254,34 @@
 	}
 
 	/* TASK-022b: the week's date field and its range on one line (wraps under on narrow phones) */
+	/* one row from a 360 px screen: the field is at most 240 px and gives way first, the range
+	   may take two lines beside it; narrower, the range goes under the field */
 	.week-row {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: 6px 14px;
 	}
 
 	.week-row input {
-		flex: 0 1 240px;
-		min-width: 140px;
+		flex: 1 1 150px;
+		max-width: 240px;
+		min-width: 0;
 	}
 
 	.week-range {
-		flex: 1 1 140px;
+		flex: 1 1 130px;
+		min-width: 0;
 		margin: 0;
+	}
+
+	@media (max-width: 359px) {
+		.week-row {
+			flex-wrap: wrap;
+		}
+
+		.week-range {
+			flex-basis: 100%;
+		}
 	}
 
 	.days-close {
