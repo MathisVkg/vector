@@ -134,9 +134,71 @@ export function goalById(goals: GoalRead[], id: string): GoalRead | undefined {
 	return goals.find((g) => g.id === id);
 }
 
-/** 0.5.0: the shortest session a goal can plan (0: any the rules allow). */
-export function minMinutes(goal: GoalRead | undefined): number {
-	return goal?.min_session_min ?? 0;
+/** 0.5.0: the shortest session a goal can plan (0: any the rules allow); 0.7.1: at this
+ * many sessions (get_stronger / build_muscle at 4: 45). */
+export function minMinutes(goal: GoalRead | undefined, sessions?: number): number {
+	const bySessions =
+		sessions === undefined ? 0 : (goal?.min_session_min_by_sessions?.[sessions] ?? 0);
+	return Math.max(goal?.min_session_min ?? 0, bySessions);
+}
+
+type LengthInputs = {
+	max_session_min: { min: number; max: number };
+	max_session_min_by_sessions?: Record<string, number>;
+};
+
+/** 0.7.1: the longest session the rules allow at this many sessions (4 → 60). */
+export function maxMinutes(inputs: LengthInputs, sessions: number): number {
+	return Math.min(
+		inputs.max_session_min.max,
+		inputs.max_session_min_by_sessions?.[sessions] ?? inputs.max_session_min.max
+	);
+}
+
+export interface LengthNote {
+	key: 'sheet_length_max_sessions' | 'sheet_length_goal_min' | 'sheet_min_minutes';
+	params: Record<string, string>;
+}
+
+/** 0.7.1: why a length option is dimmed at this session count and goal (null: it isn't). */
+export function lengthReason(
+	n: number,
+	goal: GoalRead | undefined,
+	inputs: LengthInputs,
+	sessions: number
+): LengthNote | null {
+	if (n > maxMinutes(inputs, sessions)) {
+		return { key: 'sheet_length_max_sessions', params: { sessions: String(sessions) } };
+	}
+	const bySessions = goal?.min_session_min_by_sessions?.[sessions];
+	if (bySessions && n < bySessions) {
+		return {
+			key: 'sheet_length_goal_min',
+			params: { sessions: String(sessions), min: String(bySessions) }
+		};
+	}
+	if (n < (goal?.min_session_min ?? 0)) {
+		return { key: 'sheet_min_minutes', params: { n: String(goal?.min_session_min) } };
+	}
+	return null;
+}
+
+/**
+ * 0.7.1: the length clamped to what the goal and session count allow (4 × 75 → 60,
+ * get_stronger 4 × 30 → 45), with the reason when it changed (the sheet's one-line note).
+ */
+export function fitLength(
+	minutes: number,
+	goal: GoalRead | undefined,
+	inputs: LengthInputs,
+	sessions: number
+): { minutes: number; note: LengthNote | null } {
+	const reason = lengthReason(minutes, goal, inputs, sessions);
+	if (!reason) return { minutes, note: null };
+	const allowed = MINUTE_OPTIONS.filter((n) => !lengthReason(n, goal, inputs, sessions));
+	if (!allowed.length) return { minutes, note: null };
+	const best = allowed.reduce((a, b) => (Math.abs(b - minutes) < Math.abs(a - minutes) ? b : a));
+	return { minutes: best, note: reason };
 }
 
 /** 0.7.0: the most sessions a week the goal plans (null: the rules' maximum). */
@@ -344,12 +406,16 @@ export const TAB_OF: Record<ProblemField, SheetTab> = {
 };
 
 /** Problems that stop planning (message keys with params), or [] when the form can plan. */
-export function formProblems(form: SheetForm, goal?: GoalRead): Problem[] {
+export function formProblems(form: SheetForm, goal?: GoalRead, inputs?: LengthInputs): Problem[] {
 	const out: Problem[] = [];
 	const only = form.length === 'mobility';
 	if (!only && form.minutes < minMinutes(goal)) {
 		const n = String(minMinutes(goal));
 		out.push({ key: 'sheet_min_minutes', params: { n }, field: 'minutes' });
+	} else if (!only && inputs) {
+		// 0.7.1: 4 × 75, get_stronger / build_muscle 4 × 30
+		const why = lengthReason(form.minutes, goal, inputs, form.sessions);
+		if (why) out.push({ key: why.key, params: why.params, field: 'minutes' });
 	}
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(form.weekStart) || !isMonday(form.weekStart)) {
 		out.push({ key: 'plan_week_not_monday', params: {}, field: 'weekStart' });

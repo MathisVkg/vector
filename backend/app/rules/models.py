@@ -127,6 +127,13 @@ class Inputs(Frozen):
     sessions_per_week: Range
     max_session_min: Range
     history_weeks: StrictInt = Field(gt=0)
+    # 0.7.1 (TASK-022b): the longest session at this many sessions a week
+    max_session_min_by_sessions: dict[StrictInt, StrictInt] = {}
+
+    def max_minutes(self, sessions: int) -> int:
+        """The longest session the rules allow at `sessions` a week."""
+        top = self.max_session_min.max
+        return min(top, self.max_session_min_by_sessions.get(sessions, top))
 
 
 class Units(Frozen):
@@ -1357,6 +1364,8 @@ class Goal(Frozen):
     fill_items: tuple[GoalFillItem, ...] = ()
     # 0.5.0: frames the goal can't plan (the sweep's known exceptions): the form prevents them
     min_session_min: StrictInt | None = None
+    # 0.7.1 (TASK-022b): a longer minimum at this many sessions a week (4: 45 for get_stronger)
+    min_session_min_by_sessions: dict[StrictInt, StrictInt] = {}
     # 0.7.0 (TASK-022): at most this many sessions a week (None: the rules' maximum)
     max_sessions: StrictInt | None = Field(default=None, ge=1)
     # 0.5.1: §6 minimum warnings of these muscles are kept but marked suppressed (trained less
@@ -1416,6 +1425,8 @@ class MobilityPart(Frozen):
     first_areas: tuple[Name, ...] = Field(min_length=1)
     favour: dict[Name, tuple[Pattern, ...]] = {}
     trim_order: tuple[Literal["finisher", "accessory", "shorten"], ...]
+    # 0.7.1 (TASK-022b): never drop an accessory below this many exercises (None: no floor)
+    min_exercises_kept: StrictInt | None = Field(default=None, ge=1)
     reason_code: Name
     trim_reason_code: Name
     short: MobilityShortPart | None = None  # 0.6.1

@@ -2,7 +2,7 @@
 # Source: docs/training-rules-v0.1.md §2
 # Examples are documentation only; the real exercises live in the exercise catalogue.
 
-version: 0.7.0
+version: 0.7.1
 
 # §2 – every exercise has exactly one primary pattern.
 # §2 [HARD] – every pattern needs at least one curated bodyweight, no-equipment exercise with joint

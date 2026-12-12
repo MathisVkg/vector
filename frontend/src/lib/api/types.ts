@@ -350,7 +350,12 @@ export interface RulesContent {
 		goal_modes: GoalMode[];
 		levels: Level[];
 		limitation_severities: string[];
-		inputs: { sessions_per_week: Range; max_session_min: Range };
+		inputs: {
+			sessions_per_week: Range;
+			max_session_min: Range;
+			/** 0.7.1: the longest session per session count (keys are counts: 4 → 60). */
+			max_session_min_by_sessions?: Record<string, number>;
+		};
 	};
 	templates: {
 		sessions: Record<string, { slots: Slot[]; region?: string | null }>;
@@ -982,6 +987,8 @@ export interface GoalRead {
 	min_session_min?: number | null;
 	/** 0.7.0: most sessions a week the goal plans (Back after a break: 3). */
 	max_sessions?: number | null;
+	/** 0.7.1: a longer minimum at this many sessions (get_stronger at 4: 45). */
+	min_session_min_by_sessions?: Record<string, number>;
 }
 
 export interface GoalsRead {
@@ -1015,6 +1022,8 @@ export interface SuggestResult {
 	model: string | null;
 	latency_ms: number;
 	prompt_version: string | null;
+	/** 0.7.1: a suggested length clamped to the session count (strategy note keys) */
+	notes?: { key: string; params: Record<string, string> }[];
 }
 
 export interface GoalTestRequest {

@@ -825,6 +825,21 @@ def check_goals(r: RuleSet, out: list[Issue]) -> None:
     g = r.goals
     presets = r.emphasis.presets
     ids = [x.id for x in g.goals]
+    inputs = r.rule_set.inputs
+    spw, mins = inputs.sessions_per_week, inputs.max_session_min
+    for n, top in inputs.max_session_min_by_sessions.items():  # 0.7.1 (TASK-022b)
+        key = f"inputs.max_session_min_by_sessions.{n}"
+        if not spw.min <= n <= spw.max:
+            out.append(Issue("rule_set.yaml", key, f"{n} sessions is outside {spw.min}-{spw.max}"))
+        if not mins.min <= top <= mins.max:
+            out.append(Issue("rule_set.yaml", key, f"{top} min is outside {mins.min}-{mins.max}"))
+    for goal in g.goals:
+        for n, least in goal.min_session_min_by_sessions.items():
+            key = f"goals.{goal.id}.min_session_min_by_sessions.{n}"
+            if not spw.min <= n <= spw.max:
+                out.append(Issue(f, key, f"{n} sessions is outside {spw.min}-{spw.max}"))
+            if not mins.min <= least <= inputs.max_minutes(n):
+                out.append(Issue(f, key, f"{least} min can't be planned at {n} sessions"))
     if len(set(ids)) != len(ids):
         out.append(Issue(f, "goals", "duplicate goal id"))
     if g.default_goal not in ids:

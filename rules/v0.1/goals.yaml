@@ -37,8 +37,10 @@
 #                            "when time allows"; `ids` limits the exercises
 #   min_session_min        – 0.5.0: shortest session the goal can plan (sweep exception; the
 #                            form offers no shorter one for this goal)
+#   min_session_min_by_sessions – 0.7.1 (TASK-022b): a longer minimum at this many sessions
+#                            (clamped, strategy note `goal_min_minutes`)
 
-version: 0.7.0
+version: 0.7.1
 
 default_goal: general_fitness
 # profile migration (TASK-014): the old default goal mode → the default goal
@@ -210,6 +212,7 @@ goals:
   - id: get_stronger
     label_key: goal.get_stronger.label
     description_key: goal.get_stronger.description
+    min_session_min_by_sessions: { 4: 45 }   # 0.7.1: 4 x 30 holds only 2-3 exercises
     model_hint: "Getting stronger (more strength, heavier or harder exercises, fewer reps)."
     group: general
     mode: general_fitness
@@ -239,6 +242,7 @@ goals:
   - id: build_muscle
     label_key: goal.build_muscle.label
     description_key: goal.build_muscle.description
+    min_session_min_by_sessions: { 4: 45 }   # 0.7.1: 4 x 30 holds only 2-3 exercises
     model_hint: "Building muscle: bigger muscles, arms, chest or shoulders, more size."
     group: general
     mode: general_fitness

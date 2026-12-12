@@ -39,10 +39,12 @@
 		changeOf,
 		defaultMobilityDays,
 		emptySuggest,
+		fitLength,
 		formFromBlock,
 		formProblems,
 		goalById,
 		groupedGoals,
+		lengthReason,
 		markEdited,
 		maxSessions,
 		minMinutes,
@@ -57,6 +59,7 @@
 		toggle,
 		tooClose,
 		type Length,
+		type LengthNote,
 		type ProblemField,
 		type SheetField,
 		type SheetForm,
@@ -125,7 +128,38 @@
 		return base;
 	}
 
-	let form = $state<SheetForm>(untrack(() => initial()));
+	// 0.7.1 (TASK-022b): a stored length the session count doesn't allow (4 × 75) starts at the
+	// nearest allowed one, with the note
+	const first = untrack(() => {
+		const f = initial();
+		const fit = fitLength(
+			f.minutes,
+			goalById(goals.goals, f.goalId),
+			rules.rule_set.inputs,
+			f.sessions
+		);
+		return { form: { ...f, minutes: fit.minutes }, note: fit.note };
+	});
+	let form = $state<SheetForm>(first.form);
+	// the one-line note under Session length: why a dimmed option can't be picked, or why the
+	// length was changed (`set`: the new length)
+	let lengthNote = $state<{ why: LengthNote; set: number | null } | null>(
+		untrack(() => (first.note ? { why: first.note, set: first.form.minutes } : null))
+	);
+
+	/** 0.7.1: fit the length to the goal and session count; a change gets the one-line note. */
+	function fitMinutes() {
+		const fit = fitLength(form.minutes, goal, rules.rule_set.inputs, form.sessions);
+		if (fit.note) {
+			form.minutes = fit.minutes;
+			lengthNote = { why: fit.note, set: fit.minutes };
+		}
+	}
+
+	function lengthText(n: { why: LengthNote; set: number | null }): string {
+		const why = message(n.why.key, n.why.params);
+		return n.set === null ? why : `${why} ${m.sheet_length_set({ n: String(n.set) })}`;
+	}
 	let sug = $state(emptySuggest());
 	const goal = $derived(goalById(goals.goals, form.goalId));
 	const quote = (f: SheetField) => sug.quotes[f];
@@ -142,12 +176,14 @@
 		// 0.5.0: a goal with a minimum session length (Preparing for skiing: 45 min)
 		const least = minMinutes(goalById(goals.goals, id));
 		if (form.minutes < least) form.minutes = nearestMinutes(least);
+		lengthNote = null;
 		// 0.7.0: Back after a break plans up to 3 sessions (the 4 option is dimmed)
 		const most = maxSessions(goalById(goals.goals, id));
 		if (most !== null && form.sessions > most) {
 			form.sessions = most;
 			form.days = layoutDays(layouts, most);
 		}
+		fitMinutes(); // 0.7.1: get_stronger / build_muscle at 4 sessions: at least 45 min
 	}
 
 	// 0.7.0 (§3.5): the split's day labels (Upper / Lower) and days too close for the layout
@@ -163,6 +199,8 @@
 		form.sessions = n;
 		form.days = layoutDays(layouts, n);
 		edit('sessions');
+		lengthNote = null;
+		fitMinutes(); // 0.7.1: 4 × 75 → 60, get_stronger 4 × 30 → 45
 	}
 
 	function range(min: number, max: number): number[] {
@@ -247,6 +285,22 @@
 			);
 			form = { ...out.form, minutes: nearestMinutes(out.form.minutes) };
 			sug = out.state;
+			// 0.7.1: Suggest's length clamped by the backend (its note), or here for the form's
+			const clamped = res.notes?.find(
+				(x) => x.key === 'sessions_max_minutes' || x.key === 'goal_min_minutes'
+			);
+			lengthNote = null;
+			if (clamped) {
+				const why: LengthNote =
+					clamped.key === 'sessions_max_minutes'
+						? { key: 'sheet_length_max_sessions', params: { sessions: clamped.params.sessions } }
+						: {
+								key: 'sheet_length_goal_min',
+								params: { sessions: clamped.params.sessions, min: clamped.params.min }
+							};
+				lengthNote = { why, set: form.minutes };
+			}
+			fitMinutes();
 			if (!Object.keys(out.state.quotes).length) suggestNote = m.sheet_suggest_nothing();
 		} catch {
 			if (!ctrl.signal.aborted) suggestNote = m.sheet_suggest_failed();
@@ -283,7 +337,11 @@
 	// --- "Mobility only": what it would do on this week (the summary line) ------------------------
 	let preview = $state<MobilityOnlyPreview | null>(null);
 	$effect(() => {
-		if (!only || !form.mobilityDays.length || formProblems(form, goal).length) {
+		if (
+			!only ||
+			!form.mobilityDays.length ||
+			formProblems(form, goal, rules.rule_set.inputs).length
+		) {
 			preview = null;
 			return;
 		}
@@ -308,7 +366,7 @@
 	// TASK-022: "about N min" — the week planned in memory (nothing stored) when it plans shorter
 	let about = $state<number | null>(null);
 	$effect(() => {
-		if (mode !== 'plan' || only || formProblems(form, goal).length) {
+		if (mode !== 'plan' || only || formProblems(form, goal, rules.rule_set.inputs).length) {
 			about = null;
 			return;
 		}
@@ -369,7 +427,7 @@
 	// an edit clears the orange border of the field it fixes
 	$effect(() => {
 		if (!errorField) return;
-		const left = formProblems(form, goal).map((p) => p.field);
+		const left = formProblems(form, goal, rules.rule_set.inputs).map((p) => p.field);
 		if (!left.includes(errorField)) {
 			errorField = null;
 			error = null;
@@ -389,7 +447,7 @@
 		event.preventDefault();
 		error = null;
 		errorField = null;
-		const problems = formProblems(form, goal).filter(
+		const problems = formProblems(form, goal, rules.rule_set.inputs).filter(
 			(p) => !(mode === 'change' && p.key === 'plan_week_not_monday')
 		);
 		if (problems.length) {
@@ -570,9 +628,11 @@
 				{:else if tab === 'week'}
 					{#if mode === 'plan'}
 						<div class="field" class:invalid={bad('weekStart')}>
-							<label>
-								<span>{m.plan_week_start()}</span>
+							<!-- TASK-022b: the date field and its range on one line -->
+							<label for="plan-week-start">{m.plan_week_start()}</label>
+							<div class="week-row">
 								<input
+									id="plan-week-start"
 									type="date"
 									bind:value={form.weekStart}
 									required
@@ -581,15 +641,15 @@
 										moved = false;
 									}}
 								/>
-							</label>
-							{#if weekSpan}
-								<p class="muted small">
-									{m.sheet_week_range({
-										from: `${label('weekday', weekSpan.fromDay)} ${weekSpan.from}`,
-										to: `${label('weekday', weekSpan.toDay)} ${weekSpan.to}`
-									})}
-								</p>
-							{/if}
+								{#if weekSpan}
+									<span class="muted small week-range">
+										{m.sheet_week_range({
+											from: `${label('weekday', weekSpan.fromDay)} ${weekSpan.from}`,
+											to: `${label('weekday', weekSpan.toDay)} ${weekSpan.to}`
+										})}
+									</span>
+								{/if}
+							</div>
 							{#if !only && week.started}
 								<p class="notice" role="status">
 									{m.sheet_week_started()}
@@ -650,13 +710,21 @@
 								options={MINUTE_OPTIONS.map((n) => ({
 									value: String(n),
 									label: m.profile_minutes({ n: String(n) }),
-									disabled: n < minMinutes(goal)
+									disabled: lengthReason(n, goal, rules.rule_set.inputs, form.sessions) !== null
 								}))}
 								onchange={(v) => {
 									form.minutes = Number(v);
 									edit('minutes');
+									lengthNote = null;
+								}}
+								onblocked={(v) => {
+									const why = lengthReason(Number(v), goal, rules.rule_set.inputs, form.sessions);
+									lengthNote = why ? { why, set: null } : null;
 								}}
 							/>
+							{#if lengthNote}
+								<small class="muted" role="status">{lengthText(lengthNote)}</small>
+							{/if}
 							{#if minMinutes(goal)}
 								<small class="muted">{m.sheet_min_minutes({ n: String(minMinutes(goal)) })}</small>
 							{/if}
@@ -1183,6 +1251,24 @@
 	.suggested :global(svg) {
 		width: 12px;
 		height: 12px;
+	}
+
+	/* TASK-022b: the week's date field and its range on one line (wraps under on narrow phones) */
+	.week-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 6px 14px;
+	}
+
+	.week-row input {
+		flex: 0 1 240px;
+		min-width: 140px;
+	}
+
+	.week-range {
+		flex: 1 1 140px;
+		margin: 0;
 	}
 
 	.days-close {

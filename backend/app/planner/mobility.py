@@ -423,7 +423,11 @@ class _Fitter:
         return None
 
     def drop(self, base: PlanSession, removed: list[RemovedSlot], step: str):
-        """The lowest-value item of this kind whose removal keeps the plan valid."""
+        """The lowest-value item of this kind whose removal keeps the plan valid; 0.7.1: an
+        accessory only while the session keeps `min_exercises_kept` exercises."""
+        floor = self.sel.cfg.session_part.min_exercises_kept
+        if step == "accessory" and floor is not None and _exercises(base) <= floor:
+            return None
         for victim in _victims(base, self.draft, self.si, step, self.removable):
             rs = RemovedSlot(slot_id=victim.slot_id, pattern=victim.slot_pattern,
                              reason="mobility_room")  # fmt: skip
@@ -539,6 +543,13 @@ def _replace(draft: PlanDraft, si: int, session: PlanSession) -> PlanDraft:
     sessions = list(draft.sessions)
     sessions[si] = session
     return draft.model_copy(update={"sessions": sessions})
+
+
+def _exercises(session: PlanSession) -> int:
+    """The session's exercises: mains and accessories, the finisher and mobility not counted."""
+    return sum(
+        1 for i in session.items if i.block in ("main", "accessory") and i.role != "finisher"
+    )
 
 
 def _victims(

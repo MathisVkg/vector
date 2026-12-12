@@ -379,6 +379,7 @@ def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrat
     if minutes != s.max_session_min:
         add(note("range", field="max_session_min", value=str(s.max_session_min),
                  min=str(lo), max=str(hi)))  # fmt: skip
+    minutes = _fit_length(rules, goal, spw, minutes, add)
     s.max_session_min = minutes
     # other sport: days in week order; climbing complement needs climbing (§17)
     act = s.external_activity
@@ -436,6 +437,26 @@ def clamp(strategy: PlanStrategy, form: FormValues, checks: Checks) -> PlanStrat
     s.favoured = [f for f in s.favoured if f.id not in s.avoid_exercises]
     s.notes = notes
     return s
+
+
+def length_limits(rules: RuleSet, goal, sessions: int) -> tuple[int | None, int]:
+    """0.7.1 (TASK-022b): (the goal's minimum at this session count or None, the longest session
+    at this session count): 4 sessions at most 60 min; get_stronger / build_muscle at 4
+    sessions at least 45 min."""
+    least = goal.min_session_min_by_sessions.get(sessions) if goal is not None else None
+    return least, rules.rule_set.inputs.max_minutes(sessions)
+
+
+def _fit_length(rules: RuleSet, goal, sessions: int, minutes: int, add) -> int:
+    """Clamp the session length to `length_limits`, with a note for each change."""
+    least, top = length_limits(rules, goal, sessions)
+    if minutes > top:
+        add(note("sessions_max_minutes", value=str(minutes), max=str(top), sessions=str(sessions)))
+        minutes = top
+    if least is not None and minutes < least:
+        add(note("goal_min_minutes", value=str(minutes), min=str(least), sessions=str(sessions)))
+        minutes = least
+    return minutes
 
 
 def _fit_days(

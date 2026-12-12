@@ -1,7 +1,7 @@
 # rule_set.yaml – training rules v0.1, general settings
 # Source: docs/training-rules-v0.1.md, header + §1 (inputs) + §13 (out of scope)
 
-version: 0.7.0
+version: 0.7.1
 status: reviewed          # spec header
 reviewed_on: 2026-11-29   # spec header / §15
 
@@ -13,6 +13,11 @@ inputs:
   sessions_per_week: [2, 4]
   max_session_min: [30, 75]   # minutes (0.6.1, TASK-022: 75 added; the sheet offers 30 / 45 / 60 / 75)
   history_weeks: 6            # last 6 weeks of set logs
+  # 0.7.1 (TASK-022b): the longest session per session count. 4 sessions share the weekly §6
+  # caps, so 4 x 75 plans only 38-64 min a session: 60 is the longest (about 50 min of work).
+  # A longer request is clamped (strategy note `sessions_max_minutes`).
+  max_session_min_by_sessions:
+    4: 60
 
 # All measurements are stored in metric units; conversion happens on display only.
 units:

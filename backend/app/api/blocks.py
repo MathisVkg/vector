@@ -136,6 +136,8 @@ class GoalRead(BaseModel):
     extra_focus_allowed: bool  # an extra focus fits next to the goal's own presets
     min_session_min: int | None = None  # 0.5.0: shortest session the goal can plan
     max_sessions: int | None = None  # 0.7.0: most sessions a week the goal plans
+    # 0.7.1: a longer minimum at this many sessions (keys are session counts)
+    min_session_min_by_sessions: dict[int, int] = {}
 
 
 class GoalsRead(BaseModel):
@@ -301,6 +303,7 @@ async def list_goals(user: CurrentUser, session: Session) -> GoalsRead:
                 extra_focus_allowed=len(g.presets) < cap,
                 min_session_min=g.min_session_min,
                 max_sessions=g.max_sessions,
+                min_session_min_by_sessions=dict(g.min_session_min_by_sessions),
             )  # fmt: skip
             for g in rules.goals.goals
         ],

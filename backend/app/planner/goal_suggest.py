@@ -33,7 +33,7 @@ from app.config import get_settings
 from app.llm_gateway import client
 from app.llm_gateway.prompts import load_prompt
 from app.planner.base import InvalidRequest, check_days
-from app.planner.strategy import EVIDENCE_MAX, normalize, quote_ok
+from app.planner.strategy import EVIDENCE_MAX, Note, length_limits, normalize, note, quote_ok
 from app.plans.schema import WEEKDAYS
 from app.rules.models import RuleSet
 
@@ -213,6 +213,8 @@ class SuggestResult(BaseModel):
     goal_id: SuggestedField | None = None
     fields: dict[str, SuggestedField] = {}
     dropped: list[Dropped] = []
+    # 0.7.1 (TASK-022b): a suggested length clamped to the session count (strategy note keys)
+    notes: list[Note] = []
     model: str | None = None
     latency_ms: int = 0
     prompt_version: str | None = None
@@ -312,8 +314,31 @@ def check_answer(answer: BaseModel, text: str, rules: RuleSet,
             continue
         uses[key] = uses.get(key, 0) + 1
         out.fields[name] = SuggestedField(value=value, quote=quote)
+    _fit_length(rules, chosen, form, out)
     _check_mobility(a, text, out)
     return out
+
+
+def _fit_length(rules: RuleSet, goal, form: dict[str, Any], out: SuggestResult) -> None:
+    """0.7.1 (TASK-022b): a suggested length outside what the session count allows (4 x 75 →
+    60; get_stronger / build_muscle 4 x 30 → 45) is clamped, with the strategy's note."""
+    length = out.fields.get("max_session_min")
+    count = out.fields.get("sessions_per_week")
+    spw = count.value if count is not None else form.get("sessions_per_week")
+    if length is None or not isinstance(spw, int):
+        return
+    least, top = length_limits(rules, goal, spw)
+    value = length.value
+    if value > top:
+        out.notes.append(note("sessions_max_minutes", value=str(value), max=str(top),
+                              sessions=str(spw)))  # fmt: skip
+        value = top
+    if least is not None and value < least:
+        out.notes.append(note("goal_min_minutes", value=str(value), min=str(least),
+                              sessions=str(spw)))  # fmt: skip
+        value = least
+    if value != length.value:
+        out.fields["max_session_min"] = SuggestedField(value=value, quote=length.quote)
 
 
 # --- TASK-021: mobility (spec §19.6) -----------------------------------------------------------

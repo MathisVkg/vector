@@ -5,7 +5,7 @@
 # the §6 volume caps, the §9 break rule or deloads. Exercises: catalogue pattern `mobility`
 # (`mobility.areas`, `mobility.kind`). Dose: dosing.yaml profile `mobility`.
 
-version: 0.7.0
+version: 0.7.1
 units: { duration: seconds, rest: seconds }
 
 # Shown on every mobility card and session (translation key; English sentence for reference).
@@ -42,6 +42,9 @@ session_part:
   # over max_session_min: drop the finisher, then the lowest-value accessory, then shorten the
   # mobility part to its minimum; mains and the goal's required items are never cut
   trim_order: [finisher, accessory, shorten]
+  # 0.7.1 (TASK-022b): an accessory is dropped only while the session keeps at least this many
+  # exercises (mains and accessories, the finisher not counted); else the short part below
+  min_exercises_kept: 4
   reason_code: mobility_part
   trim_reason_code: mobility_room
   # 0.6.1: when the full part can't fit (even after the trims above), a short part instead of

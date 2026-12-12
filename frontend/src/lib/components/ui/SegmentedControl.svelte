@@ -4,13 +4,16 @@
 		options,
 		value = $bindable(),
 		label,
-		onchange
+		onchange,
+		onblocked
 	}: {
 		/** TASK-022: `disabled` greys an option out (e.g. a length under the goal's minimum) */
 		options: { value: T; label: string; disabled?: boolean }[];
 		value: T;
 		label: string;
 		onchange?: (value: T) => void;
+		/** TASK-022b: a dimmed option was tapped (the caller shows why) */
+		onblocked?: (value: T) => void;
 	} = $props();
 
 	function pick(v: T) {
@@ -47,8 +50,8 @@
 			tabindex={value === opt.value ? 0 : -1}
 			data-value={opt.value}
 			class:on={value === opt.value}
-			disabled={opt.disabled}
-			onclick={() => pick(opt.value)}
+			aria-disabled={opt.disabled ? 'true' : undefined}
+			onclick={() => (opt.disabled ? onblocked?.(opt.value) : pick(opt.value))}
 			onkeydown={(e) => key(e, i)}
 		>
 			{opt.label}
@@ -76,12 +79,12 @@
 		font: 500 13px var(--font);
 	}
 
-	button:disabled {
+	button[aria-disabled='true'] {
 		opacity: 0.4;
 		cursor: not-allowed;
 	}
 
-	button:hover:not(.on):not(:disabled) {
+	button:hover:not(.on):not([aria-disabled='true']) {
 		color: var(--text);
 	}
 

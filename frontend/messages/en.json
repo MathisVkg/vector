@@ -1146,5 +1146,10 @@
 	"sheet_split_lower": "Lower",
 	"sheet_days_too_close": "{a} and {b} are too close for these sessions.",
 	"sheet_days_use": "Use {days}",
-	"api_error_no_estimate": "These settings can't be estimated yet."
+	"api_error_no_estimate": "These settings can't be estimated yet.",
+	"sheet_length_max_sessions": "With {sessions} sessions, about 50 min covers your weekly volume.",
+	"sheet_length_goal_min": "With {sessions} sessions, this goal needs at least {min} min.",
+	"sheet_length_set": "Session length set to {n} min.",
+	"strategy_note_sessions_max_minutes": "With {sessions} sessions, sessions are at most {max} min ({value} min asked).",
+	"strategy_note_goal_min_minutes": "With {sessions} sessions, this goal needs at least {min} min ({value} min asked)."
 }
