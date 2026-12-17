@@ -161,7 +161,9 @@ th.num {
 
 dl.fields {
 	display: grid;
-	grid-template-columns: minmax(8rem, max-content) 1fr;
+	/* TASK-024: minmax(0, …) so a long value (a badge with a date) wraps instead of widening
+	   the page on a phone */
+	grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr);
 	gap: 0.35rem 1rem;
 	margin: 0;
 }
@@ -172,7 +174,12 @@ dl.fields dt {
 
 dl.fields dd {
 	margin: 0;
+	min-width: 0;
 	overflow-wrap: anywhere;
+}
+
+dl.fields dd .badge {
+	white-space: normal;
 }
 
 /* Badge: small uppercase tag (Badge component uses the same classes) */

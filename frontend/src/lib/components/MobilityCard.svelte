@@ -102,12 +102,15 @@
 			{/if}
 		</div>
 	</form>
+</Card>
 
+<!-- TASK-024: the checks are their own card in Profile → Mobility -->
+<Card>
 	<h3>{m.mobility_checks()}</h3>
 	<p class="small muted">
 		{m.mobility_checks_help({ weeks: String(initial.check_every_weeks) })}
 	</p>
-	<form class="fields" onsubmit={addCheck}>
+	<form class="fields check-form" onsubmit={addCheck}>
 		<label>
 			<span>{m.mobility_check_toe_touch()}</span>
 			<input type="text" inputmode="decimal" placeholder="-5" bind:value={toe} />
@@ -194,6 +197,28 @@
 		display: flex;
 		flex-direction: column;
 		gap: 4px;
+	}
+
+	/* TASK-024: on PC the three checks side by side, inputs at a sensible width */
+	@media (min-width: 800px) {
+		.check-form {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: var(--space-3) var(--space-4);
+			align-items: start;
+		}
+
+		.check-form input {
+			max-width: 10rem;
+		}
+
+		.check-form .actions {
+			grid-column: 1 / -1;
+		}
+	}
+
+	h3 {
+		margin: 0;
 	}
 
 	.chips {

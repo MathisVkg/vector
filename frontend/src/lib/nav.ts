@@ -34,11 +34,13 @@ export function topLinks(): NavLink[] {
 /** Phone bottom tabs: the same five. */
 export const TAB_LINKS: readonly NavLink[] = LINKS;
 
-/** The section a path belongs to: Setups, System (and its rules) light up Profile. */
-export function sectionOf(pathname: string): NavId {
+/** The section a path belongs to: Setups, System (and its rules) light up Profile.
+ * TASK-024: the onboarding (/welcome) lights up nothing. */
+export function sectionOf(pathname: string): NavId | null {
 	const p = pathname.replace(/\/+$/, '') || '/';
 	const under = (id: string) => p === `/${id}` || p.startsWith(`/${id}/`);
 	if (p === '/') return 'today';
+	if (under('welcome')) return null;
 	for (const id of ['plan', 'exercises', 'history', 'profile'] as const) {
 		if (under(id)) return id;
 	}
@@ -48,7 +50,7 @@ export function sectionOf(pathname: string): NavId {
 }
 
 /** The bottom tab for a path (the same sections as the top bar). */
-export function tabOf(pathname: string): NavId {
+export function tabOf(pathname: string): NavId | null {
 	return sectionOf(pathname);
 }
 

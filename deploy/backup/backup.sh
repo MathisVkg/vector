@@ -51,19 +51,35 @@ write_status() {
 	now=$(date -Iseconds)
 	last_ok_time=""
 	last_ok_size=""
+	last_manual_time=""
+	last_manual_size=""
+	if [ -f "$BACKUP_DIR/status.json" ]; then
+		last_ok_time=$(sed -n 's/.*"last_ok_time": *"\([^"]*\)".*/\1/p' "$BACKUP_DIR/status.json")
+		last_ok_size=$(sed -n 's/.*"last_ok_size": *\([0-9]*\).*/\1/p' "$BACKUP_DIR/status.json")
+		last_manual_time=$(sed -n 's/.*"last_manual_time": *"\([^"]*\)".*/\1/p' "$BACKUP_DIR/status.json")
+		last_manual_size=$(sed -n 's/.*"last_manual_size": *\([0-9]*\).*/\1/p' "$BACKUP_DIR/status.json")
+	fi
 	if [ "$state" = ok ]; then
 		last_ok_time=$now
 		last_ok_size=$size
-	elif [ -f "$BACKUP_DIR/status.json" ]; then
-		last_ok_time=$(sed -n 's/.*"last_ok_time": *"\([^"]*\)".*/\1/p' "$BACKUP_DIR/status.json")
-		last_ok_size=$(sed -n 's/.*"last_ok_size": *\([0-9]*\).*/\1/p' "$BACKUP_DIR/status.json")
+		# TASK-024: the last manual backup, for the System page's Backups card
+		case $file in manual/*)
+			last_manual_time=$now
+			last_manual_size=$size
+			;;
+		esac
 	fi
 	tmp="$BACKUP_DIR/status.json.tmp"
 	{
 		printf '{"status": "%s", "time": "%s", "file": "%s", "size_bytes": %s, ' \
 			"$state" "$now" "$(json_escape "$file")" "${size:-0}"
-		printf '"message": "%s", "last_ok_time": "%s", "last_ok_size": %s}\n' \
+		printf '"message": "%s", "last_ok_time": "%s", "last_ok_size": %s, ' \
 			"$(json_escape "$message")" "$last_ok_time" "${last_ok_size:-0}"
+		# TASK-024: the schedule and what is kept (the Backups card shows them)
+		printf '"last_manual_time": "%s", "last_manual_size": %s, ' \
+			"$last_manual_time" "${last_manual_size:-0}"
+		printf '"schedule": "%s", "tz": "%s", "keep_daily": %s, "keep_weekly": %s, "keep_manual": %s}\n' \
+			"$BACKUP_TIME" "${TZ:-UTC}" "$KEEP_DAILY" "$KEEP_WEEKLY" "$KEEP_MANUAL"
 	} >"$tmp"
 	chmod 644 "$tmp"
 	mv -f "$tmp" "$BACKUP_DIR/status.json"

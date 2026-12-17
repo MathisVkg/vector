@@ -168,7 +168,8 @@ export function lengthReason(
 	sessions: number
 ): LengthNote | null {
 	if (n > maxMinutes(inputs, sessions)) {
-		return { key: 'sheet_length_max_sessions', params: { sessions: String(sessions) } };
+		const max = String(maxMinutes(inputs, sessions));
+		return { key: 'sheet_length_max_sessions', params: { sessions: String(sessions), max } };
 	}
 	const bySessions = goal?.min_session_min_by_sessions?.[sessions];
 	if (bySessions && n < bySessions) {
@@ -415,7 +416,10 @@ export function formProblems(form: SheetForm, goal?: GoalRead, inputs?: LengthIn
 	} else if (!only && inputs) {
 		// 0.7.1: 4 × 75, get_stronger / build_muscle 4 × 30
 		const why = lengthReason(form.minutes, goal, inputs, form.sessions);
-		if (why) out.push({ key: why.key, params: why.params, field: 'minutes' });
+		// TASK-024: the error line gives the cap (the estimate is only for the note)
+		const key =
+			why?.key === 'sheet_length_max_sessions' ? 'sheet_length_max_sessions_cap' : why?.key;
+		if (why && key) out.push({ key, params: why.params, field: 'minutes' });
 	}
 	if (!/^\d{4}-\d{2}-\d{2}$/.test(form.weekStart) || !isMonday(form.weekStart)) {
 		out.push({ key: 'plan_week_not_monday', params: {}, field: 'weekStart' });

@@ -151,3 +151,6 @@ class RateLimit:
 # (further requests get the same answer but send nothing).
 forgot_per_ip = RateLimit(10, 3600)
 forgot_per_address = RateLimit(3, 3600)
+
+# TASK-024: "Log out other devices": 10 an hour per account (then 429)
+logout_others_limit = RateLimit(10, 3600)

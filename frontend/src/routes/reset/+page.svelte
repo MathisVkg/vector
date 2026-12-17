@@ -1,6 +1,9 @@
 <script lang="ts">
 	import { errorMessage } from '#lib/api/errors.js';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import LoggedInCard from '#lib/components/LoggedInCard.svelte';
+	import type { Me } from '#lib/api/types.js';
 	import { onMount } from 'svelte';
 	import { ApiError, api } from '#lib/api/client.js';
 	import type { TokenCheck } from '#lib/api/types.js';
@@ -10,6 +13,9 @@
 
 	// TASK-023: a password-reset link from the admin (`/reset#token=<token>`, 1 hour, once).
 	const MIN_PASSWORD = 10;
+
+	// TASK-024: a logged-in user gets a card instead of the form
+	const me = $derived((page.data.me ?? null) as Me | null);
 
 	let token = $state('');
 	let check = $state<TokenCheck | null>(null);
@@ -87,7 +93,9 @@
 	<p class="brand" aria-hidden="true">vector<span>.</span></p>
 	<div class="card">
 		<h1>{m.reset_title()}</h1>
-		{#if checking}
+		{#if me}
+			<LoggedInCard name={me.profile.display_name || me.email} />
+		{:else if checking}
 			<p class="muted" role="status">{m.reset_checking()}</p>
 		{:else if done}
 			<p role="status">{m.reset_done()}</p>

@@ -17,6 +17,7 @@
 	import { m } from '../../paraglide/messages.js';
 	import { breakSourceMessage, modifierMessage } from '../../plans/modifier.js';
 	import { isTestPlan, strategyLine } from '../../plans/strategy.js';
+	import { rulesChanged } from '../../plans/rules-line.js';
 	import { dayMonth } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
 
@@ -53,6 +54,14 @@
 			</span>
 		</div>
 		<h1>{weekTitle(plan.week_start)}</h1>
+		{#if rulesChanged(plan)}
+			<p class="muted small rules-line">
+				{m.plan_rules_changed({
+					version: plan.rules_version,
+					first: plan.block_rules_version ?? ''
+				})}
+			</p>
+		{/if}
 	</div>
 	{#if actions}<div class="row actions">{@render actions()}</div>{/if}
 </div>
@@ -99,6 +108,10 @@
 {/if}
 
 <style>
+	.rules-line {
+		margin: 0;
+	}
+
 	.title {
 		display: flex;
 		flex-direction: column;

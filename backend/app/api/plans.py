@@ -1,5 +1,6 @@
 """Weekly plans: generate (RulePlanner + validator), list, activate, swap, delete."""
 
+import math
 from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any, Literal
 
@@ -148,6 +149,8 @@ class PlanRead(BaseModel):
     sessions: list[SessionRead]
     block_id: int | None = None  # TASK-011: the week of an LLMPlanner block
     week_index: int | None = None
+    # TASK-024: the rules version of the block's first week (None: not in a block)
+    block_rules_version: str | None = None
     planner_meta: dict[str, Any] | None = None
     logged_sessions: int = 0  # session logs that deleting the plan would delete
     logged_sets: int = 0
@@ -277,10 +280,25 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
         warnings=plan.warnings,
         block_id=plan.block_id,
         week_index=plan.week_index,
+        block_rules_version=await _block_rules_version(session, plan),
         planner_meta=plan.planner_meta,
         **(await _log_counts(session, [plan.id])).get(plan.id, {}),
         sessions=sessions,
     )
+
+
+async def _block_rules_version(session: AsyncSession, plan: Plan) -> str | None:
+    """TASK-024: the rules version the block's first week was planned with (the plan page says
+    so when this week used another one)."""
+    if plan.block_id is None:
+        return None
+    first = await session.scalar(
+        select(Plan.rules_version)
+        .where(Plan.block_id == plan.block_id, Plan.user_id == plan.user_id)
+        .order_by(Plan.week_index.asc().nulls_last(), Plan.week_start, Plan.id)
+        .limit(1)
+    )
+    return first or plan.rules_version
 
 
 async def _owned(session: AsyncSession, user: User, plan_id: int) -> Plan:
@@ -349,6 +367,12 @@ class EstimateRead(BaseModel):
 
     minutes: list[float]  # per training session
     about: int  # their average, rounded
+    about_5: int  # TASK-024: the same, to the nearest 5 min (the dimmed length's note)
+
+
+def round5(minutes: float) -> int:
+    """TASK-024: minutes to the nearest 5 (47.4 → 45, 47.5 → 50)."""
+    return int(5 * math.floor(minutes / 5 + 0.5))
 
 
 @router.post("/plans/estimate", response_model=EstimateRead)
@@ -369,7 +393,8 @@ async def estimate_plan(body: GenerateBody, user: CurrentUser, session: Session)
     finally:
         await session.rollback()  # nothing planned here is kept
     minutes = [s.estimated_min for s in draft.sessions]
-    return EstimateRead(minutes=minutes, about=round(sum(minutes) / max(1, len(minutes))))
+    about = sum(minutes) / max(1, len(minutes))
+    return EstimateRead(minutes=minutes, about=round(about), about_5=round5(about))
 
 
 @router.get("/plans", response_model=list[PlanListItem])

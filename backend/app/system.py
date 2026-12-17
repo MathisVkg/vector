@@ -6,10 +6,11 @@ import json
 import logging
 import threading
 from collections import deque
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.config import get_settings
 
@@ -45,8 +46,59 @@ def backup_status() -> dict[str, Any] | None:
         return {"status": "unreadable"}
     if not isinstance(data, dict):
         return {"status": "unreadable"}
-    keep = ("status", "time", "file", "size_bytes", "message", "last_ok_time", "last_ok_size")
-    return {k: data.get(k) for k in keep if k in data}
+    keep = ("status", "time", "file", "size_bytes", "message", "last_ok_time", "last_ok_size",
+            "last_manual_time", "last_manual_size")  # fmt: skip
+    out = {k: data.get(k) for k in keep if k in data}
+    if not out.get("last_manual_time"):  # "" before the first manual backup
+        out.pop("last_manual_time", None)
+        out.pop("last_manual_size", None)
+    out["schedule"] = backup_schedule(data)
+    return out
+
+
+# TASK-024: the backup service's defaults (docker-compose.yml), for a status file written by
+# an older backup image that doesn't name its schedule yet
+BACKUP_DEFAULTS = {"time": "03:30", "tz": "Europe/Brussels", "daily": 7, "weekly": 4, "manual": 5}
+
+
+def backup_schedule(data: dict[str, Any], now: datetime | None = None) -> dict[str, Any]:
+    """TASK-024: when the nightly backup runs (and its next run) and how many copies are kept,
+    from the status file (`known`: False = the defaults, the file doesn't say)."""
+    known = isinstance(data.get("schedule"), str) and bool(data.get("schedule"))
+    at = str(data["schedule"]) if known else BACKUP_DEFAULTS["time"]
+    tz_name = str(data.get("tz") or BACKUP_DEFAULTS["tz"])
+
+    def count(key: str) -> int:
+        value = data.get(f"keep_{key}")
+        return value if isinstance(value, int) and value >= 0 else int(BACKUP_DEFAULTS[key])
+
+    return {
+        "known": known,
+        "time": at,
+        "tz": tz_name,
+        "next_run": next_run(at, tz_name, now),
+        "keep_daily": count("daily"),
+        "keep_weekly": count("weekly"),
+        "keep_manual": count("manual"),
+    }
+
+
+def next_run(at: str, tz_name: str, now: datetime | None = None) -> str | None:
+    """The next `HH:MM` in the zone, as an ISO time (None: unreadable time or zone)."""
+    try:
+        hour, minute = (int(x) for x in at.split(":"))
+        zone = ZoneInfo(tz_name)
+        local = (now or datetime.now(UTC)).astimezone(zone)
+        run = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    except (ValueError, ZoneInfoNotFoundError):
+        return None
+    if run <= local:
+        run = (run + timedelta(days=1)).replace(hour=hour, minute=minute)
+    return run.isoformat()
+
+
+# TASK-024: when this process started ("No server errors since the last start")
+STARTED_AT = datetime.now(UTC)
 
 
 # --- recent server errors -----------------------------------------------------------------

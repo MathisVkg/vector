@@ -107,11 +107,17 @@ def render(kind: str, to: str, *, public_url: str, locale: str = DEFAULT_LOCALE,
     html = (
         f'<!doctype html><html lang="{locale}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width">'
-        '<meta name="color-scheme" content="dark light">'
+        # TASK-024: the dark background on every outer layer (Proton showed a white frame
+        # around the dark mail): body + bgcolor on the full-width wrapper, dark color scheme
+        '<meta name="color-scheme" content="dark">'
+        '<meta name="supported-color-schemes" content="dark">'
+        f"<style>:root{{color-scheme:dark;supported-color-schemes:dark;}}"
+        f"html,body{{margin:0;padding:0;background:{BG};}}</style>"
         f"<title>{escape(subject)}</title></head>"
-        f'<body style="margin:0;padding:0;background:{BG};">'
-        f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
-        f'style="background:{BG};"><tr><td align="center" style="padding:32px 16px;">'
+        f'<body bgcolor="{BG}" style="margin:0;padding:0;background:{BG};color-scheme:dark;">'
+        f'<table role="presentation" width="100%" bgcolor="{BG}" cellpadding="0" '
+        f'cellspacing="0" border="0" style="width:100%;background:{BG};">'
+        f'<tr><td align="center" bgcolor="{BG}" style="padding:32px 16px;background:{BG};">'
         f'<table role="presentation" width="100%" cellpadding="0" cellspacing="0" '
         f'style="max-width:520px;">'
         f'<tr><td style="padding:0 0 20px;font:700 24px {FONT};color:{TEXT};">'

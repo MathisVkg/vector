@@ -119,6 +119,7 @@ services:
       BACKUP_TIME: ${BACKUP_TIME:-03:30}
       BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
       BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
+      BACKUP_KEEP_MANUAL: ${BACKUP_KEEP_MANUAL:-5}
     volumes:
       # BACKUP_PATH unset = the named volume `backups`; set it to a NAS folder (bind mount)
       - ${BACKUP_PATH:-backups}:/backups

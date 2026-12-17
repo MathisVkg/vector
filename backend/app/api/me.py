@@ -15,6 +15,7 @@ from fastapi import (
     status,
 )
 from fastapi_users import InvalidPasswordException
+from pydantic import BaseModel
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -54,7 +55,7 @@ from app.profiles.users import (
 )
 from app.rules import get_rules
 from app.rules.models import GoalMode
-from app.security.throttle import account_key, ip_key
+from app.security.throttle import account_key, ip_key, logout_others_limit
 from app.tracking.tables import PainFlag
 
 logger = logging.getLogger(__name__)
@@ -334,6 +335,25 @@ async def change_password(
     await session.commit()
     logger.info("Password of %s changed; %d other session(s) logged out", user.id, ended)
     sender.queue(background, notices.password_changed(user.email))
+
+
+class LoggedOut(BaseModel):
+    ended: int  # how many other sessions were logged out
+
+
+@router.post("/sessions/logout-others", response_model=LoggedOut)
+async def logout_others(
+    user_token: Annotated[tuple[User, str], Depends(_user_and_token)], session: Session
+) -> LoggedOut:
+    """TASK-024: end every session of the user except this one (the code the password change
+    uses). No mail. A closed account has no session left to call this with (401)."""
+    user, token = user_token
+    if not logout_others_limit.hit(str(user.id)):
+        raise too_many(600)
+    ended = await end_sessions(session, user.id, keep=token)
+    await session.commit()
+    logger.info("%s logged out %d other session(s)", user.id, ended)
+    return LoggedOut(ended=ended)
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)

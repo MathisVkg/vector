@@ -2,6 +2,9 @@
 	import { errorMessage } from '#lib/api/errors.js';
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
+	import { page } from '$app/state';
+	import LoggedInCard from '#lib/components/LoggedInCard.svelte';
+	import type { Me } from '#lib/api/types.js';
 	import { onMount } from 'svelte';
 	import { ApiError, api, clearCaches } from '#lib/api/client.js';
 	import type { TokenCheck } from '#lib/api/types.js';
@@ -13,6 +16,9 @@
 	// the fragment, so it never reaches a server log; the page checks it first and shows either
 	// the form or one sentence.
 	const MIN_PASSWORD = 10;
+
+	// TASK-024: a logged-in user gets a card instead of the form
+	const me = $derived((page.data.me ?? null) as Me | null);
 
 	let token = $state('');
 	let check = $state<TokenCheck | null>(null);
@@ -97,14 +103,16 @@
 	<p class="brand" aria-hidden="true">vector<span>.</span></p>
 	<div class="card">
 		<h1>{m.register_title()}</h1>
-		{#if checking}
+		{#if me}
+			<LoggedInCard name={me.profile.display_name || me.email} />
+		{:else if checking}
 			<p class="muted" role="status">{m.register_checking()}</p>
 		{:else if closed}
 			<p class="closed" role="alert">{closedText}</p>
 		{:else if error && !check}
 			<p class="form-error" role="alert">{error}</p>
 		{:else}
-			<p class="muted small">{m.register_help()}</p>
+			<p class="muted small">{m.register_invited()}</p>
 			<form onsubmit={submit}>
 				<label>
 					<span>{m.register_name()}</span>

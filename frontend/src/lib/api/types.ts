@@ -37,6 +37,21 @@ export interface BackupStatus {
 	message?: string;
 	last_ok_time?: string;
 	last_ok_size?: number;
+	/** TASK-024: the last manual backup (missing: none yet) */
+	last_manual_time?: string;
+	last_manual_size?: number;
+	/** TASK-024: when it runs and what is kept (`known`: false = the defaults) */
+	schedule?: BackupSchedule;
+}
+
+export interface BackupSchedule {
+	known: boolean;
+	time: string;
+	tz: string;
+	next_run: string | null;
+	keep_daily: number;
+	keep_weekly: number;
+	keep_manual: number;
 }
 
 export interface SystemRead {
@@ -47,6 +62,10 @@ export interface SystemRead {
 	lan: boolean;
 	access: { enabled: boolean; team: string | null };
 	allowed_hosts: string[];
+	/** TASK-024: PUBLIC_URL (null = not set) and when the backend started */
+	public_url?: string | null;
+	require_cloudflare?: boolean;
+	started_at?: string;
 	backup: BackupStatus | null;
 	signin_locks: { key: string; seconds: number; failures: number }[];
 	errors: { time: string; logger: string; message: string; exception: string | null }[];
@@ -621,6 +640,8 @@ export interface PlanRead {
 	sessions: PlanSessionRead[];
 	block_id?: number | null;
 	week_index?: number | null;
+	/** TASK-024: the rules version of the block's first week (null: not in a block) */
+	block_rules_version?: string | null;
 	planner_meta?: PlannerMeta | null;
 	logged_sessions?: number;
 	logged_sets?: number;
@@ -690,6 +711,8 @@ export type MobilityCheckCreate = Omit<MobilityCheck, 'id' | 'date'> & { date?: 
 export interface PlanEstimate {
 	minutes: number[];
 	about: number;
+	/** TASK-024: the same, to the nearest 5 min */
+	about_5: number;
 }
 
 /** TASK-022: "Mobility only" (one week; the strength plan isn't changed). */

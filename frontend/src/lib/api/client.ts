@@ -237,6 +237,8 @@ export const api = {
 			new_password: newPassword
 		}),
 	deleteAccount: (password: string) => request<void>('DELETE', '/me', { password }),
+	/** TASK-024: end every other session of the user (this one stays). */
+	logoutOthers: () => request<{ ended: number }>('POST', '/me/sessions/logout-others'),
 
 	// TASK-023: invite sign-up and password reset links (public)
 	checkInvite: (token: string) => request<TokenCheck>('POST', '/auth/invite/check', { token }),

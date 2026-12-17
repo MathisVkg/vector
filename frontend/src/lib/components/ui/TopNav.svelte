@@ -15,7 +15,7 @@
 		busy = false
 	}: {
 		links: NavLink[];
-		active: NavId;
+		active: NavId | null;
 		name: string | null;
 		onlogout?: () => void;
 		busy?: boolean;

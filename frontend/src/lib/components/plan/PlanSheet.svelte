@@ -67,6 +67,7 @@
 		type SheetTab
 	} from '../../plans/sheet.js';
 	import { buttonLabel, summaryOf } from '../../plans/summary.js';
+	import { aboutAtCap, lengthNoteText } from '../../plans/length-cap.js';
 	import { assistantStatus } from '../../plans/assistant-status.svelte.js';
 	import { WEEKDAYS } from '../../plans/view.js';
 	import Button from '../ui/Button.svelte';
@@ -163,8 +164,25 @@
 		}
 	}
 
+	// TASK-024: "about N min" at the session count's longest length (the estimate)
+	let capAbout = $state<number | null>(null);
+	$effect(() => {
+		const note = lengthNote;
+		capAbout = null;
+		if (note?.why.key !== 'sheet_length_max_sessions') return;
+		let live = true;
+		const id = untrack(() => form.goalId);
+		const sessions = Number(note.why.params.sessions);
+		void aboutAtCap(id, sessions, rules.rule_set.inputs, layouts).then((a) => {
+			if (live) capAbout = a;
+		});
+		return () => {
+			live = false;
+		};
+	});
+
 	function lengthText(n: { why: LengthNote; set: number | null }): string {
-		const why = message(n.why.key, n.why.params);
+		const why = lengthNoteText(n.why, capAbout);
 		return n.set === null ? why : `${why} ${m.sheet_length_set({ n: String(n.set) })}`;
 	}
 	let sug = $state(emptySuggest());

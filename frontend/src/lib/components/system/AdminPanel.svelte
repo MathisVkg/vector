@@ -10,10 +10,14 @@
 	import IconButton from '#lib/components/ui/IconButton.svelte';
 	import { fullLink } from '#lib/accounts.js';
 	import { label } from '#lib/i18n.js';
+	import SegmentedControl from '#lib/components/ui/SegmentedControl.svelte';
+	import { shownInvites } from '#lib/system/status.js';
 	import { m } from '#lib/paraglide/messages.js';
 
 	// Invites and users (TASK-014: in System, admins only). TASK-023: invite links (shown once:
 	// only their hash is stored), revoking, reset links for a user, restoring a closed account.
+	// TASK-024: System → People – users and invites as rows (nothing scrolls sideways), the
+	// invite form in one row, the invites filtered Open (default) / All.
 	let { invites, users }: { invites: Result<InviteRead[]>; users: Result<UserListItem[]> } =
 		$props();
 
@@ -31,10 +35,40 @@
 	} | null>(null);
 
 	const STATUS_CLASS = { pending: 'ok', used: '', expired: 'warn', revoked: 'warn' } as const;
+	let filter = $state<'open' | 'all'>('open');
+	const listed = $derived(invites.ok ? shownInvites(invites.data, filter) : []);
 	const STATE_CLASS = { active: 'ok', deletion_pending: 'warn', inactive: 'warn' } as const;
 
 	function date(iso: string | null | undefined): string {
 		return iso ? new Date(iso).toLocaleDateString() : '–';
+	}
+	/** "17/12" (day and month, the user's locale order) */
+	function short(iso: string | null | undefined): string {
+		return iso
+			? new Date(iso).toLocaleDateString(undefined, { day: '2-digit', month: '2-digit' })
+			: '–';
+	}
+	function inviteMeta(invite: InviteRead): string {
+		if (invite.used_at) {
+			return m.admin_invite_used_meta({
+				who: invite.used_by_email ?? m.admin_deleted_user(),
+				date: short(invite.used_at)
+			});
+		}
+		if (invite.status === 'revoked')
+			return m.admin_invite_revoked_meta({ date: short(invite.revoked_at) });
+		if (invite.status === 'expired')
+			return m.admin_invite_expired_meta({ date: short(invite.expires_at) });
+		return m.admin_invite_expires_meta({ date: short(invite.expires_at) });
+	}
+	function userMeta(user: UserListItem): string {
+		if ((user.state ?? 'active') === 'deletion_pending') {
+			return m.admin_purge_on({ date: date(user.purge_after) });
+		}
+		return m.admin_user_meta({
+			since: short(user.created_at),
+			login: user.last_login_at ? dateTime(user.last_login_at) : m.admin_never()
+		});
 	}
 	function dateTime(iso: string | null | undefined): string {
 		return iso
@@ -129,15 +163,55 @@
 	{/if}
 {/snippet}
 
-<section class="card">
-	<h2>{m.admin_invites()}</h2>
+<section class="card" aria-labelledby="users-title">
+	<h2 id="users-title">{m.admin_users()}</h2>
+	{#if !users.ok}
+		<ErrorBox error={users.error} />
+	{:else}
+		<ul class="list users">
+			{#each users.data as user (user.id)}
+				{@const state = user.state ?? 'active'}
+				<li data-user={user.id}>
+					<div class="item">
+						<div class="who">
+							<span class="name">
+								{user.display_name ?? '–'}
+								{#if user.is_superuser}<span class="badge accent">{m.admin_role_admin()}</span>{/if}
+							</span>
+							<span class="muted small email">{user.email}</span>
+						</div>
+						<div class="state">
+							<span class="badge {STATE_CLASS[state]}">{label('admin_state', state)}</span>
+							<span class="muted small">{userMeta(user)}</span>
+						</div>
+						<div class="act">
+							{#if state === 'deletion_pending'}
+								<button type="button" class="outline-accent" onclick={() => restore(user)}>
+									<RotateCcw aria-hidden="true" />{m.admin_restore()}
+								</button>
+							{:else}
+								<Button variant="ghost" onclick={() => resetLink(user)}>
+									<KeyRound aria-hidden="true" />{m.admin_reset_link()}
+								</Button>
+							{/if}
+						</div>
+					</div>
+					{#if shown?.kind === 'reset' && shown.who === user.email}{@render linkBox()}{/if}
+				</li>
+			{/each}
+		</ul>
+	{/if}
+</section>
+
+<section class="card" aria-labelledby="invite-title">
+	<h2 id="invite-title">{m.admin_invite_someone()}</h2>
 	<p class="muted small">{m.admin_invites_help()}</p>
-	<form class="row" onsubmit={create}>
-		<label class="grow">
+	<form class="invite-form" onsubmit={create}>
+		<label>
 			<span>{m.admin_invite_email()}</span>
 			<input type="email" placeholder={m.admin_invite_email_placeholder()} bind:value={email} />
 		</label>
-		<label class="grow">
+		<label>
 			<span>{m.admin_invite_note()}</span>
 			<input
 				type="text"
@@ -150,132 +224,204 @@
 	</form>
 	{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 	{#if shown?.kind === 'invite'}{@render linkBox()}{/if}
-
-	{#if !invites.ok}
-		<ErrorBox error={invites.error} />
-	{:else if invites.data.length === 0}
-		<p class="muted">{m.admin_no_invites()}</p>
-	{:else}
-		<div class="table-wrap">
-			<table>
-				<thead>
-					<tr>
-						<th>{m.admin_note()}</th>
-						<th>{m.admin_status()}</th>
-						<th>{m.auth_email()}</th>
-						<th>{m.admin_expires()}</th>
-						<th>{m.admin_used_by()}</th>
-						<th><span class="visually-hidden">{m.admin_actions()}</span></th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each invites.data as invite (invite.id)}
-						<tr>
-							<td>{invite.note ?? '–'}</td>
-							<td>
-								<span class="badge {STATUS_CLASS[invite.status]}">
-									{label('invite_status', invite.status)}
-								</span>
-							</td>
-							<td>{invite.email ?? m.admin_any_email()}</td>
-							<td>{date(invite.expires_at)}</td>
-							<td>
-								{#if invite.used_at}
-									{invite.used_by_email ?? m.admin_deleted_user()}
-									<small class="muted">· {date(invite.used_at)}</small>
-								{:else}
-									–
-								{/if}
-							</td>
-							<td class="nowrap">
-								{#if invite.status === 'pending'}
-									<IconButton label={m.admin_revoke()} onclick={() => revoke(invite)}>
-										<Trash2 aria-hidden="true" />
-									</IconButton>
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
-		</div>
-	{/if}
 </section>
 
-<section class="card">
-	<h2>{m.admin_users()}</h2>
-	{#if shown?.kind === 'reset'}{@render linkBox()}{/if}
-	{#if !users.ok}
-		<ErrorBox error={users.error} />
-	{:else}
-		<div class="table-wrap">
-			<table>
-				<thead>
-					<tr>
-						<th>{m.profile_display_name()}</th>
-						<th>{m.auth_email()}</th>
-						<th>{m.admin_created()}</th>
-						<th>{m.admin_last_login()}</th>
-						<th>{m.admin_state()}</th>
-						<th><span class="visually-hidden">{m.admin_actions()}</span></th>
-					</tr>
-				</thead>
-				<tbody>
-					{#each users.data as user (user.id)}
-						{@const state = user.state ?? 'active'}
-						<tr>
-							<td>
-								{user.display_name ?? '–'}
-								{#if user.is_superuser}<span class="badge accent">{m.admin_role_admin()}</span>{/if}
-							</td>
-							<td>{user.email}</td>
-							<td>{date(user.created_at)}</td>
-							<td>{dateTime(user.last_login_at)}</td>
-							<td>
-								<span class="badge {STATE_CLASS[state]}">{label('admin_state', state)}</span>
-								{#if state === 'deletion_pending'}
-									<small class="muted">{m.admin_purge_on({ date: date(user.purge_after) })}</small>
-								{/if}
-							</td>
-							<td class="nowrap">
-								{#if state === 'deletion_pending'}
-									<Button variant="ghost" onclick={() => restore(user)}>
-										<RotateCcw aria-hidden="true" />{m.admin_restore()}
-									</Button>
-								{:else}
-									<Button variant="ghost" onclick={() => resetLink(user)}>
-										<KeyRound aria-hidden="true" />{m.admin_reset_link()}
-									</Button>
-								{/if}
-							</td>
-						</tr>
-					{/each}
-				</tbody>
-			</table>
+<section class="card" aria-labelledby="invites-title">
+	<div class="head">
+		<h2 id="invites-title">{m.admin_invites()}</h2>
+		<div class="filter">
+			<SegmentedControl
+				label={m.admin_invites_filter()}
+				bind:value={filter}
+				options={[
+					{ value: 'open', label: m.admin_invites_open() },
+					{ value: 'all', label: m.admin_invites_all() }
+				]}
+			/>
 		</div>
+	</div>
+	{#if !invites.ok}
+		<ErrorBox error={invites.error} />
+	{:else if listed.length === 0}
+		<p class="muted small">
+			{filter === 'open' && invites.data.length ? m.admin_no_open_invites() : m.admin_no_invites()}
+		</p>
+	{:else}
+		<ul class="list invites">
+			{#each listed as invite (invite.id)}
+				<li data-invite={invite.id}>
+					<div class="item">
+						<div class="who">
+							<span class="name">{invite.email ?? m.admin_any_email()}</span>
+							<span class="muted small">{invite.note ?? ''}</span>
+						</div>
+						<div class="state">
+							<span class="badge {STATUS_CLASS[invite.status]}">
+								{label('invite_status', invite.status)}
+							</span>
+							<span class="muted small">{inviteMeta(invite)}</span>
+						</div>
+						<div class="act">
+							{#if invite.status === 'pending'}
+								<IconButton label={m.admin_revoke()} onclick={() => revoke(invite)}>
+									<Trash2 aria-hidden="true" />
+								</IconButton>
+							{/if}
+						</div>
+					</div>
+				</li>
+			{/each}
+		</ul>
 	{/if}
 </section>
 
 <style>
-	section + section {
-		margin-top: var(--space-4);
-	}
-
 	h2 {
-		margin-top: 0;
+		margin: 0;
 	}
 
-	.row {
+	.card {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.card p {
+		margin: 0;
+	}
+
+	.head {
 		display: flex;
 		flex-wrap: wrap;
-		gap: var(--space-3);
-		align-items: flex-end;
+		align-items: center;
+		justify-content: space-between;
+		gap: var(--space-2) var(--space-3);
 	}
 
-	.row label {
+	.filter {
+		width: 11rem;
+	}
+
+	.list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.list > li + li {
+		border-top: 1px solid var(--border-subtle);
+	}
+
+	.item {
+		display: grid;
+		grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto;
+		gap: var(--space-2) var(--space-4);
+		align-items: center;
+		padding: var(--space-3) 0;
+	}
+
+	.who,
+	.state {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-start;
+		gap: 4px;
+		min-width: 0;
+	}
+
+	.name {
+		display: inline-flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--space-2);
+		font-weight: 600;
+		overflow-wrap: anywhere;
+	}
+
+	.email,
+	.state span {
+		overflow-wrap: anywhere;
+	}
+
+	.act {
+		justify-self: end;
+	}
+
+	/* phone: each row a small stacked block – name and state on one line, email, then the meta
+	   and the action */
+	@media (max-width: 599px) {
+		.item {
+			grid-template-columns: minmax(0, 1fr) auto;
+			grid-template-areas:
+				'who state'
+				'meta act';
+		}
+
+		.who {
+			grid-area: who;
+		}
+
+		.state {
+			display: contents;
+		}
+
+		.state .badge {
+			grid-area: state;
+			justify-self: end;
+			align-self: start;
+		}
+
+		.state .muted {
+			grid-area: meta;
+		}
+
+		.act {
+			grid-area: act;
+		}
+	}
+
+	.outline-accent {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		min-height: 40px;
+		padding: 0 var(--space-3);
+		border: 1px solid var(--accent);
+		border-radius: var(--radius-control);
+		background: transparent;
+		color: var(--accent);
+		font: 600 14px var(--font);
+		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.outline-accent:hover {
+		background: var(--accent-soft);
+	}
+
+	.outline-accent :global(svg) {
+		width: 16px;
+		height: 16px;
+	}
+
+	.invite-form {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+		gap: var(--space-3);
+		align-items: end;
+	}
+
+	@media (max-width: 599px) {
+		.invite-form {
+			grid-template-columns: minmax(0, 1fr);
+		}
+	}
+
+	.invite-form label {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);
+		min-width: 0;
 	}
 
 	.new-link {
@@ -283,7 +429,7 @@
 		border: 1px solid var(--accent);
 		border-radius: var(--radius-control);
 		padding: var(--space-2) var(--space-3);
-		margin: var(--space-3) 0;
+		margin: 0 0 var(--space-3);
 	}
 
 	.new-link p {
@@ -303,9 +449,5 @@
 		gap: var(--space-2);
 		align-items: center;
 		margin-top: var(--space-2);
-	}
-
-	.nowrap {
-		white-space: nowrap;
 	}
 </style>

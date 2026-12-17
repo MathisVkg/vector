@@ -27,12 +27,20 @@ export function loginUrl(pathname: string, search = ''): string {
 /**
  * Redirect needed for this page, or null.
  * - not logged in on a protected page -> login (and back afterwards);
- * - logged in on login/register -> the `next` page (or home).
+ * - logged in on login / forgot -> the `next` page (or home);
+ * - TASK-024: logged in on an invite or reset link (/register, /reset) -> stays: the page says
+ *   who is logged in and offers "Log out and continue" (the link is in the fragment, which a
+ *   redirect would lose).
  */
+export const LINK_PATHS: readonly string[] = ['/register', '/reset'];
+
 export function authRedirect(url: URL, loggedIn: boolean): string | null {
-	const publicPage = isPublic(url.pathname);
+	const path = url.pathname.replace(/\/+$/, '') || '/';
+	const publicPage = isPublic(path);
 	if (!loggedIn && !publicPage) return loginUrl(url.pathname, url.search);
-	if (loggedIn && publicPage) return safeNext(url.searchParams.get('next'));
+	if (loggedIn && publicPage && !LINK_PATHS.includes(path)) {
+		return safeNext(url.searchParams.get('next'));
+	}
 	return null;
 }
 

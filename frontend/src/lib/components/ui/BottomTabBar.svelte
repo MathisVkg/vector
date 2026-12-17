@@ -6,7 +6,7 @@
 	import { m } from '../../paraglide/messages.js';
 	import { NAV_ICONS } from './navIcons.js';
 
-	let { active }: { active: NavId } = $props();
+	let { active }: { active: NavId | null } = $props();
 </script>
 
 <nav class="tabbar" aria-label={m.nav_main()}>

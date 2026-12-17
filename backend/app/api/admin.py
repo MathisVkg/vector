@@ -33,7 +33,7 @@ from app.profiles.users import CurrentAdmin, current_admin
 from app.security import access
 from app.security.net import current_client
 from app.security.throttle import signin
-from app.system import app_version, backup_status, errors
+from app.system import STARTED_AT, app_version, backup_status, errors
 
 logger = logging.getLogger(__name__)
 
@@ -220,6 +220,9 @@ class SystemRead(BaseModel):
     lan: bool
     access: dict[str, Any]  # Cloudflare Access: enabled, team (never the audience tag)
     allowed_hosts: list[str]
+    public_url: str | None  # TASK-024: PUBLIC_URL (None = not set)
+    require_cloudflare: bool  # TASK-024: outside the LAN only through Cloudflare
+    started_at: datetime  # TASK-024: when the backend started
     backup: dict[str, Any] | None  # None = no BACKUP_STATUS_FILE configured
     signin_locks: list[dict[str, Any]]
     errors: list[dict[str, Any]]
@@ -237,6 +240,9 @@ async def system_info() -> SystemRead:
         lan=client.lan if client else False,
         access=access.describe(),
         allowed_hosts=[h.strip() for h in settings.ALLOWED_HOSTS.split(",") if h.strip()],
+        public_url=settings.PUBLIC_URL or None,
+        require_cloudflare=settings.REQUIRE_CLOUDFLARE,
+        started_at=STARTED_AT,
         backup=backup_status(),
         signin_locks=[
             {"key": lock.key, "seconds": lock.seconds, "failures": lock.failures}
