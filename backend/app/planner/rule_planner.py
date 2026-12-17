@@ -59,7 +59,6 @@ from app.validator.rules_math import (
 ROLE_ORDER = {"main": 0, "secondary": 1, "accessory": 2, "finisher": 3}
 NO_ONE_SET = 2  # 0.4.0: trims never leave a non-main item at one set (no one-set extras)
 BLOCK_OF_ROLE = {"main": "main", "secondary": "main", "accessory": "accessory"}
-FINISHER_INTERVAL = "intervals"  # session.yaml finisher.formats: 30 s work / 30 s rest
 
 
 MAINTENANCE = "maintenance_sets"  # 0.4.1: held at the minimum; no set is added (fill, high)

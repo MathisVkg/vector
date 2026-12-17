@@ -218,8 +218,3 @@ export function checkDue(plan: PlanRead, mobility: MobilityRead | null, today: s
 	if (!last) return true;
 	return last < addDays(today, -7 * mobility.check_every_weeks + 7);
 }
-
-/** TASK-021: "Add mobility to this week" while the week has days left. */
-export function weekHasDaysLeft(plan: Pick<PlanRead, 'week_start'>, today: string): boolean {
-	return plan.week_start <= today && today <= addDays(plan.week_start, 6);
-}

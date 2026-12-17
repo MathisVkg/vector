@@ -51,13 +51,8 @@ PresetName = Literal[
     "leg_endurance",
     "arms_and_delts",
 ]
-PatternName = Literal[
-    "squat", "hinge", "lunge", "h_push", "v_push", "h_pull", "v_pull", "core_ext", "core_rot",
-    "shoulder", "calves",
-]  # fmt: skip
 
 MAX_IDS = 3  # the user's prefer / avoid lists
-FORM_FIELDS = ("mode", "sessions_per_week", "max_session_min", "days", "finisher")
 
 
 def _old_mode(value: object) -> object:

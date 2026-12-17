@@ -3,7 +3,7 @@
 With `CF_ACCESS_TEAM_DOMAIN` and `CF_ACCESS_AUD` set, a request from outside the LAN must carry
 a token signed by the team's keys (`https://<team>.cloudflareaccess.com/cdn-cgi/access/certs`),
 for this application (`aud`), from this team (`iss`) and not expired. This stops someone who
-knows the home IP from reaching NPM with `Host: vector.nebulab.fyi` and skipping Access.
+knows the home IP from reaching NPM with `Host: vector.example.com` and skipping Access.
 
 The keys are fetched once and cached for an hour; a token with an unknown key id refetches them
 (at most once a minute, so bad tokens can't make us hammer Cloudflare). A failed fetch keeps the

@@ -22,6 +22,17 @@ htmlcov/
 build/
 dist/
 
+# Test and local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Node (the frontend has its own .gitignore too)
+node_modules/
+
+# Claude Code local settings
+.claude/
+
 # Editors / OS
 .vscode/
 .idea/

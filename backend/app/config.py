@@ -67,7 +67,7 @@ class Settings(BaseSettings):
     # else (e.g. the public IP with the right Host, skipping Cloudflare) gets 403.
     REQUIRE_CLOUDFLARE: bool = False
 
-    # TASK-023: the address users open the app at (e.g. https://vector.nebulab.fyi). Every link
+    # TASK-023: the address users open the app at (e.g. https://vector.example.com). Every link
     # the app creates (invite, password reset) starts with it, never with the request's Host.
     # Empty = the API returns only the path and the browser adds its own origin (local dev).
     PUBLIC_URL: str = ""
@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     SMTP_PORT: int = Field(587, ge=1, le=65535)
     SMTP_USER: str = ""
     SMTP_PASSWORD: SecretStr = SecretStr("")
-    MAIL_FROM: str = ""  # e.g. vector <vector@nebulab.fyi>
+    MAIL_FROM: str = ""  # e.g. vector <vector@example.com>
     MAIL_REPLY_TO: str = ""
 
     # TASK-020: backups (read only: the status file the backup service writes) and the version.
