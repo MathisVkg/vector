@@ -2,6 +2,7 @@
 	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
+	import { onMount } from 'svelte';
 	import { ApiError, api, clearCaches } from '#lib/api/client.js';
 	import { safeNext } from '#lib/auth.js';
 	import Button from '#lib/components/ui/Button.svelte';
@@ -11,6 +12,16 @@
 	let password = $state('');
 	let busy = $state(false);
 	let error = $state<string | null>(null);
+	// TASK-023 phase 2: "Forgot password?" only while the server can mail reset links
+	let resetByEmail = $state(false);
+
+	onMount(async () => {
+		try {
+			resetByEmail = (await api.authOptions()).password_reset_by_email;
+		} catch {
+			resetByEmail = false; // the sentence about the admin stays
+		}
+	});
 
 	function message(err: unknown): string {
 		if (err instanceof ApiError && err.kind === 'http') {
@@ -55,8 +66,13 @@
 			{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 			<Button type="submit" variant="primary" block disabled={busy}>{m.login_submit()}</Button>
 		</form>
-		<!-- TASK-023: sign-up only through an invite link; resets through the admin (phase 1) -->
-		<p class="muted small">{m.login_forgot()}</p>
+		<!-- TASK-023: sign-up only through an invite link; a reset link by email (phase 2) or
+		     from the admin -->
+		{#if resetByEmail}
+			<p class="small"><a href={resolve('/forgot')}>{m.login_forgot_link()}</a></p>
+		{:else}
+			<p class="muted small">{m.login_forgot()}</p>
+		{/if}
 		<p class="muted small">{m.login_no_account()}</p>
 	</div>
 </div>

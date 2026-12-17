@@ -4,6 +4,7 @@
 	import type { DbSync } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import AdminPanel from '#lib/components/system/AdminPanel.svelte';
+	import EmailPanel from '#lib/components/system/EmailPanel.svelte';
 	import GoalTester from '#lib/components/system/GoalTester.svelte';
 	import RunningApp from '#lib/components/system/RunningApp.svelte';
 	import { shortHash } from '#lib/exercises/format.js';
@@ -199,6 +200,7 @@
 	<div class="col">
 		<div class="admin">
 			<AdminPanel invites={data.invites} users={data.users} />
+			<EmailPanel email={data.email} />
 		</div>
 
 		{#if data.catalogue.ok}

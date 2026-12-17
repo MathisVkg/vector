@@ -159,6 +159,35 @@ export interface LinkRead {
 
 export interface InviteCreated extends InviteRead {
 	link: LinkRead;
+	/** TASK-023 phase 2: the link was also mailed to the invite's address. */
+	emailed?: boolean;
+}
+
+/** TASK-023 phase 2: what the login page offers. */
+export interface AuthOptions {
+	password_reset_by_email: boolean;
+}
+
+export interface EmailSend {
+	at: string;
+	kind: 'invite' | 'reset' | 'changed' | 'deleted' | 'test';
+	ok: boolean;
+	tries: number;
+	error: string | null;
+}
+
+/** TASK-023 phase 2: System → Email. */
+export interface EmailStatus {
+	enabled: boolean;
+	missing: string[];
+	links: boolean;
+	host: string | null;
+	port: number;
+	sender: string | null;
+	reply_to: string | null;
+	last: EmailSend | null;
+	sent: number;
+	failed: number;
 }
 
 export interface TokenCheck {

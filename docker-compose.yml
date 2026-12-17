@@ -68,6 +68,13 @@ services:
       BACKUP_STATUS_FILE: /backups/status.json
       # TASK-023: the public address; invite and reset links start with it (empty = the browser's)
       PUBLIC_URL: ${PUBLIC_URL:-}
+      # TASK-023: email through any SMTP server (Brevo); off while SMTP_HOST is empty
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      MAIL_REPLY_TO: ${MAIL_REPLY_TO:-}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}   # remove after the first start
       ROOT_PATH: /api                          # served by `web` under /api (docs at /api/docs)

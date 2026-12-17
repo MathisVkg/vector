@@ -115,3 +115,39 @@ def account_key(email: str) -> str:
 
 
 signin = Throttle()
+
+
+class RateLimit:
+    """TASK-023 phase 2: at most `limit` events per key within `window` seconds (the
+    "Forgot password?" form: per client IP and per address). In memory, like `Throttle`."""
+
+    def __init__(
+        self, limit: int, window: float, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        self.limit = limit
+        self.window = window
+        self.clock = clock
+        self._events: dict[str, deque[float]] = {}
+
+    def hit(self, key: str) -> bool:
+        """Count one event; False when the key is over its limit (the event isn't counted)."""
+        now = self.clock()
+        events = self._events.setdefault(key, deque())
+        while events and events[0] <= now - self.window:
+            events.popleft()
+        if len(events) >= self.limit:
+            return False
+        events.append(now)
+        if len(self._events) > 10_000:  # keep memory bounded
+            for k in [k for k, v in self._events.items() if not v or v[-1] <= now - self.window]:
+                del self._events[k]
+        return True
+
+    def reset(self) -> None:
+        self._events.clear()
+
+
+# "Forgot password?": 10 requests an hour per client IP (then 429), 3 mails an hour per address
+# (further requests get the same answer but send nothing).
+forgot_per_ip = RateLimit(10, 3600)
+forgot_per_address = RateLimit(3, 3600)

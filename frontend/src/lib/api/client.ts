@@ -3,6 +3,8 @@
 // The session is an HTTP-only cookie: same-origin requests send it automatically.
 
 import type {
+	AuthOptions,
+	EmailStatus,
 	Capabilities,
 	CatalogueInfo,
 	Exercise,
@@ -241,6 +243,10 @@ export const api = {
 	checkReset: (token: string) => request<TokenCheck>('POST', '/auth/reset/check', { token }),
 	resetPassword: (token: string, password: string) =>
 		request<void>('POST', '/auth/reset', { token, password }),
+	/** TASK-023 phase 2: "Forgot password?" is offered only while email is on. */
+	authOptions: (f?: Fetch) => getJson<AuthOptions>('/auth/options', f),
+	/** Always the same answer, whether the address has an account or not. */
+	forgotPassword: (email: string) => request<unknown>('POST', '/auth/forgot', { email }),
 
 	// setups
 	setups: (f?: Fetch) => getJson<Setup[]>('/setups', f),
@@ -358,6 +364,8 @@ export const api = {
 	users: (f?: Fetch) => getJson<UserListItem[]>('/admin/users', f),
 	resetLink: (userId: string) => request<LinkRead>('POST', `/admin/users/${userId}/reset-link`),
 	restoreUser: (userId: string) => request<UserListItem>('POST', `/admin/users/${userId}/restore`),
+	emailStatus: (f?: Fetch) => getJson<EmailStatus>('/admin/email', f),
+	sendTestEmail: () => request<{ to: string }>('POST', '/admin/email/test'),
 	llmCalls: (limit = 20, f?: Fetch) => getJson<LlmCallRead[]>(`/admin/llm-calls?limit=${limit}`, f),
 	/** TASK-020: version, connection, Access, backup, sign-in locks, recent errors. */
 	system: (f?: Fetch) => getJson<SystemRead>('/admin/system', f)

@@ -72,6 +72,17 @@ class Settings(BaseSettings):
     # Empty = the API returns only the path and the browser adds its own origin (local dev).
     PUBLIC_URL: str = ""
 
+    # TASK-023 phase 2: email (plain SMTP, e.g. Brevo: smtp-relay.brevo.com, 587 STARTTLS).
+    # Off while SMTP_HOST or MAIL_FROM is empty: links are then only shown to the admin.
+    # Port 465 = TLS from the start; any other port must offer STARTTLS before the password
+    # is sent (only a loopback host may skip it, for local tests).
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = Field(587, ge=1, le=65535)
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: SecretStr = SecretStr("")
+    MAIL_FROM: str = ""  # e.g. vector <vector@nebulab.fyi>
+    MAIL_REPLY_TO: str = ""
+
     # TASK-020: backups (read only: the status file the backup service writes) and the version.
     BACKUP_STATUS_FILE: Path | None = None
     # First admin, created at startup only while the user table is empty. Remove the

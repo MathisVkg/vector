@@ -27,6 +27,7 @@
 		text: string;
 		who: string;
 		link: LinkRead;
+		emailed?: string; // TASK-023 phase 2: the address the link was also mailed to
 	} | null>(null);
 
 	const STATUS_CLASS = { pending: 'ok', used: '', expired: 'warn', revoked: 'warn' } as const;
@@ -50,7 +51,8 @@
 				kind: 'invite',
 				text: fullLink(created.link, location.origin),
 				who: created.note ?? created.email ?? '',
-				link: created.link
+				link: created.link,
+				...(created.emailed && created.email ? { emailed: created.email } : {})
 			};
 			email = '';
 			note = '';
@@ -111,6 +113,9 @@
 					? m.admin_new_link()
 					: m.admin_reset_link_for({ email: shown.who })}
 			</p>
+			{#if shown.emailed}
+				<p class="small">{m.admin_invite_emailed({ email: shown.emailed })}</p>
+			{/if}
 			<code class="link">{shown.text}</code>
 			<div class="link-row">
 				<Button variant="ghost" onclick={() => copy(shown!.text)}>

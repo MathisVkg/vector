@@ -1,7 +1,7 @@
 // Where to send the user depending on login state. Pure, so it can be unit tested.
 
 /** Pages reachable without a login. */
-export const PUBLIC_PATHS: readonly string[] = ['/login', '/register', '/reset'];
+export const PUBLIC_PATHS: readonly string[] = ['/login', '/register', '/reset', '/forgot'];
 
 export function isPublic(pathname: string): boolean {
 	return PUBLIC_PATHS.includes(pathname.replace(/\/+$/, '') || '/');

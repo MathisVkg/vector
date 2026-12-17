@@ -9,16 +9,18 @@ import uuid
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from app.clock import user_timezone
 from app.config import get_settings
 from app.db import get_async_session
 from app.llm_gateway.tables import LlmCall
-from app.profiles.accounts import INVITE_LIFETIME, RESET_LIFETIME, link, new_token, token_state
+from app.mail import notices, sender
+from app.profiles.accounts import INVITE_LIFETIME, issue_reset, link, new_token, token_state
 from app.profiles.schemas import (
     InviteCreate,
     InviteCreated,
@@ -55,9 +57,12 @@ def _read(invite: AccountToken, used_by_email: str | None, now: datetime) -> Inv
 
 
 @router.post("/invites", status_code=status.HTTP_201_CREATED, response_model=InviteCreated)
-async def create_invite(body: InviteCreate, admin: CurrentAdmin, session: Session) -> InviteCreated:
+async def create_invite(
+    body: InviteCreate, admin: CurrentAdmin, session: Session, background: BackgroundTasks
+) -> InviteCreated:
     """A single-use invite link, valid 7 days, optionally only for one address and with a
-    note. The link is returned once: only the token's hash is stored."""
+    note. The link is returned once: only the token's hash is stored. Phase 2: with an address
+    and email on, the link is also mailed (in the background); the admin still sees it."""
     now = datetime.now(UTC)
     token, digest = new_token()
     invite = AccountToken(
@@ -71,9 +76,16 @@ async def create_invite(body: InviteCreate, admin: CurrentAdmin, session: Sessio
     )
     session.add(invite)
     await session.commit()
+    invite_link = link("invite", token)
+    emailed = False
+    if invite.email and invite_link["url"] and sender.links_enabled():
+        tz = await user_timezone(session, admin.id)
+        mail = notices.invite(invite.email, invite_link["url"], invite.expires_at, tz)
+        emailed = sender.queue(background, mail)
     return InviteCreated(
         **_read(invite, None, now).model_dump(),
-        link=LinkRead(**link("invite", token), expires_at=invite.expires_at),
+        link=LinkRead(**invite_link, expires_at=invite.expires_at),
+        emailed=emailed,
     )
 
 
@@ -148,17 +160,7 @@ async def create_reset_link(user_id: uuid.UUID, admin: CurrentAdmin, session: Se
     user = await _user(session, user_id)
     if user.deleted_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="ACCOUNT_DELETION_PENDING")
-    now = datetime.now(UTC)
-    await session.execute(
-        update(AccountToken)
-        .where(AccountToken.kind == "reset", AccountToken.user_id == user.id,
-               AccountToken.used_at.is_(None), AccountToken.revoked_at.is_(None))
-        .values(revoked_at=now)
-    )  # fmt: skip
-    token, digest = new_token()
-    tok = AccountToken(kind="reset", token_hash=digest, user_id=user.id, created_by=admin.id,
-                       created_at=now, expires_at=now + RESET_LIFETIME)  # fmt: skip
-    session.add(tok)
+    token, tok = await issue_reset(session, user, admin.id)
     await session.commit()
     logger.info("Reset link for %s created by %s", user.id, admin.id)
     return LinkRead(**link("reset", token), expires_at=tok.expires_at)
@@ -242,3 +244,34 @@ async def system_info() -> SystemRead:
         ],
         errors=errors.recent(),
     )
+
+
+# --- email (TASK-023 phase 2) -------------------------------------------------------------------
+
+
+class EmailStatus(BaseModel):
+    enabled: bool  # SMTP_HOST and MAIL_FROM set
+    missing: list[str]  # the settings still empty
+    links: bool  # PUBLIC_URL set: invite and reset mails can carry their link
+    host: str | None
+    port: int
+    sender: str | None
+    reply_to: str | None
+    last: dict[str, Any] | None  # at, kind, ok, tries, error (since the last start)
+    sent: int
+    failed: int
+
+
+@router.get("/email", response_model=EmailStatus)
+async def email_status() -> EmailStatus:
+    return EmailStatus(**sender.status())
+
+
+@router.post("/email/test", status_code=status.HTTP_202_ACCEPTED)
+async def send_test_email(admin: CurrentAdmin, background: BackgroundTasks) -> dict[str, str]:
+    """A test mail to the admin's own address, sent in the background: the System page then
+    shows the result under "Last send"."""
+    if not sender.queue(background, notices.test(admin.email)):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="EMAIL_OFF")
+    logger.info("Test email queued by %s", admin.id)
+    return {"to": admin.email}

@@ -11,10 +11,10 @@ a server, so the token isn't written to the proxies' access logs or sent as a Re
 import hashlib
 import secrets
 import uuid
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -87,3 +87,22 @@ async def active_admins(session: AsyncSession) -> int:
         )
         or 0
     )
+
+
+async def issue_reset(
+    session: AsyncSession, user: User, created_by: uuid.UUID | None
+) -> tuple[str, AccountToken]:
+    """A new reset link for `user` (single use, 1 hour); it revokes their older unused ones.
+    `created_by` = the admin, or None when the user asked by email. Not committed."""
+    now = datetime.now(UTC)
+    await session.execute(
+        update(AccountToken)
+        .where(AccountToken.kind == "reset", AccountToken.user_id == user.id,
+               AccountToken.used_at.is_(None), AccountToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )  # fmt: skip
+    token, digest = new_token()
+    tok = AccountToken(kind="reset", token_hash=digest, user_id=user.id, created_by=created_by,
+                       created_at=now, expires_at=now + RESET_LIFETIME)  # fmt: skip
+    session.add(tok)
+    return token, tok

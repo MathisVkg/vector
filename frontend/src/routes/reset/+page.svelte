@@ -19,6 +19,7 @@
 	let busy = $state(false);
 	let done = $state(false);
 	let error = $state<string | null>(null);
+	let resetByEmail = $state(false); // TASK-023 phase 2: ask for a new link by email
 
 	const closed = $derived(!checking && (!token || (check !== null && check.state !== 'pending')));
 	const closedText = $derived.by(() => {
@@ -37,6 +38,10 @@
 
 	onMount(async () => {
 		token = linkToken(location.hash, 'token');
+		void api
+			.authOptions()
+			.then((o) => (resetByEmail = o.password_reset_by_email))
+			.catch(() => (resetByEmail = false));
 		if (!token) {
 			checking = false;
 			return;
@@ -89,6 +94,9 @@
 			<Button href={resolve('/login')} variant="primary" block>{m.login_submit()}</Button>
 		{:else if closed}
 			<p class="closed" role="alert">{closedText}</p>
+			{#if resetByEmail}
+				<p><a href={resolve('/forgot')}>{m.reset_new_by_email()}</a></p>
+			{/if}
 		{:else if error && !check}
 			<p class="form-error" role="alert">{error}</p>
 		{:else}

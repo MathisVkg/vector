@@ -5,7 +5,15 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    Response,
+    status,
+)
 from fastapi_users import InvalidPasswordException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,6 +22,7 @@ from app import clock
 from app.api.auth import client_ip, too_many
 from app.db import get_async_session
 from app.exercises import get_catalogue
+from app.mail import notices, sender
 from app.profiles.accounts import DELETION_GRACE, active_admins, end_sessions
 from app.profiles.export import build_export, export_zip
 from app.profiles.schemas import (
@@ -305,9 +314,10 @@ async def change_password(
     user_token: Annotated[tuple[User, str], Depends(_user_and_token)],
     session: Session,
     manager: Annotated[UserManager, Depends(get_user_manager)],
+    background: BackgroundTasks,
 ) -> None:
     """TASK-023: change the password (current one needed). The user's other sessions are
-    logged out; this one stays."""
+    logged out; this one stays. Phase 2: a short notice by mail (when email is on)."""
     user, token = user_token
     _check_password(request, user, manager, body.current_password)
     try:
@@ -323,6 +333,7 @@ async def change_password(
     ended = await end_sessions(session, user.id, keep=token)
     await session.commit()
     logger.info("Password of %s changed; %d other session(s) logged out", user.id, ended)
+    sender.queue(background, notices.password_changed(user.email))
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
@@ -333,10 +344,12 @@ async def delete_account(
     session: Session,
     response: Response,
     manager: Annotated[UserManager, Depends(get_user_manager)],
+    background: BackgroundTasks,
 ) -> None:
     """TASK-023: close the account (password needed). It is disabled at once (every session
     logged out, no sign-in) and deleted for good with all its data after 7 days
-    (app/profiles/purge.py); until then the admin can restore it. The last admin can't."""
+    (app/profiles/purge.py); until then the admin can restore it. The last admin can't. Phase 2:
+    the user gets the purge date by mail (when email is on)."""
     _check_password(request, user, manager, body.password)
     if user.is_superuser and await active_admins(session) <= 1:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="LAST_ADMIN")
@@ -349,4 +362,6 @@ async def delete_account(
     await end_sessions(session, user.id)
     await session.commit()
     logger.info("Account %s closed; purge after %s", user.id, db_user.purge_after.isoformat())
+    tz = await clock.user_timezone(session, user.id)
+    sender.queue(background, notices.account_closed(user.email, db_user.purge_after, tz))
     transport._set_logout_cookie(response)

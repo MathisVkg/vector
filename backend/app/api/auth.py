@@ -4,7 +4,8 @@ public (no login needed).
 There is no open sign-up: `/auth/register` needs a valid invite link (see `/admin/invites`).
 TASK-023: invite and reset links carry a token whose SHA-256 alone is stored
 (app/profiles/accounts.py); checking or using a wrong token counts like a failed sign-in for
-the client IP, so tokens can't be guessed.
+the client IP, so tokens can't be guessed. Phase 2: with email on, "Forgot password?" mails a
+reset link, and a changed password is confirmed by mail.
 """
 
 import logging
@@ -13,15 +14,26 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response, status
 from fastapi_users import InvalidPasswordException, exceptions
 from fastapi_users.authentication.strategy.db import DatabaseStrategy
-from sqlalchemy import update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import run_in_threadpool
 
-from app.db import get_async_session
-from app.profiles.accounts import end_sessions, find_token, token_state
-from app.profiles.schemas import LoginBody, RegisterBody, ResetBody, TokenBody, TokenCheck
+from app.clock import user_timezone
+from app.db import get_async_session, get_async_sessionmaker
+from app.mail import notices, sender
+from app.profiles.accounts import end_sessions, find_token, issue_reset, link, token_state
+from app.profiles.schemas import (
+    AuthOptions,
+    ForgotBody,
+    LoginBody,
+    RegisterBody,
+    ResetBody,
+    TokenBody,
+    TokenCheck,
+)
 from app.profiles.tables import AccountToken, Profile, User
 from app.profiles.users import (
     UserCreate,
@@ -34,7 +46,7 @@ from app.profiles.users import (
     get_user_manager,
     login_throttle,
 )
-from app.security.throttle import account_key, ip_key
+from app.security.throttle import account_key, forgot_per_address, forgot_per_ip, ip_key
 
 logger = logging.getLogger(__name__)
 
@@ -187,7 +199,11 @@ async def check_reset(body: TokenBody, request: Request, session: Session) -> To
 
 @router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_password(
-    body: ResetBody, request: Request, session: Session, manager: Manager
+    body: ResetBody,
+    request: Request,
+    session: Session,
+    manager: Manager,
+    background: BackgroundTasks,
 ) -> None:
     """Set a new password with a reset link (single use, 1 hour). Every session of the user
     is logged out; the link can't be used again."""
@@ -219,3 +235,49 @@ async def reset_password(
     await session.commit()
     login_throttle.success(account_key(user.email))
     logger.info("Password of %s reset with a link", user.id)
+    sender.queue(background, notices.password_changed(user.email))
+
+
+@router.get("/options", response_model=AuthOptions)
+async def auth_options() -> AuthOptions:
+    """What the login page offers: "Forgot password?" only while email (with PUBLIC_URL) is on;
+    otherwise it says to ask the admin."""
+    return AuthOptions(password_reset_by_email=sender.links_enabled())
+
+
+async def _mail_reset_link(email: str) -> None:
+    """After the response: find the account and mail it a reset link. Done here, not in the
+    request, so the answer takes the same time whether the address exists or not."""
+    if not forgot_per_address.hit(account_key(email)):
+        logger.warning("Password reset by email: limit reached for one address")
+        return
+    async with get_async_sessionmaker()() as session:
+        user = await session.scalar(select(User).where(func.lower(User.email) == email))
+        if user is None or not user.is_active or user.deleted_at is not None:
+            logger.info("Password reset by email asked for an unknown or closed account")
+            return
+        token, tok = await issue_reset(session, user, None)
+        tz = await user_timezone(session, user.id)
+        await session.commit()
+        url = link("reset", token)["url"]
+        assert url is not None  # links_enabled() checked PUBLIC_URL
+        logger.info("Password reset link for %s mailed on request", user.id)
+        mail = notices.reset(user.email, url, tok.expires_at, tz)
+    await run_in_threadpool(sender.send, mail)
+
+
+@router.post("/forgot", status_code=status.HTTP_202_ACCEPTED)
+async def forgot_password(
+    body: ForgotBody, request: Request, background: BackgroundTasks
+) -> dict[str, bool]:
+    """ "Forgot password?": always the same answer (the page says "If an account exists for
+    this address, we sent a link."), whether the address exists or not. 10 requests an hour
+    per client IP (then 429), 3 mails an hour per address."""
+    if not sender.links_enabled():
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="EMAIL_OFF")
+    ip = client_ip(request)
+    if not forgot_per_ip.hit(ip_key(ip)):
+        logger.warning("Password reset by email refused for %s (too many requests)", ip)
+        raise too_many(600)
+    background.add_task(_mail_reset_link, str(body.email).strip().lower())
+    return {"accepted": True}

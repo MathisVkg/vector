@@ -166,6 +166,15 @@ class LinkRead(BaseModel):
 
 class InviteCreated(InviteRead):
     link: LinkRead
+    emailed: bool = False  # TASK-023 phase 2: the link was also sent to the invite's address
+
+
+class ForgotBody(BaseModel):
+    email: EmailStr
+
+
+class AuthOptions(BaseModel):
+    password_reset_by_email: bool  # the login page shows "Forgot password?"
 
 
 UserState = Literal["active", "deletion_pending", "inactive"]
