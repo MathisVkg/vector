@@ -1,68 +1,80 @@
-"""Admin routes: invites, the user list, the LLM call log and the running app (TASK-020).
+"""Admin routes: invites, the user list (reset links, restoring closed accounts), the LLM call
+log and the running app (TASK-020, TASK-023).
 
 All require an admin (`is_superuser`).
 """
 
-import secrets
-from datetime import UTC, datetime, timedelta
+import logging
+import uuid
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import delete, select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.config import get_settings
 from app.db import get_async_session
 from app.llm_gateway.tables import LlmCall
-from app.profiles.schemas import InviteCreate, InviteRead, InviteStatus, UserListItem
-from app.profiles.tables import Invite, Profile, User
+from app.profiles.accounts import INVITE_LIFETIME, RESET_LIFETIME, link, new_token, token_state
+from app.profiles.schemas import (
+    InviteCreate,
+    InviteCreated,
+    InviteRead,
+    LinkRead,
+    UserListItem,
+)
+from app.profiles.tables import AccountToken, Profile, User
 from app.profiles.users import CurrentAdmin, current_admin
 from app.security import access
 from app.security.net import current_client
 from app.security.throttle import signin
 from app.system import app_version, backup_status, errors
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/admin", tags=["admin"], dependencies=[Depends(current_admin)])
 
 Session = Annotated[AsyncSession, Depends(get_async_session)]
-INVITE_LIFETIME = timedelta(days=14)
 
 
-def invite_status(invite: Invite, now: datetime) -> InviteStatus:
-    if invite.used_at is not None:
-        return "used"
-    return "expired" if invite.expires_at <= now else "open"
-
-
-def _read(invite: Invite, used_by_email: str | None, now: datetime) -> InviteRead:
+def _read(invite: AccountToken, used_by_email: str | None, now: datetime) -> InviteRead:
     return InviteRead(
         id=invite.id,
-        code=invite.code,
         email=invite.email,
+        note=invite.note,
         created_at=invite.created_at,
         expires_at=invite.expires_at,
         used_at=invite.used_at,
         used_by_email=used_by_email,
-        status=invite_status(invite, now),
+        revoked_at=invite.revoked_at,
+        status=token_state(invite, now),
     )
 
 
-@router.post("/invites", status_code=status.HTTP_201_CREATED, response_model=InviteRead)
-async def create_invite(body: InviteCreate, admin: CurrentAdmin, session: Session) -> InviteRead:
-    """A random single-use code, valid for 14 days, optionally only for one email address."""
+@router.post("/invites", status_code=status.HTTP_201_CREATED, response_model=InviteCreated)
+async def create_invite(body: InviteCreate, admin: CurrentAdmin, session: Session) -> InviteCreated:
+    """A single-use invite link, valid 7 days, optionally only for one address and with a
+    note. The link is returned once: only the token's hash is stored."""
     now = datetime.now(UTC)
-    invite = Invite(
-        code=secrets.token_urlsafe(12),
+    token, digest = new_token()
+    invite = AccountToken(
+        kind="invite",
+        token_hash=digest,
         email=str(body.email).lower() if body.email else None,
+        note=body.note.strip() or None if body.note else None,
         created_by=admin.id,
         created_at=now,
         expires_at=now + INVITE_LIFETIME,
     )
     session.add(invite)
     await session.commit()
-    return _read(invite, None, now)
+    return InviteCreated(
+        **_read(invite, None, now).model_dump(),
+        link=LinkRead(**link("invite", token), expires_at=invite.expires_at),
+    )
 
 
 @router.get("/invites", response_model=list[InviteRead])
@@ -70,23 +82,31 @@ async def list_invites(session: Session) -> list[InviteRead]:
     now = datetime.now(UTC)
     used_by = aliased(User)
     rows = await session.execute(
-        select(Invite, used_by.email)
-        .outerjoin(used_by, used_by.id == Invite.used_by)
-        .order_by(Invite.created_at.desc())
+        select(AccountToken, used_by.email)
+        .outerjoin(used_by, used_by.id == AccountToken.used_by)
+        .where(AccountToken.kind == "invite")
+        .order_by(AccountToken.created_at.desc(), AccountToken.id.desc())
     )
     return [_read(invite, email, now) for invite, email in rows.all()]
 
 
 @router.delete("/invites/{invite_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def revoke_invite(invite_id: int, session: Session) -> None:
-    """Delete an unused invite (used ones are kept as history)."""
-    invite = await session.get(Invite, invite_id)
-    if invite is None:
+    """Revoke an unused invite: its link stops working; it stays in the list as revoked."""
+    invite = await session.get(AccountToken, invite_id)
+    if invite is None or invite.kind != "invite":
         raise HTTPException(status.HTTP_404_NOT_FOUND, detail="invite not found")
     if invite.used_at is not None:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="invite already used")
-    await session.execute(delete(Invite).where(Invite.id == invite_id))
-    await session.commit()
+    if invite.revoked_at is None:
+        invite.revoked_at = datetime.now(UTC)
+        await session.commit()
+
+
+def _state(u: User) -> str:
+    if u.deleted_at is not None:
+        return "deletion_pending"
+    return "active" if u.is_active else "inactive"
 
 
 @router.get("/users", response_model=list[UserListItem])
@@ -104,9 +124,63 @@ async def list_users(session: Session) -> list[UserListItem]:
             is_superuser=u.is_superuser,
             is_active=u.is_active,
             created_at=u.created_at,
+            last_login_at=u.last_login_at,
+            deleted_at=u.deleted_at,
+            purge_after=u.purge_after,
+            state=_state(u),  # type: ignore[arg-type]
         )
         for u, name in rows.all()
     ]
+
+
+async def _user(session: AsyncSession, user_id: uuid.UUID) -> User:
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="user not found")
+    return user
+
+
+@router.post("/users/{user_id}/reset-link", status_code=status.HTTP_201_CREATED,
+             response_model=LinkRead)  # fmt: skip
+async def create_reset_link(user_id: uuid.UUID, admin: CurrentAdmin, session: Session) -> LinkRead:
+    """TASK-023 (no email yet): a password-reset link for the admin to pass on. Single use,
+    1 hour; a newer link revokes the user's older unused ones."""
+    user = await _user(session, user_id)
+    if user.deleted_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="ACCOUNT_DELETION_PENDING")
+    now = datetime.now(UTC)
+    await session.execute(
+        update(AccountToken)
+        .where(AccountToken.kind == "reset", AccountToken.user_id == user.id,
+               AccountToken.used_at.is_(None), AccountToken.revoked_at.is_(None))
+        .values(revoked_at=now)
+    )  # fmt: skip
+    token, digest = new_token()
+    tok = AccountToken(kind="reset", token_hash=digest, user_id=user.id, created_by=admin.id,
+                       created_at=now, expires_at=now + RESET_LIFETIME)  # fmt: skip
+    session.add(tok)
+    await session.commit()
+    logger.info("Reset link for %s created by %s", user.id, admin.id)
+    return LinkRead(**link("reset", token), expires_at=tok.expires_at)
+
+
+@router.post("/users/{user_id}/restore", response_model=UserListItem)
+async def restore_user(user_id: uuid.UUID, session: Session) -> UserListItem:
+    """Undo a closed account before its purge: it can sign in again with its old password."""
+    user = await _user(session, user_id)
+    if user.deleted_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="ACCOUNT_NOT_DELETED")
+    user.deleted_at = None
+    user.purge_after = None
+    user.is_active = True
+    await session.commit()
+    logger.info("Closed account %s restored", user.id)
+    name = await session.scalar(select(Profile.display_name).where(Profile.user_id == user.id))
+    return UserListItem(
+        id=user.id, email=user.email, display_name=name, is_superuser=user.is_superuser,
+        is_active=user.is_active, created_at=user.created_at, last_login_at=user.last_login_at,
+        state="active",
+    )  # fmt: skip
 
 
 class LlmCallRead(BaseModel):

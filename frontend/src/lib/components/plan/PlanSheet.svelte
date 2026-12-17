@@ -20,7 +20,8 @@
 		JobRead,
 		MobilityOnlyPreview,
 		Profile,
-		RulesContent
+		RulesContent,
+		Weekday
 	} from '../../api/types.js';
 	import { label, message } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
@@ -80,6 +81,7 @@
 		mode = 'plan',
 		block = null,
 		weekStart,
+		days: startDays,
 		onstarted,
 		onchanged,
 		oncancel
@@ -91,6 +93,8 @@
 		mode?: 'plan' | 'change';
 		block?: BlockRead | null;
 		weekStart?: string;
+		/** TASK-023: the onboarding's usual days (used when they match the session count). */
+		days?: Weekday[];
 		onstarted?: (job: JobRead) => void;
 		onchanged?: (block: BlockRead) => void;
 		oncancel?: () => void;
@@ -100,7 +104,10 @@
 
 	function initial(): SheetForm {
 		const sessions = profile?.sessions_per_week ?? 3;
-		const days = layoutDays(rules.templates.weekly_layouts, sessions);
+		const days =
+			startDays && startDays.length === sessions
+				? [...startDays]
+				: layoutDays(rules.templates.weekly_layouts, sessions);
 		const base: SheetForm = {
 			goalId: goals.profile_goal,
 			goalText: '',

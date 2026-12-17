@@ -66,6 +66,8 @@ services:
       REQUIRE_CLOUDFLARE: ${REQUIRE_CLOUDFLARE:-false}
       # the backup service's status file (the System page shows the last backup)
       BACKUP_STATUS_FILE: /backups/status.json
+      # TASK-023: the public address; invite and reset links start with it (empty = the browser's)
+      PUBLIC_URL: ${PUBLIC_URL:-}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}   # remove after the first start
       ROOT_PATH: /api                          # served by `web` under /api (docs at /api/docs)

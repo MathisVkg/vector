@@ -185,6 +185,12 @@
 	});
 </script>
 
+<!-- TASK-023: during the first-login steps, the way back to step 2 -->
+{#if data.me?.profile.onboarding_done === false}
+	<a class="back" href={resolve('/welcome?step=2')}>
+		<ChevronLeft aria-hidden="true" />{m.welcome_back_to_steps()}
+	</a>
+{/if}
 <a class="back" href={resolve('/setups')}><ChevronLeft aria-hidden="true" />{m.setups_title()}</a>
 
 {#if !data.setup.ok}

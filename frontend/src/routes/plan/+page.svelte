@@ -3,7 +3,7 @@
 	import { Activation } from '#lib/plans/activate.svelte.js';
 	import ReplacePlanSheet from '#lib/components/plan/ReplacePlanSheet.svelte';
 	import { errorMessage } from '#lib/api/errors.js';
-	import { invalidate } from '$app/navigation';
+	import { goto, invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
 	import {
 		CalendarCheck,
@@ -15,7 +15,8 @@
 		Trash2
 	} from '@lucide/svelte';
 	import { api, ApiError } from '#lib/api/client.js';
-	import type { JobRead, PlanListItem } from '#lib/api/types.js';
+	import type { JobRead, PlanListItem, Weekday } from '#lib/api/types.js';
+	import { onMount } from 'svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
 	import PlanSheet from '#lib/components/plan/PlanSheet.svelte';
 	import { jobActive, shownJob } from '#lib/plans/assistant.js';
@@ -50,6 +51,20 @@
 
 	// TASK-014: one "Plan" button (week or block); an active block plans its next week on its card
 	let sheetOpen = $state(false);
+	// TASK-023: the onboarding ends here with `?sheet=open&days=mon,wed,fri`: the sheet opens
+	// with those days (sessions and length come from the profile it just saved)
+	const WEEKDAYS: Weekday[] = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+	let sheetDays = $state<Weekday[] | undefined>(undefined);
+	onMount(() => {
+		const params = new URLSearchParams(location.search);
+		if (params.get('sheet') !== 'open') return;
+		const days = (params.get('days') ?? '')
+			.split(',')
+			.filter((d): d is Weekday => WEEKDAYS.includes(d as Weekday));
+		sheetDays = days.length ? days : undefined;
+		sheetOpen = true;
+		void goto(resolve('/plan'), { shallow: true, replace: true });
+	});
 	let job = $state<JobRead | null>(null);
 	let dismissed = $state<number[]>([]);
 	$effect(() => {
@@ -365,6 +380,7 @@
 				{profile}
 				{goals}
 				weekStart={sheetWeek}
+				days={sheetDays}
 				lastSession={data.lastSession}
 				onstarted={started}
 				oncancel={() => (sheetOpen = false)}

@@ -7,8 +7,10 @@
 		Download,
 		Dumbbell,
 		HeartPulse,
+		KeyRound,
 		LogOut,
 		Plus,
+		Smartphone,
 		X
 	} from '@lucide/svelte';
 	import { resolve } from '$app/paths';
@@ -19,6 +21,7 @@
 	import Button from '#lib/components/ui/Button.svelte';
 	import Card from '#lib/components/ui/Card.svelte';
 	import IconButton from '#lib/components/ui/IconButton.svelte';
+	import Sheet from '#lib/components/ui/Sheet.svelte';
 	import { goalLabel, jointLabel, label, levelLabel, message, severityLabel } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { logout as endSession } from '#lib/session.js';
@@ -55,6 +58,12 @@
 	let consentChecked = $state(false);
 	let deletePassword = $state('');
 	let deleteMsg = $state<string | null>(null);
+	let deleteOpen = $state(false);
+	let deleting = $state(false);
+	// TASK-023: change password (the other sessions are logged out)
+	let pw = $state({ current: '', next: '', repeat: '' });
+	let pwMsg = $state<{ ok: boolean; text: string } | null>(null);
+	let pwBusy = $state(false);
 
 	const rules = $derived(data.rules.ok ? data.rules.data : null);
 	const consentAt = $derived(data.me.ok ? data.me.data.profile.health_consent_at : null);
@@ -145,23 +154,42 @@
 		}
 	}
 
-	async function exportData() {
-		const payload = await api.exportData();
-		const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
-		const url = URL.createObjectURL(blob);
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `vector-export-${new Date().toISOString().slice(0, 10)}.json`;
-		a.click();
-		URL.revokeObjectURL(url);
+	async function changePassword(event: SubmitEvent) {
+		event.preventDefault();
+		pwMsg = null;
+		if (pw.next.length < 10) {
+			pwMsg = { ok: false, text: m.register_password_short({ n: '10' }) };
+			return;
+		}
+		if (pw.next !== pw.repeat) {
+			pwMsg = { ok: false, text: m.register_password_mismatch() };
+			return;
+		}
+		pwBusy = true;
+		try {
+			await api.changePassword(pw.current, pw.next);
+			pw = { current: '', next: '', repeat: '' };
+			pwMsg = { ok: true, text: m.password_changed() };
+		} catch (err) {
+			pwMsg = { ok: false, text: errorText(err) };
+		} finally {
+			pwBusy = false;
+		}
+	}
+
+	function openDelete() {
+		deletePassword = '';
+		deleteMsg = null;
+		deleteOpen = true;
 	}
 
 	async function deleteAccount(event: SubmitEvent) {
 		event.preventDefault();
 		deleteMsg = null;
-		if (!confirm(m.data_delete_confirm())) return;
+		deleting = true;
 		try {
 			await api.deleteAccount(deletePassword);
+			deleteOpen = false;
 			clearCaches();
 			await invalidate('app:auth');
 			await goto(resolve('/login'));
@@ -170,6 +198,8 @@
 				err instanceof ApiError && err.detail === 'PASSWORD_INCORRECT'
 					? m.data_delete_wrong_password()
 					: errorText(err);
+		} finally {
+			deleting = false;
 		}
 	}
 
@@ -321,28 +351,70 @@
 
 		{#if data.mobility}<MobilityCard initial={data.mobility} />{/if}
 
+		<!-- TASK-023: password, home screen, data export and closing the account -->
+		<Card>
+			<h2><KeyRound aria-hidden="true" class="h-icon" />{m.password_title()}</h2>
+			<form class="pw" onsubmit={changePassword}>
+				<!-- the account name, for password managers -->
+				<input
+					class="visually-hidden"
+					type="email"
+					autocomplete="username"
+					value={data.me.ok ? data.me.data.email : ''}
+					readonly
+					tabindex="-1"
+					aria-hidden="true"
+				/>
+				<label>
+					<span>{m.password_current()}</span>
+					<input type="password" autocomplete="current-password" required bind:value={pw.current} />
+				</label>
+				<label>
+					<span>{m.password_new()}</span>
+					<input
+						type="password"
+						autocomplete="new-password"
+						required
+						minlength="10"
+						bind:value={pw.next}
+					/>
+					<small class="muted">{m.register_password_hint({ n: '10' })}</small>
+				</label>
+				<label>
+					<span>{m.password_repeat()}</span>
+					<input type="password" autocomplete="new-password" required bind:value={pw.repeat} />
+				</label>
+				<div class="actions">
+					<Button type="submit" disabled={pwBusy}>{m.password_submit()}</Button>
+					{#if pwMsg}
+						<p class={pwMsg.ok ? 'ok-text' : 'form-error'} role="status">{pwMsg.text}</p>
+					{/if}
+				</div>
+			</form>
+		</Card>
+
+		<Card>
+			<h2><Smartphone aria-hidden="true" class="h-icon" />{m.homescreen_title()}</h2>
+			<ul class="plain small">
+				<li>{m.homescreen_iphone()}</li>
+				<li>{m.homescreen_android()}</li>
+			</ul>
+		</Card>
+
 		<Card>
 			<h2>{m.data_title()}</h2>
 			<p class="muted">{m.data_export_help()}</p>
 			<div>
-				<Button onclick={exportData}><Download aria-hidden="true" />{m.data_export()}</Button>
+				<Button href={api.exportZipUrl} download>
+					<Download aria-hidden="true" />{m.data_export()}
+				</Button>
 			</div>
 
 			<h3>{m.data_delete()}</h3>
 			<p class="small muted">{m.data_delete_help()}</p>
-			<form class="row" onsubmit={deleteAccount}>
-				<label class="grow">
-					<span>{m.data_delete_password()}</span>
-					<input
-						type="password"
-						autocomplete="current-password"
-						required
-						bind:value={deletePassword}
-					/>
-				</label>
-				<Button type="submit" variant="danger">{m.data_delete()}</Button>
-			</form>
-			{#if deleteMsg}<p class="form-error" role="alert">{deleteMsg}</p>{/if}
+			<div>
+				<Button variant="danger" onclick={openDelete}>{m.data_delete_open()}</Button>
+			</div>
 		</Card>
 	</div>
 
@@ -414,7 +486,68 @@
 	</section>
 {/if}
 
+<Sheet bind:open={deleteOpen} title={m.data_delete_title()}>
+	<form class="del" onsubmit={deleteAccount}>
+		<p>{m.data_delete_text()}</p>
+		<p class="small muted">{m.data_delete_steps()}</p>
+		<label>
+			<span>{m.data_delete_password()}</span>
+			<input type="password" autocomplete="current-password" required bind:value={deletePassword} />
+		</label>
+		{#if deleteMsg}<p class="form-error" role="alert">{deleteMsg}</p>{/if}
+		<div class="del-actions">
+			<Button type="button" onclick={() => (deleteOpen = false)}>{m.data_delete_cancel()}</Button>
+			<Button type="submit" variant="danger" disabled={deleting}>
+				{m.data_delete_confirm_button()}
+			</Button>
+		</div>
+	</form>
+</Sheet>
+
 <style>
+	.pw {
+		display: grid;
+		gap: var(--space-3);
+		max-width: 420px;
+	}
+
+	.pw label,
+	.del label {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.del {
+		display: grid;
+		gap: var(--space-3);
+	}
+
+	.del p {
+		margin: 0;
+	}
+
+	.del-actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		justify-content: flex-end;
+	}
+
+	ul.plain {
+		margin: 0;
+		padding-left: 1.1em;
+		display: grid;
+		gap: var(--space-1);
+	}
+
+	:global(.h-icon) {
+		width: 1em;
+		height: 1em;
+		vertical-align: -0.12em;
+		margin-right: 0.35em;
+	}
+
 	h2,
 	h3 {
 		margin: 0;
@@ -496,8 +629,7 @@
 	}
 
 	.fields label,
-	.lim label,
-	.row label {
+	.lim label {
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-1);

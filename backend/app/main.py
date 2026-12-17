@@ -32,6 +32,7 @@ from app.llm_gateway import client as llm_client
 from app.llm_gateway import retention
 from app.llm_gateway import status as llm_status
 from app.plans import jobs as planner_jobs
+from app.profiles import purge
 from app.profiles.users import bootstrap_admin, current_user
 from app.rules import RulesError, get_rules
 from app.security.net import ProxyMiddleware
@@ -147,14 +148,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # Prune the LLM call log now and once a day.
     await retention.prune_once()
     pruner = asyncio.create_task(retention.run_daily())
+    # TASK-023: closed accounts are deleted for good once their 7 days are over (hourly check)
+    await purge.purge_once()
+    purger = asyncio.create_task(purge.run_hourly())
     # TASK-018: the assistant status is probed in the background (the request never waits).
     prober = asyncio.create_task(llm_status.run_loop())
     try:
         yield
     finally:
-        pruner.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await pruner
+        for task in (pruner, purger):
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
         await llm_status.stop(prober)
         await get_async_engine().dispose()
 

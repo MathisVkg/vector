@@ -16,7 +16,10 @@ import type {
 	MobilitySettings,
 	Health,
 	SystemRead,
+	InviteCreated,
 	InviteRead,
+	LinkRead,
+	TokenCheck,
 	Limitation,
 	LoadsRead,
 	Me,
@@ -193,8 +196,9 @@ export const api = {
 	login: (email: string, password: string) =>
 		request<void>('POST', '/auth/login', { email, password }),
 	logout: () => request<void>('POST', '/auth/logout'),
-	register: (code: string, email: string, password: string) =>
-		request<unknown>('POST', '/auth/register', { code, email, password }),
+	/** TASK-023: with the invite link's token (`/register#invite=<token>`). */
+	register: (token: string, name: string, email: string, password: string) =>
+		request<unknown>('POST', '/auth/register', { token, name, email, password }),
 
 	// catalogue and rules
 	rules: (f?: Fetch) => getJson<RulesInfo>('/rules', f),
@@ -223,7 +227,20 @@ export const api = {
 	setRest: (exerciseId: string, restSec: number | null) =>
 		request<Record<string, number>>('PUT', `/me/rest/${enc(exerciseId)}`, { rest_sec: restSec }),
 	exportData: () => getJson<unknown>('/me/export'),
+	/** TASK-023: the ZIP (vector-export.json + sets.csv), downloaded by the browser itself. */
+	exportZipUrl: `${API_BASE}/me/export.zip`,
+	changePassword: (currentPassword: string, newPassword: string) =>
+		request<void>('POST', '/me/password', {
+			current_password: currentPassword,
+			new_password: newPassword
+		}),
 	deleteAccount: (password: string) => request<void>('DELETE', '/me', { password }),
+
+	// TASK-023: invite sign-up and password reset links (public)
+	checkInvite: (token: string) => request<TokenCheck>('POST', '/auth/invite/check', { token }),
+	checkReset: (token: string) => request<TokenCheck>('POST', '/auth/reset/check', { token }),
+	resetPassword: (token: string, password: string) =>
+		request<void>('POST', '/auth/reset', { token, password }),
 
 	// setups
 	setups: (f?: Fetch) => getJson<Setup[]>('/setups', f),
@@ -332,10 +349,15 @@ export const api = {
 
 	// admin
 	invites: (f?: Fetch) => getJson<InviteRead[]>('/admin/invites', f),
-	createInvite: (email: string | null) =>
-		request<InviteRead>('POST', '/admin/invites', email ? { email } : {}),
+	createInvite: (email: string | null, note: string | null = null) =>
+		request<InviteCreated>('POST', '/admin/invites', {
+			...(email ? { email } : {}),
+			...(note ? { note } : {})
+		}),
 	revokeInvite: (id: number) => request<void>('DELETE', `/admin/invites/${id}`),
 	users: (f?: Fetch) => getJson<UserListItem[]>('/admin/users', f),
+	resetLink: (userId: string) => request<LinkRead>('POST', `/admin/users/${userId}/reset-link`),
+	restoreUser: (userId: string) => request<UserListItem>('POST', `/admin/users/${userId}/restore`),
 	llmCalls: (limit = 20, f?: Fetch) => getJson<LlmCallRead[]>(`/admin/llm-calls?limit=${limit}`, f),
 	/** TASK-020: version, connection, Access, backup, sign-in locks, recent errors. */
 	system: (f?: Fetch) => getJson<SystemRead>('/admin/system', f)

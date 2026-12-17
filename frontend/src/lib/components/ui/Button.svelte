@@ -7,6 +7,7 @@
 	let {
 		variant = 'secondary',
 		href,
+		download,
 		block = false,
 		type = 'button',
 		children,
@@ -14,6 +15,8 @@
 	}: {
 		variant?: Variant;
 		href?: string;
+		/** a file link (TASK-023: Download my data); SvelteKit leaves it to the browser */
+		download?: boolean | string;
 		block?: boolean;
 		children: Snippet;
 	} & HTMLButtonAttributes = $props();
@@ -21,8 +24,16 @@
 
 {#if href}
 	<!-- callers pass an href already built with resolve() -->
-	<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -->
-	<a class="btn {variant}" class:block {href}>{@render children()}</a>
+	<!-- eslint-disable svelte/no-navigation-without-resolve -->
+	<a
+		class="btn {variant}"
+		class:block
+		{href}
+		download={download === true ? '' : download || undefined}
+	>
+		{@render children()}
+	</a>
+	<!-- eslint-enable svelte/no-navigation-without-resolve -->
 {:else}
 	<button class="btn {variant}" class:block {type} {...rest}>{@render children()}</button>
 {/if}

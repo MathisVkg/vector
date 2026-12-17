@@ -55,8 +55,8 @@
 			{#if error}<p class="form-error" role="alert">{error}</p>{/if}
 			<Button type="submit" variant="primary" block disabled={busy}>{m.login_submit()}</Button>
 		</form>
-		<p class="muted small">
-			{m.login_no_account()} <a href={resolve('/register')}>{m.register_title()}</a>
-		</p>
+		<!-- TASK-023: sign-up only through an invite link; resets through the admin (phase 1) -->
+		<p class="muted small">{m.login_forgot()}</p>
+		<p class="muted small">{m.login_no_account()}</p>
 	</div>
 </div>

@@ -2,7 +2,7 @@
 	import { errorMessage } from '#lib/api/errors.js';
 	import { invalidate } from '$app/navigation';
 	import { resolve } from '$app/paths';
-	import { ChevronRight, Dumbbell, Pencil, Trash2 } from '@lucide/svelte';
+	import { ChevronLeft, ChevronRight, Dumbbell, Pencil, Trash2 } from '@lucide/svelte';
 	import { ApiError, api } from '#lib/api/client.js';
 	import type { Setup } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
@@ -73,6 +73,12 @@
 	}
 </script>
 
+<!-- TASK-023: during the first-login steps, the way back to step 2 -->
+{#if data.me?.profile.onboarding_done === false}
+	<a class="back" href={resolve('/welcome?step=2')}>
+		<ChevronLeft aria-hidden="true" />{m.welcome_back_to_steps()}
+	</a>
+{/if}
 <div class="page-head">
 	<div>
 		<h1>{m.setups_title()}</h1>

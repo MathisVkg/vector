@@ -114,6 +114,8 @@ export interface Profile {
 	timezone: string | null;
 	/** TASK-021: the mobility settings (null: never set, off). */
 	mobility?: MobilitySettings | null;
+	/** TASK-023: the first-login steps were done or skipped. */
+	onboarding_done?: boolean;
 }
 
 export type RestMode = 'planned' | 'shorter' | 'longer';
@@ -133,16 +135,39 @@ export interface Limitation {
 	note: string | null;
 }
 
+// TASK-023: invite and reset links (only the token's hash is stored)
+export type InviteStatus = 'pending' | 'used' | 'expired' | 'revoked';
+
 export interface InviteRead {
 	id: number;
-	code: string;
 	email: string | null;
+	note: string | null;
 	created_at: string;
 	expires_at: string;
 	used_at: string | null;
 	used_by_email: string | null;
-	status: 'open' | 'used' | 'expired';
+	revoked_at: string | null;
+	status: InviteStatus;
 }
+
+/** A new link, shown once. `url` is null when PUBLIC_URL isn't set: add the page's origin. */
+export interface LinkRead {
+	url: string | null;
+	path: string;
+	expires_at: string;
+}
+
+export interface InviteCreated extends InviteRead {
+	link: LinkRead;
+}
+
+export interface TokenCheck {
+	state: InviteStatus | 'invalid';
+	email?: string | null;
+	expires_at?: string | null;
+}
+
+export type UserState = 'active' | 'deletion_pending' | 'inactive';
 
 export interface UserListItem {
 	id: string;
@@ -151,6 +176,10 @@ export interface UserListItem {
 	is_superuser: boolean;
 	is_active: boolean;
 	created_at: string;
+	last_login_at?: string | null;
+	deleted_at?: string | null;
+	purge_after?: string | null;
+	state?: UserState;
 }
 
 // --- equipment setups ---------------------------------------------------------------------

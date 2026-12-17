@@ -41,6 +41,8 @@ class ProfileRead(BaseModel):
     timezone: str | None = None  # TASK-017: None = not set (Europe/Brussels applies)
     # TASK-021: the mobility settings (`/me/mobility` changes them); None = never set (off)
     mobility: dict | None = None
+    # TASK-023: the first-login steps were done or skipped
+    onboarding_done: bool = True
 
 
 class ProfileUpdate(Strict):
@@ -58,6 +60,7 @@ class ProfileUpdate(Strict):
     locale: Literal["en"] | None = None
     rest_mode: Literal["planned", "shorter", "longer"] | None = None
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
+    onboarding_done: bool | None = None  # TASK-023: true = the first-login steps are done
 
 
 class RestUpdate(Strict):
@@ -91,6 +94,13 @@ class PasswordConfirm(Strict):
     password: str
 
 
+class PasswordChange(Strict):
+    """TASK-023: Profile → Change password."""
+
+    current_password: str
+    new_password: str
+
+
 # --- auth / admin -------------------------------------------------------------------------
 
 
@@ -100,27 +110,65 @@ class LoginBody(Strict):
 
 
 class RegisterBody(Strict):
-    code: str = Field(min_length=1, max_length=64)
+    """TASK-023: the invite link's token (only its hash is stored) and the new account."""
+
+    token: str = Field(min_length=1, max_length=200)
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     email: EmailStr
+    password: str
+
+
+class TokenBody(Strict):
+    token: str = Field(min_length=1, max_length=200)
+
+
+class TokenCheck(BaseModel):
+    """What an invite / reset link page shows: a form (pending) or one sentence."""
+
+    state: Literal["pending", "used", "expired", "revoked", "invalid"]
+    email: str | None = None  # invite bound to an address: prefilled and locked
+    expires_at: datetime | None = None
+
+
+class ResetBody(Strict):
+    token: str = Field(min_length=1, max_length=200)
     password: str
 
 
 class InviteCreate(Strict):
     email: EmailStr | None = None
+    note: str | None = Field(default=None, max_length=80)
 
 
-InviteStatus = Literal["open", "used", "expired"]
+InviteStatus = Literal["pending", "used", "expired", "revoked"]
 
 
 class InviteRead(BaseModel):
     id: int
-    code: str
     email: str | None
+    note: str | None
     created_at: datetime
     expires_at: datetime
     used_at: datetime | None
     used_by_email: str | None
+    revoked_at: datetime | None
     status: InviteStatus
+
+
+class LinkRead(BaseModel):
+    """A new link, shown once: `url` from PUBLIC_URL, or None (the browser adds its origin to
+    `path`)."""
+
+    url: str | None
+    path: str
+    expires_at: datetime
+
+
+class InviteCreated(InviteRead):
+    link: LinkRead
+
+
+UserState = Literal["active", "deletion_pending", "inactive"]
 
 
 class UserListItem(BaseModel):
@@ -130,6 +178,11 @@ class UserListItem(BaseModel):
     is_superuser: bool
     is_active: bool
     created_at: datetime
+    # TASK-023
+    last_login_at: datetime | None = None
+    deleted_at: datetime | None = None
+    purge_after: datetime | None = None
+    state: UserState = "active"
 
 
 # --- equipment setups ---------------------------------------------------------------------

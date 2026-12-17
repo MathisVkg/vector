@@ -2,6 +2,10 @@
 
 Every user-owned row is deleted with its user (`ON DELETE CASCADE`). Invites keep their
 history: the creator / user columns are set to NULL when that user is deleted.
+
+TASK-023: invites and password-reset links are one table of single-use tokens
+(`account_tokens`), stored as a SHA-256 hash only. An account closed by its user is kept
+(disabled) until `purge_after`, then deleted with all its rows (app/profiles/purge.py).
 """
 
 import uuid
@@ -38,6 +42,11 @@ class User(SQLAlchemyBaseUserTableUUID, Base):
     created_at: Mapped[datetime] = mapped_column(
         TIMESTAMPAware(timezone=True), default=now_utc, nullable=False
     )
+    # TASK-023: the last successful sign-in (System → Users)
+    last_login_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
+    # TASK-023: closed by the user (disabled at once); deleted for good after `purge_after`
+    deleted_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
+    purge_after: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
 
 
 class AccessToken(SQLAlchemyBaseAccessTokenTable[uuid.UUID], Base):
@@ -52,21 +61,34 @@ class AccessToken(SQLAlchemyBaseAccessTokenTable[uuid.UUID], Base):
         )
 
 
-class Invite(Base):
-    __tablename__ = "invites"
+class AccountToken(Base):
+    """TASK-023: a single-use link: an invite (`kind` invite) or a password reset (`reset`).
+
+    Only the SHA-256 of the token is stored; the token itself is shown once, in the link.
+    An invite keeps its history when its creator or user is deleted (SET NULL); a reset link
+    goes with its user (CASCADE).
+    """
+
+    __tablename__ = "account_tokens"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    code: Mapped[str] = mapped_column(String(64), unique=True)
-    email: Mapped[str | None] = mapped_column(String(320))  # optional: only this address
+    kind: Mapped[str] = mapped_column(String(8))  # invite | reset
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    email: Mapped[str | None] = mapped_column(String(320))  # invite: only this address
+    note: Mapped[str | None] = mapped_column(String(80))  # invite: who it is for ("Thomas")
+    user_id: Mapped[uuid.UUID | None] = mapped_column(  # reset: whose password
+        GUID, ForeignKey(USER_FK, ondelete="CASCADE"), index=True
+    )
     created_by: Mapped[uuid.UUID | None] = mapped_column(
         GUID, ForeignKey(USER_FK, ondelete="SET NULL")
     )
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
     expires_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True))
     used_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
-    used_by: Mapped[uuid.UUID | None] = mapped_column(
+    used_by: Mapped[uuid.UUID | None] = mapped_column(  # invite: the account it created
         GUID, ForeignKey(USER_FK, ondelete="SET NULL")
     )
+    revoked_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
 
 
 class Profile(Base):
@@ -95,6 +117,10 @@ class Profile(Base):
     mobility: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
     # Health data (architecture §8): limitations can only be stored while this is set.
     health_consent_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
+    # TASK-023: the first-login steps were done or skipped (existing profiles: true)
+    onboarding_done: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false")
+    )
     updated_at: Mapped[datetime] = mapped_column(
         TIMESTAMPAware(timezone=True), default=now_utc, onupdate=now_utc
     )

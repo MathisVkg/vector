@@ -1,6 +1,10 @@
-"""Login, logout and invite-only registration. These routes are public (no login needed).
+"""Login, logout, invite-only registration and password reset links. These routes are
+public (no login needed).
 
-There is no open sign-up: `/auth/register` needs a valid invite code (see `/admin/invites`).
+There is no open sign-up: `/auth/register` needs a valid invite link (see `/admin/invites`).
+TASK-023: invite and reset links carry a token whose SHA-256 alone is stored
+(app/profiles/accounts.py); checking or using a wrong token counts like a failed sign-in for
+the client IP, so tokens can't be guessed.
 """
 
 import logging
@@ -12,12 +16,13 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi_users import InvalidPasswordException, exceptions
 from fastapi_users.authentication.strategy.db import DatabaseStrategy
-from sqlalchemy import select, update
+from sqlalchemy import update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
-from app.profiles.schemas import LoginBody, RegisterBody
-from app.profiles.tables import Invite, User
+from app.profiles.accounts import end_sessions, find_token, token_state
+from app.profiles.schemas import LoginBody, RegisterBody, ResetBody, TokenBody, TokenCheck
+from app.profiles.tables import AccountToken, Profile, User
 from app.profiles.users import (
     UserCreate,
     UserManager,
@@ -74,6 +79,7 @@ async def login(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail=BAD_CREDENTIALS)
     login_throttle.success(account_key(email))
     logger.info("Signed in from %s", ip)
+    await manager.user_db.update(user, {"last_login_at": datetime.now(UTC)})
     return await auth_backend.login(strategy, user)
 
 
@@ -89,32 +95,61 @@ async def logout(
     return await auth_backend.logout(strategy, user, token)
 
 
+async def _token(
+    session: AsyncSession, request: Request, kind: str, token: str
+) -> tuple[AccountToken | None, str]:
+    """The link's row and its state. An unknown token counts as a failure for the client IP;
+    429 while that IP has to wait."""
+    ip = client_ip(request)
+    if wait := login_throttle.wait(ip_key(ip)):
+        raise too_many(wait)
+    tok = await find_token(session, kind, token)  # type: ignore[arg-type]
+    if tok is None:
+        login_throttle.failure(ip_key(ip))
+        logger.warning("Unknown %s link from %s", kind, ip)
+        return None, "invalid"
+    return tok, token_state(tok, datetime.now(UTC))
+
+
+@router.post("/invite/check", response_model=TokenCheck)
+async def check_invite(body: TokenBody, request: Request, session: Session) -> TokenCheck:
+    """What the sign-up page shows for an invite link: the form (pending; with the invite's
+    address, locked) or one sentence (used, expired, revoked, invalid)."""
+    tok, state = await _token(session, request, "invite", body.token)
+    if tok is None or state != "pending":
+        return TokenCheck(state=state)  # type: ignore[arg-type]
+    return TokenCheck(state="pending", email=tok.email, expires_at=tok.expires_at)
+
+
 @router.post("/register", status_code=status.HTTP_201_CREATED, response_model=UserRead)
 async def register(
     body: RegisterBody, request: Request, session: Session, manager: Manager
 ) -> User:
-    """Create an account with an invite code. The code is single use. TASK-020: a wrong code
-    counts as a failed sign-in for the client IP (no guessing codes)."""
+    """Create an account with an invite link (single use, 7 days). The new user is a normal
+    user, never an admin."""
     now = datetime.now(UTC)
     email = str(body.email).lower()
-    ip = client_ip(request)
-    if wait := login_throttle.wait(ip_key(ip)):
-        raise too_many(wait)
-    invite = await session.scalar(select(Invite).where(Invite.code == body.code))
-    if invite is None or invite.used_at is not None or invite.expires_at <= now:
-        login_throttle.failure(ip_key(ip))
-        logger.warning("Invalid invite code from %s", ip)
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="INVITE_INVALID")
-    if invite.email and invite.email.lower() != email:
-        login_throttle.failure(ip_key(ip))
+    tok, state = await _token(session, request, "invite", body.token)
+    if tok is None or state != "pending":
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"code": "INVITE_INVALID", "state": state},
+        )
+    if tok.email and tok.email.lower() != email:
+        login_throttle.failure(ip_key(client_ip(request)))
         raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="INVITE_EMAIL_MISMATCH")
 
-    # Claim the invite first, so two registrations can't use the same code.
+    # Claim the invite first, so two registrations can't use the same link.
     claimed = await session.execute(
-        update(Invite).where(Invite.id == invite.id, Invite.used_at.is_(None)).values(used_at=now)
-    )
+        update(AccountToken)
+        .where(AccountToken.id == tok.id, AccountToken.used_at.is_(None),
+               AccountToken.revoked_at.is_(None))
+        .values(used_at=now)
+    )  # fmt: skip
     if claimed.rowcount != 1:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="INVITE_INVALID")
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail={"code": "INVITE_INVALID", "state": "used"}
+        )
     try:
         user = await manager.create(UserCreate(email=email, password=body.password), safe=True)
     except exceptions.UserAlreadyExists:
@@ -129,7 +164,58 @@ async def register(
             detail={"code": "REGISTER_INVALID_PASSWORD", "reason": exc.reason},
         ) from None
     # manager.create committed the user together with the claim.
-    await session.execute(update(Invite).where(Invite.id == invite.id).values(used_by=user.id))
-    session.add(default_profile(user))
+    await session.execute(
+        update(AccountToken).where(AccountToken.id == tok.id).values(used_by=user.id)
+    )
+    profile: Profile = default_profile(user)
+    if body.name:
+        profile.display_name = body.name.strip()[:80] or profile.display_name
+    session.add(profile)
     await session.commit()
+    logger.info("Account %s created with invite %s", user.id, tok.id)
     return user
+
+
+@router.post("/reset/check", response_model=TokenCheck)
+async def check_reset(body: TokenBody, request: Request, session: Session) -> TokenCheck:
+    """What the reset page shows: the new-password form (pending) or one sentence."""
+    tok, state = await _token(session, request, "reset", body.token)
+    if tok is None or state != "pending":
+        return TokenCheck(state=state)  # type: ignore[arg-type]
+    return TokenCheck(state="pending", expires_at=tok.expires_at)
+
+
+@router.post("/reset", status_code=status.HTTP_204_NO_CONTENT)
+async def reset_password(
+    body: ResetBody, request: Request, session: Session, manager: Manager
+) -> None:
+    """Set a new password with a reset link (single use, 1 hour). Every session of the user
+    is logged out; the link can't be used again."""
+    tok, state = await _token(session, request, "reset", body.token)
+    user = await session.get(User, tok.user_id) if tok is not None and tok.user_id else None
+    if tok is None or state != "pending" or user is None or user.deleted_at is not None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"code": "RESET_INVALID", "state": state if state != "pending" else "invalid"},
+        )
+    try:
+        await manager.validate_password(body.password, user)
+    except InvalidPasswordException as exc:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"code": "RESET_INVALID_PASSWORD", "reason": exc.reason},
+        ) from None
+    claimed = await session.execute(
+        update(AccountToken)
+        .where(AccountToken.id == tok.id, AccountToken.used_at.is_(None))
+        .values(used_at=datetime.now(UTC), used_by=user.id)
+    )
+    if claimed.rowcount != 1:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST, detail={"code": "RESET_INVALID", "state": "used"}
+        )
+    user.hashed_password = manager.password_helper.hash(body.password)
+    await end_sessions(session, user.id)
+    await session.commit()
+    login_throttle.success(account_key(user.email))
+    logger.info("Password of %s reset with a link", user.id)

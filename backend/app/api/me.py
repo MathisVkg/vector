@@ -1,10 +1,12 @@
 """The logged-in user's own data: profile, health consent + limitations, exercise preferences,
 export and account deletion (architecture §8)."""
 
+import logging
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi_users import InvalidPasswordException
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,10 +14,13 @@ from app import clock
 from app.api.auth import client_ip, too_many
 from app.db import get_async_session
 from app.exercises import get_catalogue
+from app.profiles.accounts import DELETION_GRACE, active_admins, end_sessions
+from app.profiles.export import build_export, export_zip
 from app.profiles.schemas import (
     ConsentUpdate,
     Limitation,
     MeRead,
+    PasswordChange,
     PasswordConfirm,
     PrefUpdate,
     ProfileRead,
@@ -23,10 +28,7 @@ from app.profiles.schemas import (
     RestUpdate,
 )
 from app.profiles.tables import (
-    EquipmentSetup,
-    Invite,
     Profile,
-    SetupItem,
     User,
     UserExercisePref,
     UserExerciseRest,
@@ -36,6 +38,7 @@ from app.profiles.users import (
     CurrentUser,
     UserManager,
     default_profile,
+    fastapi_users,
     get_user_manager,
     login_throttle,
     transport,
@@ -43,8 +46,9 @@ from app.profiles.users import (
 from app.rules import get_rules
 from app.rules.models import GoalMode
 from app.security.throttle import account_key, ip_key
-from app.tracking.history import export_logs
 from app.tracking.tables import PainFlag
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -120,6 +124,7 @@ async def update_profile(body: ProfileUpdate, user: CurrentUser, session: Sessio
         "max_session_min",
         "rest_mode",
         "timezone",
+        "onboarding_done",
     ):
         if field in update and update[field] is None:
             raise _invalid([{"loc": ["body", field], "msg": "may not be null"}])
@@ -258,58 +263,66 @@ async def set_rest(
 
 @router.get("/export")
 async def export(user: CurrentUser, session: Session) -> dict[str, Any]:
-    """All of the user's data as JSON (architecture §8)."""
-    profile = await get_profile(session, user)
-    setups = (
-        await session.scalars(
-            select(EquipmentSetup)
-            .where(EquipmentSetup.user_id == user.id)
-            .order_by(EquipmentSetup.id)
-        )
-    ).all()
-    items = (
-        await session.scalars(
-            select(SetupItem)
-            .where(SetupItem.setup_id.in_([s.id for s in setups]))
-            .order_by(SetupItem.id)
-        )
-    ).all()
-    invites = (await session.scalars(select(Invite).where(Invite.created_by == user.id))).all()
-    return {
-        "exported_at": datetime.now(UTC).isoformat(),
-        "user": {
-            "id": str(user.id),
-            "email": user.email,
-            "is_superuser": user.is_superuser,
-            "created_at": user.created_at.isoformat(),
-        },
-        "profile": ProfileRead.model_validate(profile).model_dump(mode="json"),
-        "limitations": [lim.model_dump() for lim in await _limitations(session, user)],
-        "exercise_prefs": await _prefs(session, user),
-        "exercise_rest": await _rests(session, user),
-        "setups": [
-            {
-                "name": s.name,
-                "is_active": s.is_active,
-                "created_at": s.created_at.isoformat(),
-                "items": [
-                    {"equipment_id": i.equipment_id, "quantity": i.quantity, "details": i.details}
-                    for i in items
-                    if i.setup_id == s.id
-                ],
-            }
-            for s in setups
-        ],
-        "invites_created": [
-            {
-                "email": i.email,
-                "created_at": i.created_at.isoformat(),
-                "used": i.used_at is not None,
-            }
-            for i in invites
-        ],
-        **await export_logs(session, user.id),
-    }
+    """All of the user's data as JSON (architecture §8; TASK-023: the content of
+    `vector-export.json`)."""
+    await get_profile(session, user)
+    return await build_export(session, user)
+
+
+@router.get("/export.zip")
+async def export_zip_file(user: CurrentUser, session: Session) -> Response:
+    """TASK-023 "Download my data": `vector-export.json` + `sets.csv` in a ZIP. Only this
+    user's data, also for an admin."""
+    await get_profile(session, user)
+    data = await build_export(session, user)
+    name = f"vector-export-{datetime.now(UTC).date().isoformat()}.zip"
+    return Response(
+        export_zip(data),
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{name}"',
+                 "Cache-Control": "no-store"},
+    )  # fmt: skip
+
+
+def _check_password(request: Request, user: User, manager: UserManager, password: str) -> None:
+    """The current password, counted like a sign-in (per IP and account, TASK-020)."""
+    keys = (ip_key(client_ip(request)), account_key(user.email))
+    if wait := login_throttle.wait(*keys):
+        raise too_many(wait)
+    verified, _ = manager.password_helper.verify_and_update(password, user.hashed_password)
+    if not verified:
+        login_throttle.failure(*keys)
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="PASSWORD_INCORRECT")
+
+
+_user_and_token = fastapi_users.authenticator.current_user_token(active=True)
+
+
+@router.post("/password", status_code=status.HTTP_204_NO_CONTENT)
+async def change_password(
+    body: PasswordChange,
+    request: Request,
+    user_token: Annotated[tuple[User, str], Depends(_user_and_token)],
+    session: Session,
+    manager: Annotated[UserManager, Depends(get_user_manager)],
+) -> None:
+    """TASK-023: change the password (current one needed). The user's other sessions are
+    logged out; this one stays."""
+    user, token = user_token
+    _check_password(request, user, manager, body.current_password)
+    try:
+        await manager.validate_password(body.new_password, user)
+    except InvalidPasswordException as exc:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail={"code": "PASSWORD_INVALID", "reason": exc.reason},
+        ) from None
+    db_user = await session.get(User, user.id)
+    assert db_user is not None
+    db_user.hashed_password = manager.password_helper.hash(body.new_password)
+    ended = await end_sessions(session, user.id, keep=token)
+    await session.commit()
+    logger.info("Password of %s changed; %d other session(s) logged out", user.id, ended)
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
@@ -321,15 +334,19 @@ async def delete_account(
     response: Response,
     manager: Annotated[UserManager, Depends(get_user_manager)],
 ) -> None:
-    """Delete the account and all its data (cascade). Needs the current password."""
-    # TASK-020: the password check counts like a sign-in (per IP and account)
-    keys = (ip_key(client_ip(request)), account_key(user.email))
-    if wait := login_throttle.wait(*keys):
-        raise too_many(wait)
-    verified, _ = manager.password_helper.verify_and_update(body.password, user.hashed_password)
-    if not verified:
-        login_throttle.failure(*keys)
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, detail="PASSWORD_INCORRECT")
-    await session.execute(delete(User).where(User.id == user.id))
+    """TASK-023: close the account (password needed). It is disabled at once (every session
+    logged out, no sign-in) and deleted for good with all its data after 7 days
+    (app/profiles/purge.py); until then the admin can restore it. The last admin can't."""
+    _check_password(request, user, manager, body.password)
+    if user.is_superuser and await active_admins(session) <= 1:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="LAST_ADMIN")
+    db_user = await session.get(User, user.id)
+    assert db_user is not None
+    now = datetime.now(UTC)
+    db_user.deleted_at = now
+    db_user.purge_after = now + DELETION_GRACE
+    db_user.is_active = False
+    await end_sessions(session, user.id)
     await session.commit()
-    transport._set_logout_cookie(response)  # the sessions are gone with the user
+    logger.info("Account %s closed; purge after %s", user.id, db_user.purge_after.isoformat())
+    transport._set_logout_cookie(response)

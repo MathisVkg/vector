@@ -2,7 +2,7 @@
 import { redirect } from '@sveltejs/kit';
 import { ApiError, api } from '#lib/api/client.js';
 import type { Me } from '#lib/api/types.js';
-import { authRedirect } from '#lib/auth.js';
+import { authRedirect, onboardingRedirect } from '#lib/auth.js';
 import type { LayoutLoad } from './$types';
 
 export const ssr = false;
@@ -22,7 +22,11 @@ export const load: LayoutLoad = async ({ fetch, url, depends, untrack }) => {
 		if (!error.unauthorized) authError = error;
 	}
 	if (!authError) {
-		const target = untrack(() => authRedirect(url, me !== null));
+		const target = untrack(
+			() =>
+				authRedirect(url, me !== null) ??
+				(me ? onboardingRedirect(url, me.profile.onboarding_done) : null)
+		);
 		if (target) redirect(307, target);
 	}
 	return { me, authError };

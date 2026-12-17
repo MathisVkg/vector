@@ -67,6 +67,11 @@ class Settings(BaseSettings):
     # else (e.g. the public IP with the right Host, skipping Cloudflare) gets 403.
     REQUIRE_CLOUDFLARE: bool = False
 
+    # TASK-023: the address users open the app at (e.g. https://vector.nebulab.fyi). Every link
+    # the app creates (invite, password reset) starts with it, never with the request's Host.
+    # Empty = the API returns only the path and the browser adds its own origin (local dev).
+    PUBLIC_URL: str = ""
+
     # TASK-020: backups (read only: the status file the backup service writes) and the version.
     BACKUP_STATUS_FILE: Path | None = None
     # First admin, created at startup only while the user table is empty. Remove the

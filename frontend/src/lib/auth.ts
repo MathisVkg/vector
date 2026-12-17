@@ -1,7 +1,7 @@
 // Where to send the user depending on login state. Pure, so it can be unit tested.
 
 /** Pages reachable without a login. */
-export const PUBLIC_PATHS: readonly string[] = ['/login', '/register'];
+export const PUBLIC_PATHS: readonly string[] = ['/login', '/register', '/reset'];
 
 export function isPublic(pathname: string): boolean {
 	return PUBLIC_PATHS.includes(pathname.replace(/\/+$/, '') || '/');
@@ -34,4 +34,20 @@ export function authRedirect(url: URL, loggedIn: boolean): string | null {
 	if (!loggedIn && !publicPage) return loginUrl(url.pathname, url.search);
 	if (loggedIn && publicPage) return safeNext(url.searchParams.get('next'));
 	return null;
+}
+
+/** TASK-023: pages a new user may open before finishing the first-login steps (the Setups
+ * screens are step 2). */
+export const ONBOARDING_PATHS: readonly string[] = ['/welcome', '/setups'];
+
+/**
+ * The first-login steps for a new user (`onboarding_done` false): every other page sends them
+ * to `/welcome` once. Existing users (true, or a profile without the field) never see it.
+ */
+export function onboardingRedirect(url: URL, onboardingDone: boolean | undefined): string | null {
+	if (onboardingDone !== false) return null;
+	const path = url.pathname.replace(/\/+$/, '') || '/';
+	if (isPublic(path)) return null;
+	if (ONBOARDING_PATHS.some((p) => path === p || path.startsWith(`${p}/`))) return null;
+	return '/welcome';
 }
