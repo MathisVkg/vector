@@ -936,6 +936,7 @@ class ProgressionFile(Frozen):
 
 class ScheduledDeload(Frozen):
     every_n_weeks: StrictInt = Field(ge=2)
+    reset_gap_days: StrictInt = Field(default=7, ge=1)  # 0.8.1: days without a session
     sets_factor: float = Field(gt=0, le=1)
     same_exercises: bool
     rir: StrictInt = Field(ge=0)

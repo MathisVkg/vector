@@ -491,6 +491,7 @@
 		<p>
 			{m.rules_deload_scheduled({
 				weeks: String(d.scheduled.every_n_weeks),
+				gap: String(d.scheduled.reset_gap_days),
 				factor: String(d.scheduled.sets_factor),
 				rir: String(d.scheduled.rir),
 				same: d.scheduled.same_exercises ? m.common_yes() : m.common_no()

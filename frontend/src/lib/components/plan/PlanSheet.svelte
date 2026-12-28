@@ -35,7 +35,6 @@
 	} from '../../plans/form.js';
 	import {
 		MINUTE_OPTIONS,
-		SETUP_SEGMENTS,
 		TAB_OF,
 		applySuggestion,
 		asksSportDays,
@@ -56,8 +55,8 @@
 		nearestMinutes,
 		nearestValidDays,
 		needsRestDayNote,
-		pickableSetups,
 		requestOf,
+		setupOptions,
 		splitRegions,
 		startSetup,
 		tabsFor,
@@ -211,7 +210,7 @@
 	const quote = (f: SheetField) => sug.quotes[f];
 	const only = $derived(mode === 'plan' && form.length === 'mobility');
 	// TASK-026: the setup to plan for (hidden for "Mobility only": mats only)
-	const choices = $derived(pickableSetups(setups));
+	const choices = $derived(setupOptions(setups));
 	const setupName = $derived(choices.find((s) => s.id === form.setupId)?.name ?? null);
 	const storedMinutes = untrack(() => profile?.max_session_min ?? null);
 
@@ -628,10 +627,27 @@
 <form class="plan-sheet" class:phone onsubmit={submit} novalidate>
 	{#if mode === 'plan'}
 		<div class="top">
-			{#if weekSpan}
-				<p class="week-line">
-					{m.sheet_starting_week({ date: weekSpan.from })}
-				</p>
+			<!-- TASK-027: the setup next to the week (phone: under it), only with a choice -->
+			{#if weekSpan || (!only && choices.length > 1)}
+				<div class="top-row">
+					{#if weekSpan}
+						<p class="week-line">
+							{m.sheet_starting_week({ date: weekSpan.from })}
+						</p>
+					{/if}
+					{#if !only && choices.length > 1}
+						<div class="setup">
+							<label for="plan-setup">{m.sheet_setup()}</label>
+							<select id="plan-setup" bind:value={form.setupId}>
+								{#each choices as s (s.id)}
+									<option value={s.id}>
+										{s.is_active ? m.sheet_setup_default({ name: s.name }) : s.name}
+									</option>
+								{/each}
+							</select>
+						</div>
+					{/if}
+				</div>
 			{/if}
 			<SegmentedControl label={m.sheet_length()} bind:value={form.length} options={LENGTHS} />
 		</div>
@@ -684,24 +700,6 @@
 					{#if mode === 'plan'}{@render describe()}{/if}
 					{@render goalList()}
 				{:else if tab === 'week'}
-					{#if mode === 'plan' && !only && choices.length > 1}
-						<div class="field">
-							{#if choices.length <= SETUP_SEGMENTS}
-								<span class="field-label">{m.sheet_setup()}</span>
-								<SegmentedControl
-									label={m.sheet_setup()}
-									value={String(form.setupId)}
-									options={choices.map((s) => ({ value: String(s.id), label: s.name }))}
-									onchange={(v) => (form.setupId = Number(v))}
-								/>
-							{:else}
-								<label for="plan-setup">{m.sheet_setup()}</label>
-								<select id="plan-setup" bind:value={form.setupId}>
-									{#each choices as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
-								</select>
-							{/if}
-						</div>
-					{/if}
 					{#if mode === 'plan'}
 						<div class="field" class:invalid={bad('weekStart')}>
 							<!-- TASK-022b: the date field and its range on one line -->
@@ -999,6 +997,47 @@
 		display: grid;
 		gap: 10px;
 		padding: 0 var(--sheet-pad, 18px) 20px;
+	}
+
+	.top-row {
+		display: flex;
+		align-items: center;
+		gap: 10px var(--space-4);
+	}
+
+	.setup {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		min-width: 0;
+		margin-left: auto;
+	}
+
+	.setup label {
+		flex-shrink: 0;
+		font-weight: 600;
+		font-size: 0.85rem;
+		color: var(--text-2);
+	}
+
+	.setup select {
+		width: 240px;
+		min-width: 0;
+		text-overflow: ellipsis;
+	}
+
+	.phone .top-row {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	.phone .setup {
+		margin-left: 0;
+	}
+
+	.phone .setup select {
+		flex: 1;
+		width: auto;
 	}
 
 	.week-line {

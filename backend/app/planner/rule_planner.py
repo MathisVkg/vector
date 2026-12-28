@@ -9,7 +9,7 @@ activity logs (§7), the optional climbing forearm accessory (no exercise in the
 import math
 from collections import Counter
 from dataclasses import dataclass, field, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from functools import cached_property
 
 from app.exercises.models import Exercise
@@ -639,9 +639,8 @@ class _Run:
                 sets_factor=deload.scheduled.sets_factor,  # reactive: same_as scheduled
                 rir_fixed=deload.scheduled.rir,
             )
-        # Scheduled deload: every n-th consecutive planned week.
-        streak = self._streak_of_weeks()
-        if (streak + 1) % deload.scheduled.every_n_weeks == 0:
+        # Scheduled deload: the n-th week in a row without a deload.
+        if self._weeks_since_deload() + 1 >= deload.scheduled.every_n_weeks:
             return WeekModifier(
                 kind="deload_week",
                 reason_code=deload.scheduled.reason_code or "deload_week",
@@ -677,14 +676,35 @@ class _Run:
         ]
         return len(hard) >= (trigger.sessions_in_week or 1)
 
-    def _streak_of_weeks(self) -> int:
-        """Consecutive weeks with an active plan right before this one."""
-        streak, week = 0, self.ctx.request.week_start
+    def _weeks_since_deload(self) -> int:
+        """§9 (0.8.1): the weeks in a row right before this one since the last deload week (a
+        block's own or a scheduled one) or since a gap without training."""
+        since = self._trained_since()
+        count, week = 0, self.ctx.request.week_start
         for prev in self.ctx.previous:
-            if prev.week_start != week - timedelta(days=7):
+            if prev.week_start != week - timedelta(days=7) or prev.is_deload:
                 break
-            streak, week = streak + 1, prev.week_start
-        return streak
+            if since is not None and prev.week_start + timedelta(days=6) < since:
+                break
+            count, week = count + 1, prev.week_start
+        return count
+
+    def _trained_since(self) -> date | None:
+        """The first logged session after the last gap of `reset_gap_days` days without one (the
+        planned week's first day after a gap that is still open). None: nothing logged, so the
+        planned weeks count."""
+        req = self.ctx.request
+        first_day = req.week_start + timedelta(days=WEEKDAYS.index(req.days[0]))
+        dates = sorted({d for d, _ in self.ctx.log.efforts if d < first_day}, reverse=True)
+        if not dates:
+            return None
+        gap = self.rules.deload.scheduled.reset_gap_days
+        since = first_day
+        for d in dates:
+            if (since - d).days - 1 >= gap:
+                break
+            since = d
+        return since
 
     # --- 2–7. candidates, fallback, scoring, dose ------------------------------------------
 

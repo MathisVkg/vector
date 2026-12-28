@@ -79,8 +79,11 @@ export function startSetup(setups: Setup[], wanted?: number | null): number | nu
 	return pick?.id ?? null;
 }
 
-/** Up to this many setups are a segmented control, more are a select. */
-export const SETUP_SEGMENTS = 3;
+/** TASK-027: the selector's options, the default setup first. */
+export function setupOptions(setups: Setup[]): Setup[] {
+	const list = pickableSetups(setups);
+	return [...list.filter((s) => s.is_active), ...list.filter((s) => !s.is_active)];
+}
 
 export const ALWAYS_AREAS: MobilityArea[] = ['hamstrings', 'lower_back'];
 export const OPTIONAL_AREAS: MobilityArea[] = ['hips', 'thoracic_shoulders'];

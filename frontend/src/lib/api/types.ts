@@ -510,6 +510,7 @@ export interface RulesContent {
 	deload: {
 		scheduled: {
 			every_n_weeks: number;
+			reset_gap_days: number;
 			sets_factor: number;
 			same_exercises: boolean;
 			rir: number;

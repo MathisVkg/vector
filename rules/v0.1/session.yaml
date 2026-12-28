@@ -1,7 +1,7 @@
 # session.yaml – session structure, time budget and finisher
 # Source: docs/training-rules-v0.1.md §4, §4.1
 
-version: 0.8.0
+version: 0.8.1
 units: { duration: seconds, rest: seconds }
 
 # §4 – blocks in session order
@@ -82,7 +82,7 @@ finisher:
   default_by_mode:
     general_fitness: auto
     climbing_complement: "off"      # climbing already provides intensity
-  auto_min_remaining: 360           # auto: only when >= 6 min remain after all other blocks
+  auto_min_remaining: 240           # auto: only when >= 4 min remain after all other blocks (0.8.1)
   duration: [120, 480]              # 2–8 min (0.8.0: the rounds below, one minute each)
   # 0.8.0 (TASK-026): how many rounds. A first finisher starts at `start` (by level). When every
   # round was completed in the last session with it, the next one has `step` more, up to `max`;
