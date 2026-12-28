@@ -257,6 +257,10 @@ export const api = {
 	renameSetup: (id: number, name: string) => request<Setup>('PATCH', `/setups/${id}`, { name }),
 	deleteSetup: (id: number) => request<void>('DELETE', `/setups/${id}`),
 	activateSetup: (id: number) => request<Setup>('POST', `/setups/${id}/activate`),
+	duplicateSetup: (id: number, name: string) =>
+		request<Setup>('POST', `/setups/${id}/duplicate`, { name }),
+	archiveSetup: (id: number) => request<Setup>('POST', `/setups/${id}/archive`),
+	restoreSetup: (id: number) => request<Setup>('POST', `/setups/${id}/restore`),
 	setItems: (id: number, items: SetupItemIn[]) =>
 		request<Setup>('PUT', `/setups/${id}/items`, items),
 	capabilities: (id: number, f?: Fetch) => getJson<Capabilities>(`/setups/${id}/capabilities`, f),

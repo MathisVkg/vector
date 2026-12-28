@@ -52,6 +52,11 @@ class RuleContext:
     emphasis: tuple[str, ...] = ()  # strategist presets (0.3.1: they scale §6 minimums)
     # 0.5.0: dosing variants in lookup order (the presets', then the goal's; dosing.yaml)
     dosing_variants: tuple[str, ...] = ()
+    time_factor: float | None = None  # 0.8.0 (§4.4): the user's actual / estimated time
+
+    @property
+    def time_budget(self) -> float:
+        return budget_seconds(self.max_session_min, self.time_factor)
 
     def exercise(self, exercise_id: str) -> Exercise | None:
         return self.catalogue.get(exercise_id)
@@ -258,6 +263,16 @@ def session_seconds(
     return sum(fixed.values()) + sum(
         item_seconds(i, catalogue.get(i.exercise_id), rules) for i in items
     )
+
+
+def budget_seconds(max_session_min: int, time_factor: float | None = None) -> float:
+    """§4.4 (0.8.0): how many estimated seconds fill `max_session_min` real minutes."""
+    return max_session_min * 60 / (time_factor or 1.0)
+
+
+def shown_minutes(seconds: float, time_factor: float | None = None) -> float:
+    """§4.4 (0.8.0): the minutes shown for an estimate, in the user's own pace."""
+    return round(seconds * (time_factor or 1.0) / 60, 1)
 
 
 # --- §6 volume ----------------------------------------------------------------------------

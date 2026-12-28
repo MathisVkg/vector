@@ -39,4 +39,4 @@ An optional language model, running on the same server, can suggest a goal from 
 
 ## Version
 
-Current version: 1.0.0
+Current version: 1.1.0

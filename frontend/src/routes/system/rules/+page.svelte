@@ -295,6 +295,16 @@
 			<li>
 				{m.rules_duration()}: {seconds(s.finisher.duration.min)}–{seconds(s.finisher.duration.max)}
 			</li>
+			{#if s.finisher.rounds}
+				<li>
+					{m.rules_finisher_rounds({
+						beginner: String(s.finisher.rounds.start.beginner),
+						intermediate: String(s.finisher.rounds.start.intermediate),
+						step: String(s.finisher.rounds.step),
+						max: String(s.finisher.rounds.max)
+					})}
+				</li>
+			{/if}
 			<li>
 				{m.rules_finisher_formats()}:
 				{m.rules_finisher_intervals({

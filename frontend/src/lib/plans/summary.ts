@@ -68,7 +68,8 @@ export function summaryOf(
 	goal: GoalRead | undefined,
 	mode: 'plan' | 'change' = 'plan',
 	preview: MobilityOnlyPreview | null = null,
-	about: number | null = null
+	about: number | null = null,
+	setup: string | null = null
 ): Summary {
 	if (mode === 'plan' && form.length === 'mobility') {
 		return {
@@ -90,7 +91,7 @@ export function summaryOf(
 			: m.summary_frame(params);
 	return {
 		title: [goalName(goal), lengthText].filter(Boolean).join(' · '),
-		line: [frame, days(form.days), mobilityText(form)].filter(Boolean).join(' · ')
+		line: [frame, days(form.days), mobilityText(form), setup].filter(Boolean).join(' · ')
 	};
 }
 

@@ -2,12 +2,14 @@
 # Source: docs/training-rules-v0.1.md §9
 # sets_factor: multiply planned sets (volume -40 % = 0.6). rir / rir_delta: effort target.
 
-version: 0.7.1
+version: 0.8.0
 
 # §9 – scheduled deload: every 6th week
 scheduled:
   every_n_weeks: 6
   sets_factor: 0.6
+  # 0.8.0 (TASK-026): a block's deload week keeps last week's exercises: it may drop an accessory,
+  # it never fills a slot last week didn't have and never swaps an exercise that still fits
   same_exercises: true
   rir: 4
   reason_code: deload_week

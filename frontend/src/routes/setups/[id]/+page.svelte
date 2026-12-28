@@ -190,8 +190,11 @@
 	<a class="back" href={resolve('/welcome?step=2')}>
 		<ChevronLeft aria-hidden="true" />{m.welcome_back_to_steps()}
 	</a>
+{:else}
+	<a class="back" href={resolve('/profile?section=setups')}>
+		<ChevronLeft aria-hidden="true" />{m.nav_setups()}
+	</a>
 {/if}
-<a class="back" href={resolve('/setups')}><ChevronLeft aria-hidden="true" />{m.setups_title()}</a>
 
 {#if !data.setup.ok}
 	<ErrorBox error={data.setup.error} />

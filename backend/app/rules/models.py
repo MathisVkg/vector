@@ -389,11 +389,30 @@ class FinisherFormats(Frozen):
     emom: EmomFormat
 
 
+class FinisherRounds(Frozen):
+    """0.8.0 (TASK-026): the finisher's rounds, their progression from the logs, the deload and
+    the start of a new block."""
+
+    start: dict[Level, StrictInt]
+    min: StrictInt = Field(ge=1)
+    max: StrictInt = Field(ge=1)
+    step: StrictInt = Field(ge=0)
+    deload_factor: float = Field(gt=0, le=1)
+    new_block_delta: StrictInt = Field(le=0)
+
+    @model_validator(mode="after")
+    def _order(self) -> "FinisherRounds":
+        if not all(self.min <= n <= self.max for n in self.start.values()):
+            raise ValueError("finisher.rounds.start must be within min and max")
+        return self
+
+
 class Finisher(Frozen):
     settings: tuple[FinisherSetting, ...]
     default_by_mode: dict[GoalMode, FinisherSetting]
     auto_min_remaining: StrictInt = Field(ge=0)
     duration: Range
+    rounds: FinisherRounds | None = None  # 0.8.0; None (older rule sets): as many as fit
     formats: FinisherFormats
     examples: tuple[str, ...] = ()
 
@@ -449,6 +468,23 @@ class LongSessions(Frozen):
     skip_goals: tuple[Name, ...] = ()
 
 
+class TimeCorrection(Frozen):
+    """§4.4 (0.8.0): the user's actual / estimated session time, from the logs."""
+
+    sessions: StrictInt = Field(ge=1)
+    min_sessions: StrictInt = Field(ge=1)
+    min_sets_logged: float = Field(gt=0, le=1)
+    clamp: tuple[float, float]
+
+    @model_validator(mode="after")
+    def _order(self) -> "TimeCorrection":
+        if not 0 < self.clamp[0] <= 1 <= self.clamp[1]:
+            raise ValueError("time_correction.clamp must contain 1")
+        if self.min_sessions > self.sessions:
+            raise ValueError("time_correction.min_sessions is above sessions")
+        return self
+
+
 class ShortSessions(Frozen):
     """§4 (0.4.0): sessions of at most `max_session_min` minutes use the short template
     variants (templates.yaml) and this warm-up (seconds)."""
@@ -470,6 +506,7 @@ class SessionFile(Frozen):
     time_fill: TimeFill
     short_sessions: ShortSessions | None = None
     long_sessions: LongSessions | None = None  # 0.7.0
+    time_correction: TimeCorrection | None = None  # 0.8.0
 
     def is_long(self, max_session_min: int | None) -> bool:
         s = self.long_sessions
@@ -982,6 +1019,17 @@ class Scoring(Frozen):
     block_stability: bool = False
 
 
+class BlockRotation(Frozen):
+    """§10.5 (0.8.0): what a new block changes after a block of the same goal."""
+
+    share: float = Field(ge=0, le=1)
+    min_slots: StrictInt = Field(ge=0)
+    unused_equipment_blocks: StrictInt = Field(ge=1)
+    ignore_equipment: tuple[str, ...] = ()
+    reason_code: Name
+    setup_reason_code: Name
+
+
 class Substitution(Frozen):
     same_pattern: bool
     max_difficulty_delta: StrictInt = Field(ge=0)
@@ -1042,6 +1090,7 @@ class SelectionFile(Frozen):
     substitution: Substitution
     support_stability: SupportStability
     slot_fallbacks: SlotFallbacks
+    block_rotation: BlockRotation | None = None  # 0.8.0
 
 
 # --- reason_codes.yaml (§11) ------------------------------------------------

@@ -5,19 +5,12 @@
 	import { CircleAlert } from '@lucide/svelte';
 	import type { Snippet } from 'svelte';
 	import type { PlanRead } from '../../api/types.js';
-	import {
-		goalOrModeLabel,
-		label,
-		levelLabel,
-		message,
-		muscleLabel,
-		planGoalId,
-		warningText
-	} from '../../i18n.js';
+	import { label, message, muscleLabel, warningText } from '../../i18n.js';
 	import { m } from '../../paraglide/messages.js';
 	import { breakSourceMessage, modifierMessage } from '../../plans/modifier.js';
 	import { isTestPlan, strategyLine } from '../../plans/strategy.js';
 	import { rulesChanged } from '../../plans/rules-line.js';
+	import { planSubtitle } from '../../plans/subtitle.js';
 	import { dayMonth } from '../../plans/view.js';
 	import Badge from '../ui/Badge.svelte';
 
@@ -46,11 +39,7 @@
 			<Badge {tone}>{label('plan_state', plan.state ?? plan.status)}</Badge>
 			{#if isTestPlan(plan)}<Badge tone="warn">{m.plan_test_badge()}</Badge>{/if}
 			<span class="muted small">
-				{goalOrModeLabel(planGoalId(plan.inputs), plan.inputs.goal_mode)} · {levelLabel(
-					plan.inputs.level
-				)} · {m.plan_rules({
-					version: plan.rules_version
-				})}
+				{planSubtitle(plan)} · {m.plan_rules({ version: plan.rules_version })}
 			</span>
 		</div>
 		<h1>{weekTitle(plan.week_start)}</h1>

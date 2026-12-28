@@ -1,8 +1,15 @@
-"""Equipment setups (e.g. Home, Gym): exactly one is active per user once one exists."""
+"""Equipment setups (e.g. Home, Gym): exactly one is the default (`is_active`) per user once
+one exists.
 
+TASK-026: each plan and block keeps the setup it was planned with. A setup in use can't be
+deleted, only archived (hidden from the pickers, never the default); the last setup that isn't
+archived can't be deleted or archived."""
+
+from copy import deepcopy
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi_users_db_sqlalchemy.generics import now_utc
 from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
@@ -10,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db import get_async_session
 from app.exercises import get_catalogue
+from app.plans import store
 from app.profiles.schemas import (
     REPEATABLE,
     Capabilities,
@@ -53,6 +61,8 @@ async def _read(session: AsyncSession, setup: EquipmentSetup) -> SetupRead:
         name=setup.name,
         is_active=setup.is_active,
         created_at=setup.created_at,
+        archived=setup.archived_at is not None,
+        in_use=bool(await store.used_setup_ids(session, [setup.id])),
         items=[
             SetupItemRead(
                 id=i.id, equipment_id=i.equipment_id, quantity=i.quantity, details=i.details
@@ -74,6 +84,28 @@ async def _activate(session: AsyncSession, user: User, setup_id: int) -> None:
     )
 
 
+async def _commit_name(session: AsyncSession) -> None:
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="SETUP_NAME_EXISTS") from None
+
+
+async def _others(session: AsyncSession, user: User, setup_id: int) -> list[int]:
+    """The user's other setups that aren't archived, oldest first."""
+    rows = await session.scalars(
+        select(EquipmentSetup.id)
+        .where(
+            EquipmentSetup.user_id == user.id,
+            EquipmentSetup.id != setup_id,
+            EquipmentSetup.archived_at.is_(None),
+        )
+        .order_by(EquipmentSetup.id)
+    )
+    return list(rows)
+
+
 @router.get("/setups", response_model=list[SetupRead])
 async def list_setups(user: CurrentUser, session: Session) -> list[SetupRead]:
     rows = await session.scalars(
@@ -84,18 +116,44 @@ async def list_setups(user: CurrentUser, session: Session) -> list[SetupRead]:
 
 @router.post("/setups", status_code=status.HTTP_201_CREATED, response_model=SetupRead)
 async def create_setup(body: SetupCreate, user: CurrentUser, session: Session) -> SetupRead:
-    """Create a setup. The user's first setup becomes the active one."""
+    """Create a setup. The user's first setup becomes the default one."""
     count = await session.scalar(
         select(func.count()).select_from(EquipmentSetup).where(EquipmentSetup.user_id == user.id)
     )
     setup = EquipmentSetup(user_id=user.id, name=body.name, is_active=not count)
     session.add(setup)
+    await _commit_name(session)
+    return await _read(session, setup)
+
+
+@router.post(
+    "/setups/{setup_id}/duplicate", status_code=status.HTTP_201_CREATED, response_model=SetupRead
+)
+async def duplicate_setup(
+    setup_id: int, body: SetupCreate, user: CurrentUser, session: Session
+) -> SetupRead:
+    """TASK-026: a new setup with a copy of every item (a gym setup started from home). It is
+    not the default; the original doesn't change."""
+    source = await _owned(session, user, setup_id)
+    items = await _items(session, source.id)
+    copy = EquipmentSetup(user_id=user.id, name=body.name, is_active=False)
+    session.add(copy)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError:
         await session.rollback()
         raise HTTPException(status.HTTP_409_CONFLICT, detail="SETUP_NAME_EXISTS") from None
-    return await _read(session, setup)
+    session.add_all(
+        SetupItem(
+            setup_id=copy.id,
+            equipment_id=i.equipment_id,
+            quantity=i.quantity,
+            details=deepcopy(i.details),
+        )
+        for i in items
+    )
+    await session.commit()
+    return await _read(session, copy)
 
 
 @router.get("/setups/active/capabilities", response_model=Capabilities)
@@ -122,35 +180,62 @@ async def rename_setup(
 ) -> SetupRead:
     setup = await _owned(session, user, setup_id)
     setup.name = body.name
-    try:
-        await session.commit()
-    except IntegrityError:
-        await session.rollback()
-        raise HTTPException(status.HTTP_409_CONFLICT, detail="SETUP_NAME_EXISTS") from None
+    await _commit_name(session)
     return await _read(session, setup)
 
 
 @router.delete("/setups/{setup_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_setup(setup_id: int, user: CurrentUser, session: Session) -> None:
-    """Delete a setup and its items. Deleting the active one activates the oldest other one."""
+    """Delete a setup and its items. Refused (409) for the last setup (`LAST_SETUP`) and for one
+    a plan or block uses (`SETUP_IN_USE`: archive it instead). Deleting the default one makes
+    the oldest other one the default."""
     setup = await _owned(session, user, setup_id)
+    others = await _others(session, user, setup_id)
+    if not others:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="LAST_SETUP")
+    if await store.used_setup_ids(session, [setup_id]):
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="SETUP_IN_USE")
     was_active = setup.is_active
     await session.execute(delete(EquipmentSetup).where(EquipmentSetup.id == setup_id))
     if was_active:
-        other = await session.scalar(
-            select(EquipmentSetup.id)
-            .where(EquipmentSetup.user_id == user.id)
-            .order_by(EquipmentSetup.id)
-            .limit(1)
-        )
-        if other is not None:
-            await _activate(session, user, other)
+        await _activate(session, user, others[0])
     await session.commit()
+
+
+@router.post("/setups/{setup_id}/archive", response_model=SetupRead)
+async def archive_setup(setup_id: int, user: CurrentUser, session: Session) -> SetupRead:
+    """TASK-026: hide a setup from the pickers; the plans that use it keep it. Archiving the
+    default one makes the oldest other one the default; the last setup can't be archived."""
+    setup = await _owned(session, user, setup_id)
+    others = await _others(session, user, setup_id)
+    if not others:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="LAST_SETUP")
+    if setup.archived_at is None:
+        was_active = setup.is_active
+        setup.archived_at = now_utc()
+        await session.flush()
+        if was_active:
+            await _activate(session, user, others[0])
+        await session.commit()
+        await session.refresh(setup)
+    return await _read(session, setup)
+
+
+@router.post("/setups/{setup_id}/restore", response_model=SetupRead)
+async def restore_setup(setup_id: int, user: CurrentUser, session: Session) -> SetupRead:
+    """TASK-026: an archived setup back into the pickers."""
+    setup = await _owned(session, user, setup_id)
+    setup.archived_at = None
+    await session.commit()
+    return await _read(session, setup)
 
 
 @router.post("/setups/{setup_id}/activate", response_model=SetupRead)
 async def activate_setup(setup_id: int, user: CurrentUser, session: Session) -> SetupRead:
+    """Make a setup the default one. Existing plans and blocks keep their own setup."""
     setup = await _owned(session, user, setup_id)
+    if setup.archived_at is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail="SETUP_ARCHIVED")
     await _activate(session, user, setup.id)
     await session.commit()
     await session.refresh(setup)

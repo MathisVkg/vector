@@ -267,9 +267,11 @@ class SetupRename(Strict):
 class SetupRead(BaseModel):
     id: int
     name: str
-    is_active: bool
+    is_active: bool  # the default setup
     created_at: datetime
     items: list[SetupItemRead]
+    archived: bool = False  # TASK-026
+    in_use: bool = False  # TASK-026: a plan or block uses it: archive instead of delete
 
 
 class LoadsRead(BaseModel):

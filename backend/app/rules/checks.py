@@ -280,6 +280,13 @@ def check_session(r: RuleSet, out: list[Issue]) -> None:
             out.append(
                 Issue(f, f"finisher.default_by_mode.{mode.value}", f"{setting!r} not in settings")
             )
+    if fin.rounds is not None:  # 0.8.0
+        if missing := _missing(Level, fin.rounds.start):
+            out.append(Issue(f, "finisher.rounds.start", f"missing levels {missing}"))
+        interval = fin.formats.intervals.work + fin.formats.intervals.rest
+        for key, n in (("min", fin.rounds.min), ("max", fin.rounds.max)):
+            if n * interval not in fin.duration:
+                out.append(Issue(f, f"finisher.rounds.{key}", f"{n} rounds are outside duration"))
 
 
 # --- dosing.yaml ------------------------------------------------------------
@@ -633,6 +640,10 @@ def _reason_code_refs(r: RuleSet) -> list[tuple[str, str, str | None]]:
         refs.append(
             ("recovery.yaml", "running_day.reason_code", r.recovery.running_day.reason_code)
         )
+    if r.selection.block_rotation is not None:  # 0.8.0
+        rotation = r.selection.block_rotation
+        for name in ("reason_code", "setup_reason_code"):
+            refs.append(("selection.yaml", f"block_rotation.{name}", getattr(rotation, name)))
     if r.recovery.sport_day_light is not None:  # 0.5.1
         refs.append(("recovery.yaml", "sport_day_light.reason_code",
                      r.recovery.sport_day_light.reason_code))  # fmt: skip

@@ -24,7 +24,7 @@
 
 	const me = $derived(data.me);
 	const rules = $derived(data.rules.ok ? data.rules.data : null);
-	const setups = $derived(data.setups.ok ? data.setups.data : []);
+	const setups = $derived(data.setups.ok ? data.setups.data.filter((s) => !s.archived) : []);
 
 	// svelte-ignore state_referenced_locally
 	let step = $state(data.step);

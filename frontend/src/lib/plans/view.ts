@@ -59,6 +59,13 @@ export function dayMonth(iso: string): string {
 	return `${day} ${name}`;
 }
 
+/** "2026-12-07" → "7 Dec" (a block's dates in the plan list). */
+export function dayMonthShort(iso: string): string {
+	const { day, month, year } = dateParts(iso);
+	const name = new Date(year, month - 1, day).toLocaleDateString('en-GB', { month: 'short' });
+	return `${day} ${name}`;
+}
+
 // --- volume bars ------------------------------------------------------------------------
 
 export type VolumeStatus = 'below' | 'low' | 'target' | 'high' | 'over';

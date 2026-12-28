@@ -271,6 +271,7 @@ def options_from(request: dict[str, Any]) -> GenerateOptions:
         prefer=tuple(request.get("prefer") or ()),
         avoid=tuple(request.get("avoid") or ()),
         mobility=request.get("mobility"),  # TASK-021
+        setup_id=request.get("setup_id"),  # TASK-026
     )
 
 
@@ -371,7 +372,9 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
     meta["week_focus_view"] = focus_view(out, 1, goal_week_focus(rules, strategy, 1), meta)
     await steps("save", "running", None)
     meta["outline"] = meta_json(outline.meta) | {"from_model": outline.from_model}
-    keep = {k: v for k, v in request.items() if k not in ("week_start", "days_since_last_session")}
+    # TASK-026: the setup is the block's own column, not an option
+    dropped = ("week_start", "days_since_last_session", "setup_id")
+    keep = {k: v for k, v in request.items() if k not in dropped}
     # TASK-016: a block started in a started week keeps the full week for weeks 2–4
     started = meta.get("started_week") or {}
     block_options = keep | {
@@ -390,6 +393,7 @@ async def _block_start(user_id: uuid.UUID, request: dict, steps: Steps) -> dict:
             planner="strategist", model=planner_model() if outline.from_model else "",
             prompt_versions={"planner_outline": load_prompt("planner_outline").version},
             status="active", strategy=strategy.model_dump(mode="json"), goal_id=strategy.goal_id,
+            setup_id=draft.inputs.setup_id,
         )  # fmt: skip
         # one active block per user (TASK-015): the earlier one is archived, its weeks stay
         await s.execute(
@@ -478,6 +482,7 @@ async def _block_next_week(user_id: uuid.UUID, request: dict, steps: Steps) -> d
         block_outline = dict(block.outline or {})
         opts["week_start"] = (block.start_week + timedelta(weeks=n - 1)).isoformat()
         opts.pop("days_since_last_session", None)
+        opts["setup_id"] = block.setup_id  # TASK-026: the block's setup, not today's default
         update_ = None
         if not block.goal_id:  # an old block (TASK-012 / 013): General fitness + its presets
             opts["goal_id"] = rules.goals.default_goal

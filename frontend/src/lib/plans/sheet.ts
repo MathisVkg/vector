@@ -13,6 +13,7 @@ import type {
 	MobilityArea,
 	MobilityOnlyRequest,
 	MobilitySettings,
+	Setup,
 	SuggestResult,
 	Weekday
 } from '../api/types.js';
@@ -62,7 +63,24 @@ export interface SheetForm {
 	/** null = automatic rest days */
 	mobilityRestDays: Weekday[] | null;
 	mobilityRestMin: 10 | 15;
+	/** TASK-026: the setup to plan for (null: the user has none; absent: the default) */
+	setupId?: number | null;
 }
+
+/** TASK-026: the setups to choose from (archived ones are hidden). */
+export function pickableSetups(setups: Setup[]): Setup[] {
+	return setups.filter((s) => !s.archived);
+}
+
+/** The preselected setup: `wanted` (a block's) while it can still be picked, else the default. */
+export function startSetup(setups: Setup[], wanted?: number | null): number | null {
+	const list = pickableSetups(setups);
+	const pick = list.find((s) => s.id === wanted) ?? list.find((s) => s.is_active) ?? list[0];
+	return pick?.id ?? null;
+}
+
+/** Up to this many setups are a segmented control, more are a select. */
+export const SETUP_SEGMENTS = 3;
 
 export const ALWAYS_AREAS: MobilityArea[] = ['hamstrings', 'lower_back'];
 export const OPTIONAL_AREAS: MobilityArea[] = ['hips', 'thoracic_shoulders'];
@@ -482,6 +500,7 @@ export function requestOf(form: SheetForm, goal: GoalRead | undefined): BlockReq
 		avoid: [...form.avoid]
 	};
 	body.mobility = mobilityOf(form); // TASK-021: saved as the profile's settings too
+	if (form.setupId != null) body.setup_id = form.setupId; // TASK-026
 	if (form.length === 'block' && form.goalText.trim()) body.goal_text = form.goalText.trim();
 	return body;
 }

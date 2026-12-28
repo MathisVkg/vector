@@ -6,13 +6,15 @@ Extension points (not in v0.1, see the TASK-007 report): progression from set lo
 activity logs (§7), the optional climbing forearm accessory (no exercise in the catalogue yet).
 """
 
+import math
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
+from functools import cached_property
 
 from app.exercises.models import Exercise
 from app.planner import progression, scoring
-from app.planner.base import PlanContext, PlanRejected, check_days, split_order
+from app.planner.base import PlanContext, PlanRejected, PreviousPlan, check_days, split_order
 from app.plans.schema import (
     WEEKDAYS,
     Candidate,
@@ -50,6 +52,7 @@ from app.validator.rules_math import (
     scale_sets,
     session_seconds,
     sets_range,
+    shown_minutes,
     strategy_variants,
     volume_lines,
     volume_maximum,
@@ -94,6 +97,15 @@ class _Pick:
     kept: str | None = None  # 0.5.2: last block week's exercise, reused in this slot
 
 
+@dataclass(frozen=True)
+class _Rotation:
+    """0.8.0 (§10.5): a slot a new block gives another exercise."""
+
+    old: str
+    new: str
+    equipment: str | None  # the setup's unused equipment it brings in
+
+
 class RulePlanner:
     name = "rule"
 
@@ -120,7 +132,11 @@ class _Run:
             pain_flagged=ctx.pain_flagged,
             emphasis=tuple(ctx.strategy.emphasis) if ctx.strategy is not None else (),
             dosing_variants=strategy_variants(ctx.rules, ctx.strategy),
+            time_factor=ctx.time_factor,
         )
+        self.budget = self.rctx.time_budget  # 0.8.0 (§4.4): estimated seconds per session
+        self.rotation: dict[str, _Rotation] = {}  # 0.8.0: slot id -> its new exercise
+        self.rotation_notes: list[str] = []
         self.minutes = req.max_session_min
         self.short = ctx.rules.session.is_short(req.max_session_min)  # 0.4.0 short variants
         self.warnings: list[PlanWarning] = []
@@ -339,12 +355,20 @@ class _Run:
         ]
         removed: dict[str, list[RemovedSlot]] = {name: [] for name in self.multiplicity}
         self.slot_template = {p.slot.id: p.template for p in picks}  # 0.4.1: no duplicates
+        self._release_goal_slots(picks)  # 0.8.0
+        self._plan_rotation(picks)
 
         # 2–7. choose and dose every non-finisher slot, mains first (they matter most)
         for pick in sorted(
             (p for p in picks if p.slot.role is not Role.finisher),
             key=lambda p: (ROLE_ORDER[p.slot.role.value], order.index(p.template), p.slot_index),
         ):
+            if self.deload_prev is not None and pick.slot.id not in self.deload_prev.items:
+                removed[pick.template].append(  # 0.8.0 (§9): a deload adds no exercise
+                    RemovedSlot(slot_id=pick.slot.id, pattern=pick.slot.pattern.value,
+                                reason="deload_same")
+                )  # fmt: skip
+                continue
             if self._already_met(pick, picks):
                 removed[pick.template].append(
                     RemovedSlot(slot_id=pick.slot.id, pattern=pick.slot.pattern.value,
@@ -394,6 +418,7 @@ class _Run:
             ),
             setup_id=self.ctx.setup_id,
             capabilities=self.ctx.capabilities,
+            time_factor=self.ctx.time_factor,
         )
         if self.strategy is not None:
             caps_inputs = caps_inputs.model_copy(
@@ -684,6 +709,7 @@ class _Run:
             slot.pattern.value,
             *self.rules.selection.slot_fallbacks.chain(slot.pattern.value),
         ]
+        first = self._deload_pattern(pick, patterns)
         grip = self.rules.recovery.climbing_day.grip_heavy
         blocked = (
             {p.value for p in grip.patterns}
@@ -693,6 +719,8 @@ class _Run:
         # 0.4.1: an exercise used elsewhere in the week only as a last resort, after every
         # fallback pattern, and never twice in one session
         tries = [(i, p, dup) for dup in (False, True) for i, p in enumerate(patterns)]
+        if first is not None:  # 0.8.0: the deload keeps an exercise of a fallback pattern
+            tries.sort(key=lambda t: (t[2], t[1] != first))
         for i, pattern, dup in tries:
             if pattern in blocked:
                 pick.climbing_blocked = True
@@ -712,12 +740,16 @@ class _Run:
                 best_ex, ranked = self._strength_fit(pick, best_ex, pattern, dose, ranked)
             else:
                 pick.light = self._light_without_rung(pick, best_ex)
-            old = self._block_keep(pick)
+            old = self._last_exercise(pick)
             if old is not None and old != best_ex.id:
-                code = self._change_reason(pick, old, best_ex)
-                if Reason(code=code) not in pick.reasons:
-                    pick.reasons.append(Reason(code=code))
-            elif old is not None and slot.id in self.block_prev.swapped:
+                reason = self._change_reason(pick, old, best_ex)
+                if reason not in pick.reasons:
+                    pick.reasons.append(reason)
+            elif (
+                old is not None
+                and self.block_prev is not None  # 0.8.0: a new block starts without the mark
+                and slot.id in self.block_prev.swapped
+            ):
                 if Reason(code=USER_SWAP) not in pick.reasons:
                     pick.reasons.append(Reason(code=USER_SWAP))  # the swap stays for the block
             if pick.climbing_blocked:
@@ -764,6 +796,8 @@ class _Run:
         base = passing
         if self.strategy is not None:
             passing = self._strategy_filter(pick, passing)
+        if self.deload_prev is not None:  # 0.8.0 (§9): last week's exercise while it fits
+            passing = self._deload_only(pick, base) or passing
         if not passing:
             return [], joints
 
@@ -794,6 +828,11 @@ class _Run:
             passing = liked
         else:
             self.warnings.append(PlanWarning(code="disliked_used", params={"slot": pick.slot.id}))
+        keep = self._block_keep(pick)
+        if self.kept_prev is not None and keep not in {e.id for e in passing}:
+            # 0.8.0: a new or changed slot never takes the exercise another slot keeps
+            others = self._reserved - {keep}
+            passing = [e for e in passing if e.id not in others] or passing
         history = self._history(pick.slot.id)
         # §7 pain flag: the slot's last exercise hurt → a substitute with lower joint stress
         flagged = history.previous_exercise
@@ -828,6 +867,9 @@ class _Run:
             pick.emphasis = bool(
                 parts.get("emphasis") or parts.get("prefer") or parts.get("favoured")
             )
+        elif keep and self._lost_equipment(keep):  # 0.8.0: another setup: the closest one
+            old_ex = self.ctx.catalogue.get(keep)
+            scored.sort(key=lambda t: (-_closeness(old_ex, t[0]), -t[2], t[0].id))
         top = self.rules.selection.scoring.candidates_per_slot
         ranked = [
             (
@@ -1046,7 +1088,7 @@ class _Run:
         lookback = self.rules.selection.scoring.variety_lookback_weeks
         since = self.ctx.request.week_start - timedelta(weeks=lookback)
         recent = frozenset(e for p in prev if p.week_start >= since for e in p.exercises)
-        if self.block_prev is not None:
+        if self.kept_prev is not None:
             recent = frozenset()  # 0.5.2: variety within the week only (the `used` check)
         return scoring.SlotHistory(previous_exercise, streak, recent)
 
@@ -1070,8 +1112,246 @@ class _Run:
         return prev
 
     def _block_keep(self, pick: _Pick) -> str | None:
-        prev = self.block_prev
+        """The exercise planned for the slot before scoring: last block week's; 0.8.0: in a new
+        block the last block's, or the slot's new one when it rotates."""
+        turn = self.rotation.get(pick.slot.id)
+        return turn.new if turn is not None else self._last_exercise(pick)
+
+    def _last_exercise(self, pick: _Pick) -> str | None:
+        prev = self.kept_prev
         return prev.slots.get(pick.slot.id) if prev is not None else None
+
+    # --- 0.8.0 the deload week (§9) and a new block (§10.5) (TASK-026) -------------------------
+
+    @property
+    def kept_prev(self) -> PreviousPlan | None:
+        """The week whose exercises this one keeps: last block week, or the last block's."""
+        return self.block_prev or self.new_block_prev
+
+    @property
+    def deload_prev(self) -> PreviousPlan | None:
+        """Last week's plan in a block's deload week: its exercises stay, none is added."""
+        if not self.rules.deload.scheduled.same_exercises:
+            return None
+        mod = getattr(self, "modifier", None)
+        if mod is None or mod.kind != "deload_week":
+            return None
+        prev = self.block_prev
+        return prev if prev is not None and prev.items else None
+
+    def _deload_pattern(self, pick: _Pick, patterns: list[str]) -> str | None:
+        """The pattern of the exercise a deload week keeps (it may be a fallback pattern)."""
+        prev = self.deload_prev
+        old = prev.items.get(pick.slot.id) if prev is not None else None
+        return old.pattern if old is not None and old.pattern in patterns else None
+
+    def _deload_only(self, pick: _Pick, passing: list[Exercise]) -> list[Exercise]:
+        """Last week's exercise alone while it passes the hard filters and isn't disliked."""
+        old = self.deload_prev.slots.get(pick.slot.id)
+        mine = [e for e in passing if e.id == old and self.ctx.prefs.get(e.id) != "dislike"]
+        return self._strategy_filter(pick, mine) if mine and self.strategy is not None else mine
+
+    def _last_blocks(self) -> list[list[PreviousPlan]]:
+        """The weeks of the earlier blocks, newest block and week first."""
+        out: dict[int, list[PreviousPlan]] = {}
+        for p in self.ctx.previous:
+            if p.block_id is not None:
+                out.setdefault(p.block_id, []).append(p)
+        return list(out.values())
+
+    @cached_property
+    def new_block_prev(self) -> PreviousPlan | None:
+        """In week 1 of a block: the last block of the same goal as one week – its newest week
+        that isn't a deload, with the slots only its earlier weeks had and the user's last swaps."""
+        wf = self.ctx.week_focus
+        if self.rules.selection.block_rotation is None or wf is None or wf.week_index != 1:
+            return None
+        blocks = self._last_blocks()
+        goal = self.strategy.goal_id if self.strategy is not None else None
+        if not blocks or blocks[0][0].goal_id != goal:
+            return None
+        weeks = blocks[0]
+        full = [p for p in weeks if not p.is_deload] or weeks[:1]
+        slots, items = dict(full[0].slots), dict(full[0].items)
+        for p in full[1:]:
+            for sid, it in p.items.items():
+                slots.setdefault(sid, it.exercise_id)
+                items.setdefault(sid, it)
+        for sid in {s for p in weeks for s in p.swapped}:  # the newest week with the slot wins
+            newest = next(p for p in weeks if sid in p.slots)
+            slots[sid], items[sid] = newest.slots[sid], newest.items.get(sid, items.get(sid))
+        swapped = frozenset(s for p in weeks for s in p.swapped)
+        return replace(weeks[0], slots=slots, swapped=swapped,
+                       items={k: v for k, v in items.items() if v is not None})  # fmt: skip
+
+    @cached_property
+    def _reserved(self) -> set[str]:
+        """The exercises the slots of the week keep (or rotate to)."""
+        prev = self.kept_prev
+        if prev is None:
+            return set()
+        kept = {e for sid, e in prev.slots.items() if sid not in self.rotation}
+        return kept | {r.new for r in self.rotation.values()}
+
+    def _lost_equipment(self, exercise_id: str) -> bool:
+        """A new block's setup can't do the last block's exercise (equipment or loads)."""
+        ex = self.ctx.catalogue.get(exercise_id)
+        if self.new_block_prev is None or ex is None:
+            return False
+        return exclusion(ex, ex.pattern, self.rctx) in ("equipment", "load")
+
+    def _release_goal_slots(self, picks: list[_Pick]) -> None:
+        """0.8.0: a goal rule that names exercises (climbing_grip: a hang) restricts a core slot
+        only while no other slot has one. When the rule's own slot (the dead hang, every week)
+        had it last week, the core slot is free again: before, no other front-core exercise (the
+        ab wheel) could ever be planned for that goal."""
+        prev, lay = self.kept_prev, self.layout
+        if prev is None or lay is None:
+            return
+        cat, here = self.ctx.catalogue, {p.slot.id for p in picks}
+
+        def holds(sid: str, match: Match) -> bool:
+            rules = lay.restrict.get(sid, [])
+            ex = cat.get(prev.slots.get(sid, ""))
+            return (
+                sid in here
+                and any(m.ids and set(m.ids) < set(match.ids) for _k, m in rules)
+                and ex is not None
+                and match.matches(ex)
+            )
+
+        for sid, rules in list(lay.restrict.items()):
+            left = [
+                (key, m) for key, m in rules
+                if not (_names_exercises(m) and any(holds(o, m) for o in here - {sid}))
+            ]  # fmt: skip
+            if len(left) == len(rules):
+                continue
+            if left:
+                lay.restrict[sid] = left
+            else:
+                del lay.restrict[sid]
+                lay.keep.discard(sid)
+
+    def _plan_rotation(self, picks: list[_Pick]) -> None:
+        """§10.5: which accessory and core slots of a new block get another exercise, and which."""
+        prev, cfg = self.new_block_prev, self.rules.selection.block_rotation
+        if prev is None or cfg is None:
+            return
+        cat, lay = self.ctx.catalogue, self.layout
+        goal = self.rules.goals.get(getattr(self.strategy, "goal_id", None) or "")
+        goal_fill = {i for f in (goal.fill_items if goal is not None else ()) for i in f.ids}
+        known = {p.slot.id for p in picks}
+        slots = [p for p in picks if p.slot.role is Role.accessory and p.slot.id in prev.items]
+        for sid, it in prev.items.items():  # accessories the time fill added (CF1)
+            template = sid.rsplit("F", 1)[0]
+            if sid not in known and it.role == "accessory" and template in self.multiplicity:
+                slot = Slot(id=sid, pattern=it.slot_pattern, role=Role.accessory,
+                            dosing=it.dosing_profile)  # fmt: skip
+                slots.append(_Pick(template=template, slot=slot, slot_index=99))
+        if not slots:
+            return
+        blocks = self._last_blocks()
+        last_used = {e for p in blocks[0] for e in (*p.exercises, *p.slots.values())}
+        available = set(self.ctx.capabilities.equipment) - set(cfg.ignore_equipment)
+        used_equipment = {
+            item
+            for p in (w for b in blocks[: cfg.unused_equipment_blocks] for w in b)
+            for e in p.exercises
+            for group in (cat.get(e).equipment if cat.get(e) else ())
+            for item in group
+        }
+
+        def unused_equipment(ex: Exercise) -> str | None:
+            for group in ex.equipment:
+                have = sorted(set(group) & available)
+                if have and not set(group) & used_equipment:
+                    return have[0]
+            return None
+
+        # what a goal rule asks for by name (a dead hang, a wrist curl) stays, in any slot
+        restrictions = lay.restrict.values() if lay is not None else ()
+        named = [m for rules in restrictions for _key, m in rules if _names_exercises(m)]
+
+        def fixed(p: _Pick) -> bool:
+            old = prev.slots[p.slot.id]
+            return (
+                p.slot.id in prev.swapped
+                or old in goal_fill
+                or any(m.matches(cat.get(old)) for m in named if cat.get(old) is not None)
+            )
+
+        want = max(cfg.min_slots, math.ceil(cfg.share * len(slots) - 1e-9))
+        want -= sum(1 for p in slots if self._lost_equipment(prev.slots[p.slot.id]))
+        open_slots = [p for p in slots if not fixed(p)
+                      and not self._lost_equipment(prev.slots[p.slot.id])]  # fmt: skip
+        taken: set[str] = set()
+        while want > 0 and open_slots:
+            ranked = []
+            for p in open_slots:
+                options = self._rotation_options(p, prev.items[p.slot.id], last_used | taken)
+                if not options:
+                    continue
+                best = min(options, key=lambda t: (unused_equipment(t[0]) is None, -t[1], t[0].id))
+                extra = unused_equipment(best[0])
+                level = getattr(cat.get(prev.slots[p.slot.id]), "difficulty", best[0].difficulty)
+                easier = {t[0].id: t for t in options}
+                while (  # a never trained exercise starts no harder than the one it replaces
+                    best[0].difficulty > level
+                    and best[0].easier in easier
+                    and (extra is None or unused_equipment(easier[best[0].easier][0]) == extra)
+                    and not self.ctx.log.last(best[0].id)
+                ):
+                    best = easier[best[0].easier]
+                key = (-self._tenure(p.slot.id), extra is None, p.slot_index, p.template)
+                ranked.append((key, p, best[0], extra))
+            if not ranked:
+                break
+            _key, p, ex, extra = min(ranked, key=lambda t: t[0])
+            old = prev.slots[p.slot.id]
+            self.rotation[p.slot.id] = _Rotation(old=old, new=ex.id, equipment=extra)
+            self.rotation_notes.append(
+                f"{p.slot.id} {old} -> {ex.id}" + (f" (unused {extra})" if extra else "")
+            )
+            taken.add(ex.id)
+            used_equipment |= {i for group in ex.equipment for i in group}
+            open_slots.remove(p)
+            want -= 1
+
+    def _rotation_options(self, pick: _Pick, old, exclude: set[str]) -> list:
+        """(exercise, score) of the exercises that can take a rotated slot: the same pattern, the
+        slot's rules, not used in the last block, not disliked."""
+        dose = dose_for(self.rctx, pick.slot.dosing, pick.slot.pattern.value)
+        out = [
+            e for e in self.exercises
+            if e.id not in exclude
+            and self.ctx.prefs.get(e.id) != "dislike"
+            and exclusion(e, old.pattern, self.rctx, dose) is None
+        ]  # fmt: skip
+        trial = _Pick(template=pick.template, slot=pick.slot, slot_index=pick.slot_index)
+        rules = self.layout.restrict.get(pick.slot.id, []) if self.layout is not None else []
+        if out and self.strategy is not None:
+            out = self._strategy_filter(trial, out)
+        out = [e for e in out if all(m.matches(e) for _k, m in rules)]
+        penalty = self.rules.selection.scoring.same_family_penalty
+        history = self._history(pick.slot.id)
+        return [
+            (e, self._score(trial, e, history)[1]
+             - (penalty if {e.easier, e.harder} & exclude else 0.0))
+            for e in out
+        ]  # fmt: skip
+
+    def _tenure(self, slot_id: str) -> int:
+        """Weeks in a row (newest first) the slot has had its exercise; weeks without the slot
+        don't count."""
+        current, n = self.new_block_prev.slots.get(slot_id), 0
+        for p in self.ctx.previous:
+            if slot_id not in p.slots:
+                continue
+            if p.slots[slot_id] != current:
+                break
+            n += 1
+        return n
 
     def _ladder_dir(self, old: str, new: str) -> str | None:
         """ "up" / "down" when `new` is on `old`'s ladder (harder / easier rungs)."""
@@ -1089,7 +1369,23 @@ class _Run:
                 cur = cat.get(nxt)
         return None
 
-    def _change_reason(self, pick: _Pick, old: str, new: Exercise) -> str:
+    def _change_reason(self, pick: _Pick, old: str, new: Exercise) -> Reason:
+        """Why the slot's exercise changed: 0.8.0 a new block's rotation or setup, else a code."""
+        cfg, turn = self.rules.selection.block_rotation, self.rotation.get(pick.slot.id)
+        old_ex = self.ctx.catalogue.get(old)
+        name = old_ex.name if old_ex is not None else old
+        if turn is not None:
+            why = "rotation"
+            if turn.equipment and new.id == turn.new:
+                why = "rotation, unused equipment"
+            return Reason(code=cfg.reason_code, params={"from": name, "why": why})
+        prev = self.new_block_prev
+        if prev is not None and prev.setup_id != self.ctx.setup_id and old_ex is not None:
+            if self._lost_equipment(old) or old_ex.pattern != pick.slot.pattern.value:
+                return Reason(code=cfg.setup_reason_code, params={"from": name})
+        return Reason(code=self._change_code(pick, old, new))
+
+    def _change_code(self, pick: _Pick, old: str, new: Exercise) -> str:
         """Why a block week changed last week's exercise in this slot (0.5.2). A ladder move
         only when last week's exercise was still a candidate (kept): when it no longer fits
         (a dislike, equipment, a goal rule), that is the reason, even if its rung replaces it."""
@@ -1167,7 +1463,7 @@ class _Run:
         if (
             role == "accessory"
             and history.previous_exercise not in (None, ex.id)
-            and self.block_prev is None  # 0.5.2: a block week says why it changed instead
+            and self.kept_prev is None  # 0.5.2: a block week says why it changed instead
         ):
             reasons.append(Reason(code="variety_rotation"))
         reasons += self._mode_reasons(pick.slot)
@@ -1419,9 +1715,7 @@ class _Run:
                 RemovedSlot(slot_id=slot.id, pattern=slot.pattern.value, reason="finisher_off")
             )
             return
-        budget = self.ctx.request.max_session_min * 60
-        used = self._seconds(picks)
-        remaining = budget - used
+        remaining = self.budget - self._seconds(picks)
         if setting == "auto" and remaining < fin.auto_min_remaining:
             removed.append(
                 RemovedSlot(slot_id=slot.id, pattern=slot.pattern.value, reason="finisher_no_time")
@@ -1430,7 +1724,7 @@ class _Run:
         fmt = fin.formats.intervals
         interval = fmt.work + fmt.rest
         duration = min(fin.duration.max, max(fin.duration.min, remaining))
-        rounds = max(fin.duration.min // interval, duration // interval)
+        fit = int(max(fin.duration.min // interval, duration // interval))
         reasons = [Reason(code="fits_equipment")]
         goal_pick = self._goal_finisher(template, picks)
         if goal_pick is not None:  # 0.4.2: the goal's finishers (hangs, core holds)
@@ -1445,6 +1739,9 @@ class _Run:
                 )
                 return
             ex = ranked[0][0]
+        rounds = fit if fin.rounds is None else min(fit, self._finisher_rounds(ex.id, slot.id))
+        if self.modifier is not None and self.modifier.kind == "deload_week":
+            reasons.append(Reason(code=self.modifier.reason_code))
         self.finishers.append(ex.id)
         self.used.setdefault(ex.id, slot.id)
         slot_pick.item = PlanItem(
@@ -1469,6 +1766,47 @@ class _Run:
             candidates=[c for _, c in ranked],
         )
 
+    def _finisher_logs(self, exercise_id: str | None = None) -> list:
+        """Finisher logs, newest first (one exercise's or all), without the deload weeks'."""
+        log = self.ctx.log
+        logs = log.last(exercise_id) if exercise_id else [
+            x for rows in log.by_exercise.values() for x in rows
+        ]  # fmt: skip
+        light = {self.rules.deload.scheduled.reason_code, self.rules.deload.reactive.reason_code}
+        out = [
+            x for x in logs
+            if x.sets and x.prescribed is not None and x.prescribed.role == "finisher"
+            and not light & {r.code for r in x.prescribed.reasons}
+        ]  # fmt: skip
+        return sorted(out, key=lambda x: x.date, reverse=True)
+
+    def _finisher_rounds(self, exercise_id: str, slot_id: str) -> int:
+        """§4.1 (0.8.0): the rounds from the logs. All of them completed last time: one more (not
+        in a lighter week); fewer: the logged number again. A new block starts one below the
+        last completed rounds. Not logged yet in this block: as planned last week."""
+        cfg = self.rules.session.finisher.rounds
+        start = cfg.start[self.level]
+        wf, mod = self.ctx.week_focus, self.modifier
+        n = wf.week_index if wf is not None else None
+        logs = self._finisher_logs(exercise_id)
+        if n == 1:
+            logs = logs or self._finisher_logs()
+            rounds = max(start, len(logs[0].sets) + cfg.new_block_delta) if logs else start
+        else:
+            since = self.ctx.request.week_start - timedelta(weeks=n - 1) if n else None
+            if logs and (since is None or logs[0].date >= since):
+                done = len(logs[0].sets)
+                full = done >= logs[0].prescribed.sets
+                rounds = done + cfg.step if full and mod is None else done
+            else:
+                old = self.block_prev.items.get(slot_id) if self.block_prev is not None else None
+                planned = old is not None and old.role == "finisher"
+                rounds = old.sets if planned and not self.block_prev.is_deload else start
+        rounds = max(cfg.min, min(cfg.max, rounds))
+        if mod is not None and mod.kind == "deload_week":
+            rounds = max(cfg.min, int(rounds * cfg.deload_factor + 0.5))
+        return rounds
+
     def _goal_finisher(self, template: str, picks: list[_Pick]) -> Exercise | None:
         """0.4.2: the first of the goal's `finishers` that passes the §10.1 filters for its own
         pattern, is not in this session already and (§7) is not grip-heavy before a climbing
@@ -1478,6 +1816,8 @@ class _Run:
             return None
         here = {p.item.exercise_id for p in picks if p.item is not None}
         grip = self.rules.recovery.climbing_day.grip_heavy
+        slot = next((p.slot.id for p in picks if p.slot.role is Role.finisher), "")
+        last = self.kept_prev.slots.get(slot) if self.kept_prev is not None else None
         options = []
         for i, eid in enumerate(goal.finishers):
             ex = self.ctx.catalogue.get(eid)
@@ -1493,8 +1833,9 @@ class _Run:
                 and (set(ex.muscles.primary) & set(grip.primary_muscles))
             ):
                 continue
-            options.append((ex.id in self.finishers, i, ex))
-        return min(options, key=lambda t: t[:2])[2] if options else None
+            # 0.8.0: a block (and the next one) keeps the slot's finisher, so its rounds progress
+            options.append((ex.id != last, ex.id in self.finishers, i, ex))
+        return min(options, key=lambda t: t[:3])[3] if options else None
 
     def _item_cap(self, picks: list[_Pick], removed: list[RemovedSlot]) -> None:
         """0.3.1: at most `max_items_per_session` items, the finisher included. Over it (preset
@@ -1574,7 +1915,7 @@ class _Run:
                 })  # fmt: skip
                 break
 
-    def _room_for_goal_rules(self, picks: list[_Pick], budget: int, removed) -> bool:
+    def _room_for_goal_rules(self, picks: list[_Pick], budget: float, removed) -> bool:
         """0.4.1: before rejecting a session that holds a goal rule's item (grip, core), that
         item replaces a preset's accessory whose pattern the week still has in another session
         (each pattern gives way once a week, the last item first). True when it then fits."""
@@ -1600,7 +1941,7 @@ class _Run:
         return self._seconds(picks) <= budget
 
     def _time_budget(self, template: str, picks: list[_Pick], removed: list[RemovedSlot]) -> None:
-        budget = self.ctx.request.max_session_min * 60
+        budget = self.budget
         soft = self.layout.soft if self.layout is not None else set()
         for p in sorted(picks, key=lambda q: -q.slot_index):  # 0.5.0: "when time allows" first
             if self._seconds(picks) <= budget:
@@ -1722,8 +2063,9 @@ class _Run:
                     date=self.ctx.request.week_start + timedelta(days=WEEKDAYS.index(day)),
                     weekday=day,
                     template=name,
-                    estimated_min=round(
-                        session_seconds(items, self.ctx.catalogue, self.rules, self.minutes) / 60, 1
+                    estimated_min=shown_minutes(
+                        session_seconds(items, self.ctx.catalogue, self.rules, self.minutes),
+                        self.ctx.time_factor,
                     ),
                     items=[it.model_copy() for it in items],
                     removed=list(removed[name]),
@@ -1801,6 +2143,25 @@ def below_minimum(sessions, run: "_Run") -> set[str]:
         for m, line in lines.items()
         if m in trained and line.sets < line.minimum and not any(m in cap.muscles for cap in caps)
     }
+
+
+def _names_exercises(match: Match) -> bool:
+    """0.8.0: a rule that asks for these very exercises (a dead hang), not for a kind of them."""
+    return bool(match.ids) and not match.patterns
+
+
+def _closeness(old: Exercise, new: Exercise) -> float:
+    """0.8.0 (§10.5): how close `new` is to an exercise another setup can't do: a listed
+    substitute or ladder neighbour, the same main muscles, sides, difficulty and load type."""
+    a, b = set(old.muscles.primary), set(new.muscles.primary)
+    linked = new.id in {*old.substitutes, old.easier, old.harder} or old.id in new.substitutes
+    return (
+        2.0 * linked
+        + len(a & b) / max(1, len(a | b))
+        + 0.5 * (old.unilateral == new.unilateral)
+        + 0.5 * (old.load == new.load)
+        - 0.25 * abs(old.difficulty - new.difficulty)
+    )
 
 
 def _stress(ex: Exercise) -> int:

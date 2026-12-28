@@ -20,11 +20,11 @@ from app.db import get_async_session
 from app.exercises import get_catalogue
 from app.planner.base import InvalidRequest
 from app.planner.mobility import MobilitySettings
-from app.plans import jobs
+from app.plans import jobs, store
 from app.plans.schema import WEEKDAYS
 from app.plans.service import resolve_strategy
 from app.plans.tables import USED_STATUSES, Plan, PlanBlock, PlannerJob, PlannerRating
-from app.profiles.tables import Profile
+from app.profiles.tables import EquipmentSetup, Profile, User
 from app.profiles.users import CurrentUser, current_user, default_profile
 from app.rules import get_rules
 
@@ -56,6 +56,7 @@ class PlanOptions(GoalFields):
     days: list[str] | None = None
     days_since_last_session: int | Literal["unknown"] | None = None
     test_skip_break: bool = False  # TASK-012: admin test toggle (break rule skipped)
+    setup_id: int | None = None  # TASK-026: the setup to plan for (None: the default one)
 
 
 class BlockBody(PlanOptions):
@@ -122,6 +123,9 @@ class BlockRead(BaseModel):
     logged_sessions: int = 0
     logged_sets: int = 0
     kept_weeks: int = 0  # TASK-015: active or logged weeks a delete keeps (as single weeks)
+    # TASK-026: the setup the block is planned for
+    setup_id: int | None = None
+    setup_name: str | None = None
 
 
 class GoalRead(BaseModel):
@@ -211,6 +215,18 @@ def check_goal_fields(body: GoalFields) -> None:
         )
 
 
+async def check_setup(session: AsyncSession, user: User, setup_id: int | None) -> None:
+    """TASK-026: a new week or block is planned for one of the user's own, not archived setups."""
+    if setup_id is None:
+        return
+    setup = await session.get(EquipmentSetup, setup_id)
+    if setup is None or setup.user_id != user.id or setup.archived_at is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=[{"loc": ["body", "setup_id"], "msg": "unknown or archived setup"}],
+        )
+
+
 async def _start(session: AsyncSession, user: CurrentUser, kind: str, request: dict) -> JobRead:
     if request.get("test_skip_break") and not user.is_superuser:
         raise HTTPException(status.HTTP_403_FORBIDDEN, detail={"code": "ADMIN_ONLY"})
@@ -273,6 +289,8 @@ async def _block_read(session: AsyncSession, block: PlanBlock) -> BlockRead:
         ],
         **counts,
         kept_weeks=kept,
+        setup_id=block.setup_id,
+        setup_name=await store.setup_name(session, block.setup_id),
     )
 
 
@@ -318,6 +336,7 @@ async def list_goals(user: CurrentUser, session: Session) -> GoalsRead:
 async def start_block(body: BlockBody, user: CurrentUser, session: Session) -> JobRead:
     """A 4-week block for the goal: the outline and week 1 (a job; poll `/jobs/{id}`)."""
     check_goal_fields(body)
+    await check_setup(session, user, body.setup_id)
     return await _start(session, user, "block_start", body.model_dump(mode="json"))
 
 
@@ -337,7 +356,8 @@ async def change_goal(
     options.pop("goal_mode", None)
     try:
         strategy = await resolve_strategy(
-            session, user.id, profile, jobs.options_from({**options, "week_start": None}),
+            session, user.id, profile,
+            jobs.options_from({**options, "week_start": None, "setup_id": block.setup_id}),
             rules, get_catalogue(), await clock.today_for(session, user.id),
         )  # fmt: skip
     except InvalidRequest as exc:

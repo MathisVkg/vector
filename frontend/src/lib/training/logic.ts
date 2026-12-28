@@ -313,6 +313,82 @@ export function acceptTap(lastTap: number | null, now: number): boolean {
 	return lastTap === null || now - lastTap >= TAP_GUARD_MS;
 }
 
+// --- finisher rounds (TASK-026) -----------------------------------------------------------------
+
+/** The card's − / +: the rounds of this session (session.yaml finisher.rounds.max). */
+export const ROUNDS_MIN = 1;
+export const ROUNDS_MAX = 8;
+export const ROUNDS_KEY = 'vector.finisherRounds';
+
+/** Rounds chosen on the card, per plan item. The plan's own dose never changes. */
+export type RoundChoices = Record<string, number>;
+
+/** The rounds to do now: the choice on the card, else the plan's; never below the logged ones. */
+export function roundsOf(
+	item: Pick<PlanItemRead, 'id' | 'sets' | 'block'>,
+	choices: RoundChoices,
+	logged = 0
+): number {
+	if (item.block !== 'finisher') return item.sets;
+	return Math.max(choices[item.id] ?? item.sets, logged);
+}
+
+/** One round more or less; the same as the plan's number stores nothing. */
+export function changeRounds(
+	item: Pick<PlanItemRead, 'id' | 'sets' | 'block'>,
+	choices: RoundChoices,
+	delta: number,
+	logged = 0
+): RoundChoices {
+	const now = roundsOf(item, choices, logged);
+	const top = Math.max(ROUNDS_MAX, now);
+	const next = Math.min(top, Math.max(ROUNDS_MIN, logged, now + delta));
+	const out = { ...choices };
+	if (next === item.sets) delete out[item.id];
+	else out[item.id] = next;
+	return out;
+}
+
+/** The session with the chosen rounds (the rest timer and the finish summary count these). */
+export function withRounds<T extends Pick<PlanSessionRead, 'items'>>(
+	session: T,
+	choices: RoundChoices
+): T {
+	const items = session.items.map((i) => {
+		const sets = roundsOf(i, choices);
+		return sets === i.sets ? i : { ...i, sets };
+	});
+	return { ...session, items };
+}
+
+/** The line under the rounds: what the next one will be. */
+export type RoundsNote = 'next' | 'hold' | 'max' | 'light';
+export function roundsNote(
+	item: Pick<PlanItemRead, 'sets' | 'reasons'>,
+	rounds: number
+): RoundsNote {
+	if (item.reasons.some((r) => r.code === 'deload_week')) return 'light';
+	if (rounds < item.sets) return 'hold';
+	return rounds >= ROUNDS_MAX ? 'max' : 'next';
+}
+
+/** Read the stored choices; anything malformed counts as none. */
+export function parseRounds(raw: string | null): RoundChoices {
+	if (!raw) return {};
+	try {
+		const v: unknown = JSON.parse(raw);
+		if (!v || typeof v !== 'object' || Array.isArray(v)) return {};
+		return Object.fromEntries(
+			Object.entries(v).filter(
+				(e): e is [string, number] =>
+					Number.isInteger(e[1]) && e[1] >= ROUNDS_MIN && e[1] <= ROUNDS_MAX
+			)
+		);
+	} catch {
+		return {};
+	}
+}
+
 // --- finish summary -----------------------------------------------------------------------------
 
 export interface Summary {

@@ -3,7 +3,7 @@
 # `sentence` is the approved English template fallback; `key` is its translation key.
 # Sentences contain no numbers (explanation checks, architecture §3).
 
-version: 0.7.1
+version: 0.8.0
 
 codes:
   - code: fits_equipment
@@ -209,3 +209,14 @@ codes:
     params: [area]
     meaning: chosen for one of the user's mobility areas
     sentence: Chosen for your {area}.
+  # --- 0.8.0: new blocks (TASK-026) ---
+  - code: block_rotation
+    key: reason.block_rotation
+    params: [from, why]
+    meaning: a new block replaced this accessory or core exercise of the last block
+    sentence: "New this block, in place of {from}: {why}."
+  - code: setup_change
+    key: reason.setup_change
+    params: [from]
+    meaning: the new block has another setup, where the last block's exercise can't be done
+    sentence: "Replaces {from}, which can't be done with this setup."

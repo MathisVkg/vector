@@ -8,6 +8,7 @@
 	import {
 		CalendarCheck,
 		CalendarDays,
+		ChevronDown,
 		ChevronRight,
 		History,
 		Layers,
@@ -15,7 +16,7 @@
 		Trash2
 	} from '@lucide/svelte';
 	import { api, ApiError } from '#lib/api/client.js';
-	import type { JobRead, PlanListItem, Weekday } from '#lib/api/types.js';
+	import type { BlockRead, JobRead, PlanListItem, Weekday } from '#lib/api/types.js';
 	import { onMount } from 'svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
 	import PlanSheet from '#lib/components/plan/PlanSheet.svelte';
@@ -32,8 +33,18 @@
 	import { goalLabel, goalOrModeLabel, label, message } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import { localIsoDate } from '#lib/today.js';
-	import { CONFIRM_MS, jobOutcome, nextMonday, PAST_SHOWN, planPage } from '#lib/plans/planpage.js';
-	import { dayMonth } from '#lib/plans/view.js';
+	import {
+		CONFIRM_MS,
+		currentBlock,
+		jobOutcome,
+		nextMonday,
+		PAST_SHOWN,
+		planPage,
+		type BlockStep,
+		type PlanEntry
+	} from '#lib/plans/planpage.js';
+	import { planSubtitle } from '#lib/plans/subtitle.js';
+	import { dayMonth, dayMonthShort } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
 
 	let { data }: PageProps = $props();
@@ -94,9 +105,10 @@
 		confirmTarget = out.target;
 	}
 
-	const block = $derived(data.activeBlock);
-	// TASK-016: one order and one main action (This week → Current block → Your plans)
-	const page = $derived(planPage(data.plans.ok ? data.plans.data : [], today, block));
+	const plans = $derived(data.plans.ok ? data.plans.data : []);
+	const block = $derived(currentBlock(plans, data.blocks, today));
+	// TASK-016 / 026: one order and one main action (Current block → This week → Your plans)
+	const page = $derived(planPage(plans, today, block, data.blocks));
 	const week = $derived(page.thisWeek);
 	const activation = new Activation(() => invalidate('app:plans'));
 	const activating = $derived(activation.busy);
@@ -116,7 +128,8 @@
 					m.plan_week_of({ date: dayMonth(week.plan.week_start) }),
 					week.state === 'done'
 						? m.this_week_done_text({ goal: weekGoal, total: String(week.total) })
-						: null
+						: null,
+					current?.id === week.plan.id ? planSubtitle(current, week.state === 'draft') : null
 				]
 					.filter(Boolean)
 					.join(' · ')
@@ -143,16 +156,31 @@
 	}
 	// "Plan next week" (a done week without a block): the sheet starts on next Monday
 	let sheetWeek = $state<string | undefined>(undefined);
+	// TASK-026: "Plan next block": the sheet starts from the current block's choices
+	let sheetFrom = $state<BlockRead | null>(null);
 	function openSheet(next = false) {
 		sheetWeek = next ? nextMonday(today) : undefined;
+		sheetFrom = null;
 		sheetOpen = true;
+	}
+	function planNextBlock() {
+		if (!block || !page.block) return;
+		// its last week still runs: from next Monday; it is over: the sheet's usual start
+		sheetWeek = page.block.ended ? undefined : nextMonday(today);
+		sheetFrom = block;
+		sheetOpen = true;
+	}
+	function stepText(s: BlockStep): string {
+		const n = String(s.week);
+		if (s.state === 'done') return m.block_step_done({ n });
+		return s.state === 'current' ? m.block_step_current({ n }) : m.block_step_next({ n });
+	}
+	let openBlocks = $state<number[]>([]); // "Your plans": block rows are collapsed by default
+	function toggleBlock(id: number) {
+		openBlocks = openBlocks.includes(id) ? openBlocks.filter((x) => x !== id) : [...openBlocks, id];
 	}
 	let showAllPast = $state(false);
 	const pastShown = $derived(showAllPast ? page.past : page.past.slice(0, PAST_SHOWN));
-	const blockName = (p: PlanListItem) =>
-		block && p.block_id === block.id && p.week_index
-			? m.plan_list_block({ n: String(p.week_index) })
-			: null;
 
 	let deleting = $state<PlanListItem | null>(null);
 	let deleteOpen = $state(false);
@@ -197,7 +225,63 @@
 {#if !data.plans.ok}
 	<ErrorBox error={data.plans.error} />
 {:else}
-	<!-- 2. This week: one main action per state -->
+	<!-- 2. TASK-026: the current block, above the week: its progress, and "Plan next block" from
+	     its last week on -->
+	{#if block && page.block}
+		{@const card = page.block}
+		<section class="card block-card" aria-labelledby="block-title">
+			<Layers aria-hidden="true" />
+			<div>
+				<p class="eyebrow">{m.block_card_title()}</p>
+				<strong id="block-title">{blockGoal}</strong>
+				<p class="muted small">
+					{#if card.ended}
+						{m.block_card_ended({ total: String(block.weeks) })}
+					{:else if card.week === 0}
+						{m.block_card_starts({ date: dayMonth(block.start_week) })}
+					{:else}
+						{m.block_card_week({ n: String(card.week), total: String(block.weeks) })}
+					{/if}
+				</p>
+				{#if weekError}<p class="form-error" role="alert">{weekError}</p>{/if}
+			</div>
+			<ol class="steps">
+				{#each card.steps as s (s.week)}
+					<li class={s.state} aria-current={s.state === 'current' ? 'step' : undefined}>
+						<span class="bar" aria-hidden="true"></span>
+						<span class="visually-hidden">{stepText(s)}</span>
+						{#if s.deload}<span class="deload">{m.block_card_deload()}</span>{/if}
+					</li>
+				{/each}
+			</ol>
+			<div class="row">
+				<Button href={resolve('/blocks/[id]', { id: String(block.id) })}>{m.block_open()}</Button>
+				{#if card.planNext}
+					<Button
+						variant="primary"
+						onclick={planNextBlock}
+						disabled={!rules || !goals || jobActive(job)}
+					>
+						{m.block_plan_next()}
+					</Button>
+				{:else if card.planned}
+					<Button variant="ghost" href={resolve('/plan/[id]', { id: String(card.planned.planId) })}>
+						{m.block_week_planned({ n: String(card.planned.week) })} · {m.common_open()}
+					</Button>
+				{:else if card.next !== null}
+					<Button
+						variant={card.primary ? 'primary' : 'secondary'}
+						onclick={planBlockWeek}
+						disabled={weekBusy || jobActive(job)}
+					>
+						{m.block_plan_week({ n: String(card.next) })}
+					</Button>
+				{/if}
+			</div>
+		</section>
+	{/if}
+
+	<!-- 3. This week: one main action per state -->
 	<section class="card this-week" aria-labelledby="week-title">
 		{#if week.state === 'done'}<CalendarCheck aria-hidden="true" />{:else}<CalendarDays
 				aria-hidden="true"
@@ -268,39 +352,6 @@
 		<div class="week-columns"><PlanColumns plan={current} {today} /></div>
 	{/if}
 
-	<!-- 3. the current block: "Plan week N" is the main action only when this week is done -->
-	{#if block && page.block}
-		<section class="card block-card" aria-label={m.block_card_title()}>
-			<Layers aria-hidden="true" />
-			<div>
-				<strong>{m.block_card_title()} · {blockGoal}</strong>
-				<p class="muted small">
-					{m.block_card_progress({ n: String(block.plans.length), total: String(block.weeks) })}
-				</p>
-				{#if weekError}<p class="form-error" role="alert">{weekError}</p>{/if}
-			</div>
-			<div class="row">
-				<Button href={resolve('/blocks/[id]', { id: String(block.id) })}>{m.block_open()}</Button>
-				{#if page.block.planned}
-					<Button
-						variant="ghost"
-						href={resolve('/plan/[id]', { id: String(page.block.planned.planId) })}
-					>
-						{m.block_week_planned({ n: String(page.block.planned.week) })} · {m.common_open()}
-					</Button>
-				{:else if page.block.next !== null}
-					<Button
-						variant={page.block.primary ? 'primary' : 'secondary'}
-						onclick={planBlockWeek}
-						disabled={weekBusy || jobActive(job)}
-					>
-						{m.block_plan_week({ n: String(page.block.next) })}
-					</Button>
-				{/if}
-			</div>
-		</section>
-	{/if}
-
 	<!-- 4. every other plan: upcoming first, earlier weeks collapsed after 3 -->
 	<section class="plans">
 		<div class="plans-head">
@@ -314,13 +365,13 @@
 		{/if}
 		{#if page.upcoming.length}
 			<ul>
-				{#each page.upcoming as p (p.id)}{@render planRow(p)}{/each}
+				{#each page.upcoming as e (e.key)}{@render entryRow(e)}{/each}
 			</ul>
 		{/if}
 		{#if page.past.length}
 			<h3 class="muted small earlier">{m.plan_list_earlier()}</h3>
 			<ul>
-				{#each pastShown as p (p.id)}{@render planRow(p)}{/each}
+				{#each pastShown as e (e.key)}{@render entryRow(e)}{/each}
 			</ul>
 			{#if page.past.length > PAST_SHOWN}
 				<Button variant="ghost" onclick={() => (showAllPast = !showAllPast)}>
@@ -333,12 +384,52 @@
 	</section>
 {/if}
 
-{#snippet planRow(p: PlanListItem)}
+{#snippet entryRow(e: PlanEntry)}
+	{#if e.kind === 'plan'}
+		{@render planRow(e.plan)}
+	{:else}
+		{@const open = openBlocks.includes(e.block.id)}
+		<!-- TASK-026: a block is one row; its weeks open under it -->
+		<li class="block-entry">
+			<div class="plan-row">
+				<button
+					type="button"
+					class="block-row"
+					aria-expanded={open}
+					aria-controls="block-weeks-{e.block.id}"
+					onclick={() => toggleBlock(e.block.id)}
+				>
+					<ChevronDown aria-hidden="true" class={open ? 'chev open' : 'chev'} />
+					<span class="when">
+						{m.plan_list_block_row({
+							goal: goalLabel(e.block.goal_id ?? goals?.default_goal ?? 'general_fitness'),
+							from: dayMonthShort(e.start),
+							to: dayMonthShort(e.end),
+							weeks: String(e.block.weeks)
+						})}
+					</span>
+				</button>
+				<Button variant="ghost" href={resolve('/blocks/[id]', { id: String(e.block.id) })}>
+					{m.block_open()}
+				</Button>
+			</div>
+			{#if open}
+				<ul id="block-weeks-{e.block.id}" class="block-weeks">
+					{#each e.plans as p (p.id)}{@render planRow(p, true)}{/each}
+				</ul>
+			{/if}
+		</li>
+	{/if}
+{/snippet}
+
+{#snippet planRow(p: PlanListItem, inBlock = false)}
 	<li class="plan-row">
 		<a href={resolve('/plan/[id]', { id: String(p.id) })}>
 			<span class="when">{m.plan_week_of({ date: dayMonth(p.week_start) })}</span>
 			<Badge tone={stateTone(p.state)}>{label('plan_state', p.state ?? p.status)}</Badge>
-			{#if blockName(p)}<span class="muted small">{blockName(p)}</span>{/if}
+			{#if inBlock && p.week_index}
+				<span class="muted small">{m.plan_list_week({ n: String(p.week_index) })}</span>
+			{/if}
 			<span class="muted small meta">
 				{goalOrModeLabel(p.goal_id, p.goal_mode)} · {p.sessions}×
 			</span>
@@ -382,6 +473,8 @@
 				weekStart={sheetWeek}
 				days={sheetDays}
 				lastSession={data.lastSession}
+				setups={data.setups}
+				from={sheetFrom}
 				onstarted={started}
 				oncancel={() => (sheetOpen = false)}
 			/>
@@ -456,6 +549,46 @@
 		color: var(--accent);
 	}
 
+	/* TASK-026: the block's weeks as steps: done, current, to come */
+	.steps {
+		flex: 1 1 14rem;
+		max-width: 24rem;
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		gap: 6px;
+		align-self: center;
+	}
+
+	.steps li {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+	}
+
+	.steps .bar {
+		height: 8px;
+		border-radius: 4px;
+		background: var(--surface-2);
+	}
+
+	.steps .done .bar {
+		background: var(--accent);
+		opacity: 0.45;
+	}
+
+	.steps .current .bar {
+		background: var(--accent);
+	}
+
+	.deload {
+		font-size: 11px;
+		color: var(--muted);
+	}
+
 	.plans-head {
 		display: flex;
 		align-items: center;
@@ -523,6 +656,40 @@
 		color: var(--text);
 		text-decoration: none;
 		flex-wrap: wrap;
+	}
+
+	.block-row {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		align-items: center;
+		gap: var(--space-3);
+		padding: var(--space-3) 14px;
+		min-height: var(--touch);
+		border-radius: 14px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		color: var(--text);
+		font: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.block-row:hover {
+		border-color: var(--border-strong);
+	}
+
+	.block-row :global(.chev) {
+		flex: none;
+		transition: transform var(--dur-fast) var(--ease);
+	}
+
+	.block-row :global(.chev.open) {
+		transform: rotate(180deg);
+	}
+
+	.plans .block-weeks {
+		margin: var(--space-2) 0 var(--space-2) var(--space-4);
 	}
 
 	.plans a:hover {

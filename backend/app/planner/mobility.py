@@ -44,11 +44,13 @@ from app.plans.schema import (
 from app.rules.models import Dose, RuleSet
 from app.validator.rules_math import (
     RuleContext,
+    budget_seconds,
     dose_for,
     exclusion,
     fixed_blocks,
     item_seconds,
     session_seconds,
+    shown_minutes,
 )
 
 PATTERN = "mobility"
@@ -403,12 +405,14 @@ class _Fitter:
     valid: Callable[[PlanDraft], bool]
     max_session_min: int
     cooldown: int
+    time_factor: float | None = None  # 0.8.0 (§4.4)
 
     def fit(self, base: PlanSession, removed: list[RemovedSlot], shorten: bool):
         cfg = self.sel.cfg.session_part
         low, high = cfg.duration.min, cfg.duration.max
         used = session_seconds(base.items, self.sel.catalogue, self.sel.rules, self.max_session_min)
-        room = self.max_session_min * 60 - (used - self.cooldown)
+        budget = budget_seconds(self.max_session_min, self.time_factor)
+        room = budget - (used - self.cooldown)
         if shorten:
             options = [_fit_rounds(self.sel, items, low, min(high, room), prefer_long=True)
                        for items in (self.part, self.part[: cfg.items.min])]  # fmt: skip
@@ -464,6 +468,7 @@ def add_session_parts(
     removable: Callable[[PlanDraft, int, PlanItem], bool],
     valid: Callable[[PlanDraft], bool],
     max_session_min: int,
+    time_factor: float | None = None,
 ) -> PartResult:
     """Every training session ends with the mobility part (§19.2), fitted to the session's
     time (`_Fitter`). Mains and the goal's required items are never `removable`."""
@@ -478,17 +483,20 @@ def add_session_parts(
         if len(part) < cfg.items.min:
             actions.append(f"{s.template}{s.order}: no mobility part (too few eligible items)")
             continue
-        fitted = _Fitter(sel, draft, si, part, removable, valid, max_session_min, cooldown)
+        fitted = _Fitter(sel, draft, si, part, removable, valid, max_session_min, cooldown,
+                         time_factor)  # fmt: skip
         chosen, base, removed, done, shorten = fitted.run()
         if chosen is None:  # 0.6.1: a short part on the untouched session, nothing dropped
-            chosen = _short_part(sel, draft, si, part, valid, max_session_min, cooldown)
+            chosen = _short_part(sel, draft, si, part, valid, max_session_min, cooldown,
+                                 time_factor)  # fmt: skip
             base, removed, done, shorten = s, [], ["short part"], True
         if chosen is None:
             actions.append(f"{s.template}{s.order}: no room for the mobility part")
             continue
         new = _with(base, chosen, removed)
-        minutes = session_seconds(new.items, sel.catalogue, sel.rules, max_session_min) / 60
-        draft = _replace(draft, si, new.model_copy(update={"estimated_min": round(minutes, 1)}))
+        seconds = session_seconds(new.items, sel.catalogue, sel.rules, max_session_min)
+        minutes = shown_minutes(seconds, time_factor)
+        draft = _replace(draft, si, new.model_copy(update={"estimated_min": minutes}))
         what = ", ".join(done) if done else "nothing dropped"
         actions.append(
             f"{s.template}{s.order}: {len(chosen)} items, {sel.seconds(chosen) / 60:.1f} min "
@@ -506,6 +514,7 @@ def _short_part(
     valid: Callable[[PlanDraft], bool],
     max_session_min: int,
     cooldown: int,
+    time_factor: float | None = None,
 ) -> list[PlanItem] | None:
     """0.6.1: when the full part can't fit, 2–3 holds of one round each (2–4 min) within the
     session's time; it replaces the cool-down too, so a 3-min part costs no time."""
@@ -514,7 +523,7 @@ def _short_part(
         return None
     s = draft.sessions[si]
     used = session_seconds(s.items, sel.catalogue, sel.rules, max_session_min)
-    room = max_session_min * 60 - (used - cooldown)
+    room = budget_seconds(max_session_min, time_factor) - (used - cooldown)
     first = set(sel.cfg.session_part.first_areas)
     for n in range(short.items.max, short.items.min - 1, -1):
         items = [it.model_copy(update={"sets": 1}) for it in part[:n]]

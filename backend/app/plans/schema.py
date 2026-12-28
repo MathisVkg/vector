@@ -115,6 +115,7 @@ class RemovedSlot(Model):
         "item_cap",  # 0.3.1: over max_items_per_session (preset slots)
         "goal_rule_met",  # 0.4.1: a goal rule's backup slot; another item already meets it
         "mobility_room",  # 0.6.0: left out so the mobility part fits the session (§19.2)
+        "deload_same",  # 0.8.0: a slot last week didn't have; a deload adds no exercise (§9)
     ]
 
 
@@ -199,6 +200,9 @@ class PlanInputs(Model):
     # 0.5.0: other-sport days of a team / racket goal around the week (recovery.yaml
     # sport_days); left out when empty
     sport_days: list[date] = Field(default=[], exclude_if=lambda v: not v)
+    # 0.8.0 (§4.4): the user's actual / estimated session time the plan was made with; left out
+    # when there was none (older plans, too few logged sessions)
+    time_factor: float | None = Field(default=None, gt=0, exclude_if=lambda v: v is None)
 
 
 class PlanDraft(Model):

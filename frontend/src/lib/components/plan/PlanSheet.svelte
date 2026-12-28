@@ -21,6 +21,7 @@
 		MobilityOnlyPreview,
 		Profile,
 		RulesContent,
+		Setup,
 		Weekday
 	} from '../../api/types.js';
 	import { label, message } from '../../i18n.js';
@@ -34,6 +35,7 @@
 	} from '../../plans/form.js';
 	import {
 		MINUTE_OPTIONS,
+		SETUP_SEGMENTS,
 		TAB_OF,
 		applySuggestion,
 		asksSportDays,
@@ -54,8 +56,10 @@
 		nearestMinutes,
 		nearestValidDays,
 		needsRestDayNote,
+		pickableSetups,
 		requestOf,
 		splitRegions,
+		startSetup,
 		tabsFor,
 		toggle,
 		tooClose,
@@ -81,6 +85,8 @@
 		lastSession = null,
 		mode = 'plan',
 		block = null,
+		from = null,
+		setups = [],
 		weekStart,
 		days: startDays,
 		onstarted,
@@ -93,6 +99,10 @@
 		lastSession?: string | null;
 		mode?: 'plan' | 'change';
 		block?: BlockRead | null;
+		/** TASK-026: "Plan next block": start from this block's choices */
+		from?: BlockRead | null;
+		/** TASK-026: the user's setups (the selector; archived ones are hidden) */
+		setups?: Setup[];
 		weekStart?: string;
 		/** TASK-023: the onboarding's usual days (used when they match the session count). */
 		days?: Weekday[];
@@ -127,11 +137,21 @@
 			avoid: [],
 			mobilityDays: defaultMobilityDays(days),
 			// TASK-021/022: the user's last explicit choice; never chosen → off
-			...mobilityFields(profile?.mobility)
+			...mobilityFields(profile?.mobility),
+			setupId: startSetup(setups, from?.setup_id)
 		};
 		if (mode === 'change' && block) {
 			const f = formFromBlock(block.options, block.goal_id ?? goals.default_goal, base);
 			return { ...f, minutes: nearestMinutes(f.minutes) };
+		}
+		if (from) {
+			const f = formFromBlock(from.options, from.goal_id ?? goals.default_goal, base);
+			return {
+				...f,
+				minutes: nearestMinutes(f.minutes),
+				weekStart: weekStart ?? defaultWeekStart(new Date(), f.days),
+				mobilityDays: defaultMobilityDays(f.days)
+			};
 		}
 		return base;
 	}
@@ -172,8 +192,9 @@
 		if (note?.why.key !== 'sheet_length_max_sessions') return;
 		let live = true;
 		const id = untrack(() => form.goalId);
+		const setupId = form.setupId ?? null;
 		const sessions = Number(note.why.params.sessions);
-		void aboutAtCap(id, sessions, rules.rule_set.inputs, layouts).then((a) => {
+		void aboutAtCap(id, sessions, rules.rule_set.inputs, layouts, undefined, setupId).then((a) => {
 			if (live) capAbout = a;
 		});
 		return () => {
@@ -189,6 +210,9 @@
 	const goal = $derived(goalById(goals.goals, form.goalId));
 	const quote = (f: SheetField) => sug.quotes[f];
 	const only = $derived(mode === 'plan' && form.length === 'mobility');
+	// TASK-026: the setup to plan for (hidden for "Mobility only": mats only)
+	const choices = $derived(pickableSetups(setups));
+	const setupName = $derived(choices.find((s) => s.id === form.setupId)?.name ?? null);
 	const storedMinutes = untrack(() => profile?.max_session_min ?? null);
 
 	function edit(field: SheetField) {
@@ -413,7 +437,16 @@
 		};
 	});
 
-	const summary = $derived(summaryOf(form, goal, mode, only ? preview : null, only ? null : about));
+	const summary = $derived(
+		summaryOf(
+			form,
+			goal,
+			mode,
+			only ? preview : null,
+			only ? null : about,
+			mode === 'plan' && !only ? setupName : null
+		)
+	);
 
 	// --- prefer / avoid ----------------------------------------------------------------------------
 	let exerciseNames = $state<Record<string, string>>({});
@@ -651,6 +684,24 @@
 					{#if mode === 'plan'}{@render describe()}{/if}
 					{@render goalList()}
 				{:else if tab === 'week'}
+					{#if mode === 'plan' && !only && choices.length > 1}
+						<div class="field">
+							{#if choices.length <= SETUP_SEGMENTS}
+								<span class="field-label">{m.sheet_setup()}</span>
+								<SegmentedControl
+									label={m.sheet_setup()}
+									value={String(form.setupId)}
+									options={choices.map((s) => ({ value: String(s.id), label: s.name }))}
+									onchange={(v) => (form.setupId = Number(v))}
+								/>
+							{:else}
+								<label for="plan-setup">{m.sheet_setup()}</label>
+								<select id="plan-setup" bind:value={form.setupId}>
+									{#each choices as s (s.id)}<option value={s.id}>{s.name}</option>{/each}
+								</select>
+							{/if}
+						</div>
+					{/if}
 					{#if mode === 'plan'}
 						<div class="field" class:invalid={bad('weekStart')}>
 							<!-- TASK-022b: the date field and its range on one line -->

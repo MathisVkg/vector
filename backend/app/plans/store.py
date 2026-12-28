@@ -19,7 +19,8 @@ from app.plans.schema import (
     VolumeLine,
     WeekModifier,
 )
-from app.plans.tables import USED_STATUSES, Plan, PlanItemRow, PlanSessionRow
+from app.plans.tables import USED_STATUSES, Plan, PlanBlock, PlanItemRow, PlanSessionRow
+from app.profiles.tables import EquipmentSetup
 from app.tracking.tables import SessionLog, SetLog
 
 ITEM_FIELDS = tuple(PlanItem.model_fields)
@@ -173,7 +174,12 @@ async def previous_plans(
     ).all()
     out = []
     for plan in plans:
-        prev = previous_from_draft(to_draft(plan, await plan_rows(session, plan)))
+        prev = replace(
+            previous_from_draft(to_draft(plan, await plan_rows(session, plan))),
+            block_id=plan.block_id,  # TASK-026: a new block builds on the last one
+            week_index=plan.week_index,
+            setup_id=plan.setup_id,
+        )
         # With completed logs, the week's history is what was actually trained (TASK-010).
         logged = (
             await session.execute(
@@ -194,3 +200,21 @@ async def previous_plans(
             )
         out.append(prev)
     return tuple(out)
+
+
+# --- TASK-026: the setup of plans and blocks --------------------------------------------------
+
+
+async def used_setup_ids(session: AsyncSession, setup_ids: list[int]) -> set[int]:
+    """The setups a plan or a block was planned with (they can be archived, not deleted)."""
+    used: set[int] = set()
+    for column in (Plan.setup_id, PlanBlock.setup_id):
+        used |= set(await session.scalars(select(column).where(column.in_(setup_ids)).distinct()))
+    return used
+
+
+async def setup_name(session: AsyncSession, setup_id: int | None) -> str | None:
+    """The name shown in a plan's or block's subtitle (None: planned without a setup)."""
+    if setup_id is None:
+        return None
+    return await session.scalar(select(EquipmentSetup.name).where(EquipmentSetup.id == setup_id))

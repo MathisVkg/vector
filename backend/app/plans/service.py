@@ -47,10 +47,17 @@ from app.plans.store import previous_plans
 from app.profiles.setups import Item, setup_capabilities
 from app.profiles.tables import EquipmentSetup, Profile, SetupItem, UserExercisePref, UserLimitation
 from app.rules.models import GoalMode, Level, RuleSet
-from app.tracking.history import pain_flagged, training_log
+from app.tracking.history import pain_flagged, time_ratio, training_log
 from app.validator import Violation, context_for, validate_plan
 from app.validator.emphasis import all_presets, unmet
-from app.validator.rules_math import achievable_loads, dose_for, exclusion, volume_lines
+from app.validator.rules_math import (
+    achievable_loads,
+    dose_for,
+    exclusion,
+    session_seconds,
+    shown_minutes,
+    volume_lines,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -82,16 +89,23 @@ class GenerateOptions:
     spacing_sessions: int | None = None
     # TASK-021: the mobility settings of the request (None: the profile's)
     mobility: dict | None = None
+    # TASK-026: the setup to plan for (None: the user's default setup)
+    setup_id: int | None = None
 
 
-async def active_capabilities(
-    session: AsyncSession, user_id: uuid.UUID
+async def setup_capabilities_of(
+    session: AsyncSession, user_id: uuid.UUID, setup_id: int | None = None
 ) -> tuple[int | None, Capabilities]:
-    setup = await session.scalar(
-        select(EquipmentSetup).where(
-            EquipmentSetup.user_id == user_id, EquipmentSetup.is_active.is_(True)
-        )
+    """The capabilities of one of the user's setups (a block's may be archived by now), or of
+    the default one when `setup_id` is None."""
+    which = (
+        EquipmentSetup.is_active.is_(True) if setup_id is None else EquipmentSetup.id == setup_id
     )
+    setup = await session.scalar(
+        select(EquipmentSetup).where(EquipmentSetup.user_id == user_id, which)
+    )
+    if setup is None and setup_id is not None:
+        raise InvalidRequest("setup_id", "unknown setup")
     if setup is None:
         return None, Capabilities(equipment=[], support=None)
     rows = (await session.scalars(select(SetupItem).where(SetupItem.setup_id == setup.id))).all()
@@ -144,7 +158,7 @@ async def build_context(
     if options.days_since_last_session is not None and options.days_since_last_session < 0:
         raise InvalidRequest("days_since_last_session", "must be 0 or more")
 
-    setup_id, caps = await active_capabilities(session, user_id)
+    setup_id, caps = await setup_capabilities_of(session, user_id, options.setup_id)
     limitations = {
         r.joint: r.severity
         for r in await session.scalars(
@@ -203,6 +217,7 @@ async def build_context(
         previous=await previous_plans(session, user_id, week_start),
         pain_flagged=pain,
         log=log,
+        time_factor=await time_ratio(session, user_id, first_day, rules.session.time_correction),
     )
 
 
@@ -505,6 +520,9 @@ DROP_ON_SWAP = {
     "week_focus_change",
     "not_eligible",
     "goal_rule",
+    # 0.8.0: what a new block changed
+    "block_rotation",
+    "setup_change",
 }
 
 
@@ -569,8 +587,9 @@ def swap(
     ctx_sessions = [
         s.model_copy(
             update={
-                "estimated_min": round(
-                    _minutes(s.items, catalogue, rules, updated.inputs.max_session_min), 1
+                "estimated_min": shown_minutes(  # TASK-026: in the plan's own correction
+                    session_seconds(s.items, catalogue, rules, updated.inputs.max_session_min),
+                    updated.inputs.time_factor,
                 )
             }
         )  # fmt: skip
@@ -599,12 +618,6 @@ def duplicate_warning(draft: PlanDraft, catalogue: Catalogue) -> PlanDraft:
             )
         )
     return draft.model_copy(update={"warnings": warnings})
-
-
-def _minutes(items, catalogue, rules, max_session_min: int | None = None) -> float:
-    from app.validator.rules_math import session_seconds
-
-    return session_seconds(items, catalogue, rules, max_session_min) / 60
 
 
 def _redo(item: PlanItem, ex, dose, ctx, candidate: bool) -> PlanItem:

@@ -77,6 +77,8 @@
 		background: transparent;
 		color: var(--muted);
 		font: 500 13px var(--font);
+		min-width: 0;
+		overflow-wrap: anywhere; /* a long setup name */
 	}
 
 	button[aria-disabled='true'] {

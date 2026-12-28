@@ -21,6 +21,7 @@ from app.validator.rules_math import (
     dose_for,
     session_seconds,
     sets_range,
+    shown_minutes,
     trims_of,
     volume_lines,
     volume_maximum,
@@ -32,10 +33,9 @@ def refresh_estimates(draft: PlanDraft, ctx: PlanContext, run: _Run) -> PlanDraf
     sessions = [
         s.model_copy(
             update={
-                "estimated_min": round(
-                    session_seconds(s.items, ctx.catalogue, ctx.rules, ctx.request.max_session_min)
-                    / 60,
-                    1,
+                "estimated_min": shown_minutes(
+                    session_seconds(s.items, ctx.catalogue, ctx.rules, ctx.request.max_session_min),
+                    ctx.time_factor,
                 )
             }
         )
@@ -52,7 +52,7 @@ class TimeFill:
         self.run = run
         self.tf = ctx.rules.session.time_fill
         self.cap = ctx.rules.session.item_cap(ctx.request.max_session_min)  # 0.7.0
-        self.budget = ctx.request.max_session_min * 60
+        self.budget = run.budget  # 0.8.0 (§4.4): in the user's own pace
         self.actions: list[str] = []
         self.presets = all_presets(ctx.strategy)
         self.unmet_before: set[tuple[str, str]] = set()
@@ -67,6 +67,8 @@ class TimeFill:
 
     def fill(self, draft: PlanDraft) -> PlanDraft:
         self.unmet_before = self._unmet(draft)
+        if self.run.deload_prev is not None:
+            draft = self._keep_added(draft)
         for idx in range(len(draft.sessions)):
             below, target = self._limits(draft, idx)
             if self._seconds(draft, idx) >= below * self.budget:
@@ -77,7 +79,8 @@ class TimeFill:
                 if self._seconds(draft, idx) >= target * self.budget:
                     break
             while (
-                self._seconds(draft, idx) < below * self.budget
+                self.run.deload_prev is None  # 0.8.0: a deload adds nothing new
+                and self._seconds(draft, idx) < below * self.budget
                 and len(draft.sessions[idx].items) < self.cap
             ):
                 draft, added = self._add_item(draft, idx)
@@ -164,7 +167,8 @@ class TimeFill:
         """0.5.0: the goal's own items ("when time allows", e.g. wrist work) while the session
         is below `target` (not only below `below`) and under the item cap."""
         while (
-            self._goal_items()
+            self.run.deload_prev is None
+            and self._goal_items()
             and self._seconds(draft, idx) < self.tf.target * self.budget
             and len(draft.sessions[idx].items) < self.cap
         ):
@@ -231,6 +235,34 @@ class TimeFill:
                     )
         return draft
 
+    def _keep_added(self, draft: PlanDraft) -> PlanDraft:
+        """0.8.0 (§9): the accessories the fill added last week stay in the block's deload week
+        with their sets scaled like the others; nothing new is added."""
+        prev = self.run.deload_prev
+        for idx in range(len(draft.sessions)):
+            session = draft.sessions[idx]
+            mark = f"{session.template}F"
+            for sid, old in prev.items.items():
+                added = sid.startswith(mark) and sid[len(mark) :].isdigit()
+                if not added or old.role != "accessory" or old.dosing_profile is None:
+                    continue
+                items = list(draft.sessions[idx].items)
+                if len(items) >= self.cap or old.exercise_id in {it.exercise_id for it in items}:
+                    continue
+                slot = Slot(id=sid, pattern=old.slot_pattern, role=Role.accessory,
+                            dosing=old.dosing_profile)  # fmt: skip
+                item = self._new_item(slot, session.template, len(items), {old.exercise_id})
+                if item is None:
+                    continue
+                fin = next((i for i, it in enumerate(items) if it.role == "finisher"), len(items))
+                trial = self._with(draft, idx, [*items[:fin], item, *items[fin:]])
+                if self._fits(trial, idx):
+                    draft = trial
+                    self.actions.append(f"kept {item.exercise_id}, session {idx + 1}")
+                else:
+                    self.run.used.pop(item.exercise_id, None)
+        return draft
+
     # --- 2. a new accessory -----------------------------------------------------------------
 
     def _add_item(self, draft: PlanDraft, idx: int, options=None) -> tuple[PlanDraft, bool]:
@@ -258,11 +290,8 @@ class TimeFill:
                 continue
             if not self.ctx.rules.templates.allows(session.template, pattern):
                 continue  # 0.7.0 (§3.5): an upper session takes no core, a lower no shoulder
-            n = 1
-            while f"{session.template}F{n}" in taken:
-                n += 1
-            slot = Slot(id=f"{session.template}F{n}", pattern=option.pattern, role=Role.accessory,
-                        dosing=option.dosing)  # fmt: skip
+            sid = self._added_id(session.template, pattern, taken)
+            slot = Slot(id=sid, pattern=option.pattern, role=Role.accessory, dosing=option.dosing)
             item = self._new_item(slot, session.template, len(items), ids)
             if item is None:
                 continue
@@ -277,6 +306,23 @@ class TimeFill:
                 return trial, True
             self.run.used.pop(item.exercise_id, None)
         return draft, False
+
+    def _added_id(self, template: str, pattern: str, taken: set[str]) -> str:
+        """The added slot's id: the one that had this pattern last week (0.8.0: so its exercise
+        stays and progresses), else the next free number not used for another pattern then."""
+        prev = self.run.kept_prev
+        last = prev.items if prev is not None else {}
+        n = 1
+        free: str | None = None
+        while free is None or f"{template}F{n}" in last:
+            sid = f"{template}F{n}"
+            if sid not in taken:
+                if sid in last and last[sid].slot_pattern == pattern:
+                    return sid
+                if sid not in last and free is None:
+                    free = sid
+            n += 1
+        return free
 
     def _goal_items(self) -> list:
         """0.5.0: the goal's own time-fill items (goals.yaml `fill_items`), tried first."""
@@ -315,8 +361,12 @@ class TimeFill:
             run.used.pop(it.exercise_id, None)
             return None
         if it.sets < self.tf.new_item_min_sets:
-            if run.modifier is not None:  # a lighter week: no new item rather than one set
+            dose = dose_for(run.rctx, it.dosing_profile, it.slot_pattern)
+            top = sets_range(dose, it.role, run.modifier).max
+            if run.modifier is not None and run.deload_prev is None:
+                # a lighter week: no new item rather than one set
                 run.used.pop(it.exercise_id, None)
                 return None
-            it = it.model_copy(update={"sets": self.tf.new_item_min_sets})
+            sets = min(top, self.tf.new_item_min_sets)  # 0.8.0: one in a block's deload week
+            it = it.model_copy(update={"sets": max(it.sets, sets)})
         return it.model_copy(update={"order": order, "reasons": self._reasons(it)})

@@ -27,7 +27,7 @@ from app.planner import mobility
 from app.planner.mobility import MobilitySettings
 from app.plans import store
 from app.plans.schema import WEEKDAYS, PlanDraft, PlanInputs, Reason, Weekday
-from app.plans.service import active_capabilities
+from app.plans.service import setup_capabilities_of
 from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
 from app.profiles.tables import Profile, UserExercisePref, UserLimitation
 from app.profiles.users import CurrentUser, current_user, default_profile
@@ -268,7 +268,7 @@ async def _inputs(
 ) -> PlanInputs:
     """A mobility-only week's inputs: what the mobility selector filters on (equipment, level,
     likes / dislikes, joint limits with consent, climbing days for the grip rule)."""
-    setup_id, caps = await active_capabilities(session, user_id)
+    setup_id, caps = await setup_capabilities_of(session, user_id)
     limitations = {}
     if profile.health_consent_at is not None:
         limitations = {
@@ -467,4 +467,5 @@ async def swap_mobility_item(
             else:
                 seconds = session_seconds(plan_items, cat, rules,
                                           (plan.inputs or {}).get("max_session_min"))  # fmt: skip
+                seconds *= (plan.inputs or {}).get("time_factor") or 1.0  # TASK-026
             s.estimated_min = round(seconds / 60, 1)

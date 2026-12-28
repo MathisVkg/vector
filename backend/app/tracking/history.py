@@ -7,13 +7,15 @@ health data: they are only read when the user has given health consent.
 import uuid
 from collections import defaultdict
 from datetime import date, timedelta
+from statistics import median
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.planner.base import ExerciseLog, LoggedSet, TrainingLog
 from app.plans.store import row_item
-from app.plans.tables import PlanItemRow
+from app.plans.tables import Plan, PlanItemRow, PlanSessionRow
+from app.rules.models import TimeCorrection
 from app.tracking.tables import ActivityLog, PainFlag, SessionLog, SetLog
 
 HISTORY_SESSIONS = 60  # enough for stalls and blocks; older logs don't change the next week
@@ -91,6 +93,68 @@ async def training_log(
         last_session_date=logs[0].date if logs else None,
         climbing_days=frozenset(climbing),
     )
+
+
+async def time_ratio(
+    session: AsyncSession, user_id: uuid.UUID, before: date, cfg: TimeCorrection | None
+) -> float | None:
+    """§4.4 (TASK-026): actual / estimated session time: the median of the last completed training
+    sessions before `before` with enough of their sets logged (no deload week), clamped. The
+    estimate is the uncorrected one: the stored minutes without the factor their plan was made
+    with. None with too few such sessions."""
+    if cfg is None:
+        return None
+    rows = (
+        await session.execute(
+            select(SessionLog, PlanSessionRow, Plan)
+            .join(PlanSessionRow, PlanSessionRow.id == SessionLog.plan_session_id)
+            .join(Plan, Plan.id == PlanSessionRow.plan_id)
+            .where(
+                SessionLog.user_id == user_id,
+                SessionLog.status == "completed",
+                SessionLog.kind == "training",
+                SessionLog.finished_at.is_not(None),
+                SessionLog.date < before,
+            )
+            .order_by(SessionLog.date.desc(), SessionLog.id.desc())
+            .limit(HISTORY_SESSIONS)
+        )
+    ).all()
+    if not rows:
+        return None
+    planned: dict[int, dict[int, int]] = defaultdict(dict)  # plan session -> item -> sets
+    for item in await session.scalars(
+        select(PlanItemRow).where(PlanItemRow.session_id.in_({s.id for _, s, _ in rows}))
+    ):
+        planned[item.session_id][item.id] = item.sets
+    done = {
+        (log_id, item_id): n
+        for log_id, item_id, n in (
+            await session.execute(
+                select(SetLog.session_log_id, SetLog.plan_item_id, func.count())
+                .where(SetLog.session_log_id.in_([log.id for log, _, _ in rows]))
+                .group_by(SetLog.session_log_id, SetLog.plan_item_id)
+            )
+        ).all()
+    }
+    ratios: list[float] = []
+    for log, srow, plan in rows:  # newest first
+        if (plan.modifier or {}).get("kind") == "deload_week":
+            continue
+        items = planned.get(srow.id, {})
+        total = sum(items.values())
+        logged = sum(min(n, done.get((log.id, i), 0)) for i, n in items.items())
+        estimate = (srow.estimated_min or 0) / ((plan.inputs or {}).get("time_factor") or 1.0)
+        actual = (log.finished_at - log.started_at).total_seconds() / 60
+        if not total or logged < cfg.min_sets_logged * total or estimate <= 0 or actual <= 0:
+            continue
+        ratios.append(actual / estimate)
+        if len(ratios) == cfg.sessions:
+            break
+    if len(ratios) < cfg.min_sessions:
+        return None
+    low, high = cfg.clamp
+    return round(min(high, max(low, median(ratios))), 3)
 
 
 async def pain_flagged(

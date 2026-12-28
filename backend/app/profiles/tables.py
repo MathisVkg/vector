@@ -185,8 +185,11 @@ class EquipmentSetup(Base):
         GUID, ForeignKey(USER_FK, ondelete="CASCADE"), index=True
     )
     name: Mapped[str] = mapped_column(String(60))
+    # the default setup: preselected when planning; plans keep the setup they were planned with
     is_active: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(TIMESTAMPAware(timezone=True), default=now_utc)
+    # TASK-026: hidden from the pickers, kept for the plans that use it (never the default)
+    archived_at: Mapped[datetime | None] = mapped_column(TIMESTAMPAware(timezone=True))
 
 
 class SetupItem(Base):

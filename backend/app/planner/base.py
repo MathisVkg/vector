@@ -73,6 +73,16 @@ class PreviousPlan:
     swapped: frozenset[str] = frozenset()
     # 0.6.0 (§19): last week's mobility items (session parts and rest-day sessions)
     mobility: tuple = ()
+    # 0.8.0 (TASK-026): slot id -> plan item (the deload keeps them, a new block rotates some),
+    # the block the week belongs to and the setup it was planned with
+    items: dict[str, PlanItem] = field(default_factory=dict)
+    block_id: int | None = None
+    week_index: int | None = None
+    setup_id: int | None = None
+
+    @property
+    def is_deload(self) -> bool:
+        return self.modifier is not None and self.modifier.kind == "deload_week"
 
 
 @dataclass(frozen=True)
@@ -125,6 +135,8 @@ class PlanContext:
     week_focus: "WeekFocus | None" = None
     # 0.5.0: other-sport days of a team / racket goal (recovery.yaml sport_days)
     sport_days: frozenset[date] = frozenset()
+    # 0.8.0 (§4.4): the user's actual / estimated session time (None: not enough sessions)
+    time_factor: float | None = None
 
 
 @dataclass(frozen=True)
@@ -213,6 +225,7 @@ def split_order(layout, n: int) -> tuple[str, ...]:
 def previous_from_draft(draft) -> PreviousPlan:
     """The history view of an earlier plan (`PlanDraft`)."""
     slots: dict[str, str] = {}
+    items: dict[str, PlanItem] = {}
     swapped: set[str] = set()
     for session in sorted(draft.sessions, key=lambda s: s.order):
         for item in session.items:
@@ -222,9 +235,11 @@ def previous_from_draft(draft) -> PreviousPlan:
             if any(r.code == "user_swap" for r in item.reasons):
                 if item.slot_id not in swapped:
                     slots[item.slot_id] = item.exercise_id
+                    items[item.slot_id] = item
                 swapped.add(item.slot_id)
             else:
                 slots.setdefault(item.slot_id, item.exercise_id)
+                items.setdefault(item.slot_id, item)
     return PreviousPlan(
         week_start=draft.week_start,
         layout_week=draft.inputs.layout_week,
@@ -240,4 +255,6 @@ def previous_from_draft(draft) -> PreviousPlan:
             for it in s.items
             if it.block == "mobility"
         ),
+        items=items,
+        setup_id=draft.inputs.setup_id,
     )

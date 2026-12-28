@@ -164,7 +164,7 @@
 		</div>
 		{#if !data.caps}
 			<p class="muted small">
-				{m.preset_mine_none()} <a href={resolve('/setups')}>{m.nav_setups()}</a>
+				{m.preset_mine_none()} <a href={resolve('/profile?section=setups')}>{m.nav_setups()}</a>
 			</p>
 		{/if}
 		<p class="count" aria-live="polite">

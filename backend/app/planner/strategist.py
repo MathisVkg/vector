@@ -70,7 +70,12 @@ class StrategistPlanner:
             "minutes_before_fill": [s.estimated_min for s in draft.sessions],
         }
         draft, meta["week_focus"] = _week_high(draft, ctx, run)
-        draft, meta["balance"] = _rebalance(draft, ctx, run)
+        if run.deload_prev is None:
+            draft, meta["balance"] = _rebalance(draft, ctx, run)
+        else:  # 0.8.0 (§9): last week was balanced; a deload only lowers sets and effort
+            meta["balance"] = []
+        if run.rotation_notes:
+            meta["block_rotation"] = list(run.rotation_notes)
         filler = TimeFill(ctx, run)
         filled = filler.fill(draft)
         if validate_plan(_with_warnings(filled, ctx, run), ctx.rules, ctx.catalogue):
@@ -84,8 +89,34 @@ class StrategistPlanner:
         if settings is not None:  # 0.6.0 (§19): the mobility add-on
             draft, meta["mobility"] = add_mobility(draft, ctx, run, settings)
         draft = _with_warnings(draft, ctx, run)
+        if changes := block_changes(draft, ctx.rules, ctx.catalogue):
+            meta["block_changes"] = changes
         meta["emphasis_unmet"] = [w.params for w in draft.warnings if w.code == "emphasis_unmet"]
         return draft, meta
+
+
+def block_changes(draft: PlanDraft, rules, catalogue) -> list[dict[str, str]]:
+    """§10.5 (0.8.0): what this new block changed, for the block page: each new exercise, the one
+    it replaces and why."""
+    cfg = rules.selection.block_rotation
+    if cfg is None:
+        return []
+    out: dict[str, dict[str, str]] = {}
+    for s in draft.sessions:
+        for it in s.items:
+            for r in it.reasons:
+                if r.code not in (cfg.reason_code, cfg.setup_reason_code):
+                    continue
+                ex = catalogue.get(it.exercise_id)
+                out.setdefault(it.slot_id, {
+                    "slot": it.slot_id,
+                    "exercise_id": it.exercise_id,
+                    "name": ex.name if ex is not None else it.exercise_id,
+                    "replaces": r.params.get("from", ""),
+                    "reason": r.code,
+                    "unused_equipment": "yes" if "unused" in r.params.get("why", "") else "",
+                })  # fmt: skip
+    return list(out.values())
 
 
 def add_mobility(
@@ -123,6 +154,7 @@ def add_mobility(
             lambda d, si, it: _removable(run, ctx, d, si, it),
             valid,
             ctx.request.max_session_min,
+            ctx.time_factor,
         )
         draft = res.draft.model_copy(update={"volume": volume_lines(res.draft.sessions, run.rctx)})
         meta.update(part=res.actions, minutes_before=res.minutes_before,
@@ -201,7 +233,7 @@ def _week_high(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
         return draft, []
     if lighter_week(ctx, run):
         return draft, ["no change: a lighter week"]
-    budget = ctx.request.max_session_min * 60
+    budget = run.budget
     sessions = [list(s.items) for s in draft.sessions]
     balances = []  # TASK-015: the focus balances a high-week set must not break
     if ctx.strategy is not None:
@@ -367,7 +399,7 @@ def _rebalance(draft: PlanDraft, ctx: PlanContext, run: _Run) -> tuple[PlanDraft
 
     rank = {"accessory": 0, "secondary": 1}
     add_rank = {"main": 0, "secondary": 1, "accessory": 2}
-    budget = ctx.request.max_session_min * 60
+    budget = run.budget
     code = ctx.rules.emphasis.reason_code
 
     def fits(d: PlanDraft, si: int) -> bool:

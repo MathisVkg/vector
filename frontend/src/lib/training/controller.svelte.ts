@@ -14,21 +14,27 @@ import type {
 import {
 	acceptTap,
 	addSet,
+	changeRounds,
 	confirmSet,
 	cycleRest,
 	editSet,
 	effectiveRest,
 	fromServer,
 	mobilityValues,
+	parseRounds,
 	prefill,
 	removeSet,
 	restAfter,
+	ROUNDS_KEY,
+	roundsOf,
 	startHold,
 	setsOf,
 	UNDO_MS,
+	withRounds,
 	type LocalSet,
 	type RestMode,
-	type RestTimer
+	type RestTimer,
+	type RoundChoices
 } from './logic.js';
 import * as q from './queue.js';
 import { openSession } from './session.svelte.js';
@@ -55,6 +61,9 @@ export class Training {
 	/** TASK-017: the rest chosen per exercise (s) and the profile's "Rest times". */
 	rests = $state<Record<string, number>>({});
 	restMode = $state<RestMode>('planned');
+	/** TASK-026: finisher rounds chosen on the card (− / +), per plan item; kept on this device
+	 * until the session ends. What is logged is what counts. */
+	rounds = $state<RoundChoices>({});
 	undo = $state<UndoInfo | null>(null);
 	error = $state<string | null>(null);
 	busy = $state(false);
@@ -80,6 +89,7 @@ export class Training {
 		this.lastLoads = { ...lastLoads };
 		this.queue = q.load(storage());
 		this.changes = q.loadChanges(storage());
+		this.rounds = parseRounds(this.stored(ROUNDS_KEY));
 		this.adopt(current);
 		if (typeof window !== 'undefined') {
 			window.addEventListener('online', this.onOnline);
@@ -204,6 +214,7 @@ export class Training {
 			const done = await api.finishSession(this.session.id, body);
 			this.session = done;
 			openSession.end();
+			this.saveRounds({}); // the choices were for this session
 			return done;
 		} catch (err) {
 			this.fail(err);
@@ -223,6 +234,34 @@ export class Training {
 		}
 	}
 
+	// --- finisher rounds (TASK-026) --------------------------------------------------------
+
+	private stored(key: string): string | null {
+		try {
+			return storage()?.getItem(key) ?? null;
+		} catch {
+			return null;
+		}
+	}
+
+	/** The rounds of a finisher in this session: the card's choice, else the plan's. */
+	roundsOf(item: PlanItemRead): number {
+		return roundsOf(item, this.rounds, this.setsOf(item.id).length);
+	}
+
+	changeRounds(item: PlanItemRead, delta: number): void {
+		this.saveRounds(changeRounds(item, this.rounds, delta, this.setsOf(item.id).length));
+	}
+
+	private saveRounds(next: RoundChoices): void {
+		this.rounds = next;
+		try {
+			storage()?.setItem(ROUNDS_KEY, JSON.stringify(next));
+		} catch {
+			// private mode or full storage: the choice holds while the page is open
+		}
+	}
+
 	// --- sets ------------------------------------------------------------------------------
 
 	/** One tap: log the next set with the prefilled values. Returns false when ignored. */
@@ -238,7 +277,9 @@ export class Training {
 		if (values.load_kg !== null) this.lastLoads[item.exercise_id] = values.load_kg;
 		const index = this.setsOf(item.id).length;
 		this.undo = { clientId, index, values, until: now + UNDO_MS };
-		if (restAfter(planSession, item, this.sets)) openSession.startRest(item.id, this.restFor(item));
+		const plan = withRounds(planSession, this.rounds);
+		const dose = plan.items.find((i) => i.id === item.id) ?? item;
+		if (restAfter(plan, dose, this.sets)) openSession.startRest(item.id, this.restFor(item));
 		this.startTicker(); // the undo expiry
 		void this.send(session.id, { client_id: clientId, plan_item_id: item.id, ...values });
 		return true;

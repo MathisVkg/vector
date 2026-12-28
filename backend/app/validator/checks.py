@@ -26,6 +26,7 @@ from app.validator.rules_math import (
     rir_range,
     session_seconds,
     sets_range,
+    shown_minutes,
     strategy_variants,
     trims_of,
     volume_maximum,
@@ -71,6 +72,7 @@ def context_for(plan: PlanDraft, rules: RuleSet, catalogue: Catalogue) -> RuleCo
         dosing_variants=strategy_variants(rules, i.strategy)
         if plan.planner == "strategist"
         else (),
+        time_factor=i.time_factor,
     )
 
 
@@ -217,6 +219,12 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 out.append(  # 0.4.0: the §6 cap drops an accessory instead of a one-set item
                     Violation("slot", s.order, slot.id, "the volume cap only drops accessories")
                 )
+            elif r.reason == "deload_same" and (
+                plan.modifier is None or plan.modifier.kind != "deload_week"
+            ):
+                out.append(  # 0.8.0: only a deload week leaves a slot as last week had it
+                    Violation("slot", s.order, slot.id, "only a deload week leaves out this slot")
+                )
             elif r.reason == "item_cap" and slot.role.value != "accessory":
                 out.append(
                     Violation("slot", s.order, slot.id, "the item cap only drops accessories")
@@ -229,6 +237,7 @@ def check_slots_filled(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
                 "item_cap",
                 "volume_limit",
                 "goal_rule_met",
+                "deload_same",
             ):
                 out.append(Violation("slot", s.order, slot.id, f"bad removal reason {r.reason!r}"))
     return out
@@ -328,14 +337,13 @@ def _time_budget_removable(ctx: RuleContext):
 def check_session_time(plan: PlanDraft, ctx: RuleContext) -> list[Violation]:
     """Estimated session time ≤ max_session_min (recomputed, not taken from the plan)."""
     out = []
-    budget = ctx.max_session_min * 60
+    budget = ctx.time_budget  # 0.8.0 (§4.4): in the user's own pace
     for s in plan.sessions:
         seconds = session_seconds(s.items, ctx.catalogue, ctx.rules, ctx.max_session_min)
-        if seconds > budget:
+        if seconds > budget + 1e-6:
+            minutes = shown_minutes(seconds, ctx.time_factor)
             out.append(
-                Violation(
-                    "time", s.order, None, f"{seconds / 60:.1f} min > {ctx.max_session_min} min"
-                )
+                Violation("time", s.order, None, f"{minutes} min > {ctx.max_session_min} min")
             )
     return out
 

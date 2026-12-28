@@ -150,6 +150,10 @@ class PlanBlock(Base):
     strategy: Mapped[dict[str, Any] | None] = mapped_column(JsonType, default=None)
     # TASK-014: the block's goal (None: an old block, continued as General fitness)
     goal_id: Mapped[str | None] = mapped_column(String(40), default=None)
+    # TASK-026: the setup the block is planned for (its next weeks keep it)
+    setup_id: Mapped[int | None] = mapped_column(
+        ForeignKey("equipment_setups.id", ondelete="SET NULL"), default=None
+    )
 
 
 class PlannerJob(Base):

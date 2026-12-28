@@ -3,12 +3,20 @@
 	// and the (disabled) log button; ⓘ flips it to How to / Why this one. Tapping the card body
 	// does nothing: only buttons and links act, so scrolling never triggers an action.
 	import { resolve } from '$app/paths';
-	import { ArrowLeftRight, Info, RotateCcw } from '@lucide/svelte';
+	import { ArrowLeftRight, Info, Minus, Plus, RotateCcw } from '@lucide/svelte';
 	import { tick, untrack } from 'svelte';
 	import { api } from '../api/client.js';
 	import type { Exercise, PlanItemRead, PlanRead, PlanSessionRead } from '../api/types.js';
 	import type { Training } from '../training/controller.svelte.js';
-	import { formatClock, needsLoadPick, setText, type LocalSet } from '../training/logic.js';
+	import {
+		formatClock,
+		needsLoadPick,
+		ROUNDS_MAX,
+		ROUNDS_MIN,
+		roundsNote,
+		setText,
+		type LocalSet
+	} from '../training/logic.js';
 	import Sheet from './ui/Sheet.svelte';
 	import { exerciseDetail } from '../exercises/cache.js';
 	import {
@@ -63,9 +71,21 @@
 	const card = $derived(cardModel(item, index));
 	const backId = $derived(`card-back-${item.id}`);
 	const logged = $derived(training ? training.setsOf(item.id) : []);
+	// TASK-026: the finisher's rounds can be changed for this session, before or while logging.
+	const rounds = $derived(card.isFinisher && training ? training.roundsOf(item) : item.sets);
+	const canChangeRounds = $derived(
+		card.isFinisher && Boolean(training) && (logState === 'active' || logState === 'ready')
+	);
+	const roundsText = $derived.by(() => {
+		const n = String(rounds);
+		const note = roundsNote(item, rounds);
+		if (note === 'light') return m.card_rounds_light({ n });
+		if (note === 'hold') return m.card_rounds_hold({ n });
+		return note === 'max' ? m.card_rounds_max({ n }) : m.card_rounds_next({ n });
+	});
 	// Finisher rounds get a bar while logging (one segment per round).
 	const segments = $derived(
-		card.isFinisher ? (logState === 'active' ? item.sets : 0) : card.setSegments
+		card.isFinisher ? (logState === 'active' ? rounds : 0) : card.setSegments
 	);
 	const restShown = $derived(training ? training.restFor(item) : item.rest_sec);
 	const editable = $derived(Boolean(onedit) && (logState === 'active' || logState === 'done'));
@@ -191,7 +211,7 @@
 						</a>
 					</div>
 					<div class="dose-compact">
-						<span class="big">{card.sets}×{card.target}</span>
+						<span class="big">{card.isFinisher ? rounds : card.sets}×{card.target}</span>
 						<span class="meta">
 							{#if mobility}{card.perSide ? m.card_per_side() : ''}{:else}{card.perSide
 									? `${m.card_per_side()} · `
@@ -225,7 +245,7 @@
 			{#if !compact}
 				<a class="name" href={resolve('/exercises/[id]', { id: item.exercise_id })}>{item.name}</a>
 				<div class="dose">
-					<span class="sets">{card.sets}</span>
+					<span class="sets">{card.isFinisher ? rounds : card.sets}</span>
 					<span class="x" aria-hidden="true">×</span>
 					<span class="target">{card.target}</span>
 					<span class="visually-hidden">
@@ -292,123 +312,145 @@
 				</div>
 			{/if}
 
-			<div class="bar-row">
-				<SetBar
-					total={segments}
-					done={logged.length}
-					pending={logged.flatMap((s, i) => (s.status === 'pending' ? [i] : []))}
-					label={m.card_sets_done({ done: String(logged.length), total: String(segments) })}
-					segmentLabel={(i) => m.card_edit_set({ n: String(i + 1) })}
-					onsegment={editable ? (i: number) => onedit?.(item, logged[i]) : undefined}
-				/>
-				{#if compact}
-					{#if swapCandidates}
-						<IconButton label={m.card_swap()} onclick={() => (swapOpen = true)}>
-							<ArrowLeftRight aria-hidden="true" />
+			<!-- TASK-026: the set log stays at the bottom of the card, whatever is above it -->
+			<div class="log-area">
+				{#if canChangeRounds}
+					<div class="rounds" role="group" aria-label={m.card_rounds_change()}>
+						<IconButton
+							label={m.card_rounds_less()}
+							disabled={rounds <= Math.max(ROUNDS_MIN, logged.length)}
+							onclick={() => training?.changeRounds(item, -1)}
+						>
+							<Minus aria-hidden="true" />
+						</IconButton>
+						<span class="rounds-note" aria-live="polite">{roundsText}</span>
+						<IconButton
+							label={m.card_rounds_more()}
+							disabled={rounds >= ROUNDS_MAX}
+							onclick={() => training?.changeRounds(item, 1)}
+						>
+							<Plus aria-hidden="true" />
+						</IconButton>
+					</div>
+				{/if}
+				<div class="bar-row">
+					<SetBar
+						total={segments}
+						done={logged.length}
+						pending={logged.flatMap((s, i) => (s.status === 'pending' ? [i] : []))}
+						label={m.card_sets_done({ done: String(logged.length), total: String(segments) })}
+						segmentLabel={(i) => m.card_edit_set({ n: String(i + 1) })}
+						onsegment={editable ? (i: number) => onedit?.(item, logged[i]) : undefined}
+					/>
+					{#if compact}
+						{#if swapCandidates}
+							<IconButton label={m.card_swap()} onclick={() => (swapOpen = true)}>
+								<ArrowLeftRight aria-hidden="true" />
+							</IconButton>
+						{/if}
+						<IconButton
+							label={m.card_info()}
+							aria-expanded={flipped}
+							aria-controls={backId}
+							bind:ref={infoButton}
+							onclick={() => flip(true)}
+						>
+							<Info aria-hidden="true" />
 						</IconButton>
 					{/if}
-					<IconButton
-						label={m.card_info()}
-						aria-expanded={flipped}
-						aria-controls={backId}
-						bind:ref={infoButton}
-						onclick={() => flip(true)}
-					>
-						<Info aria-hidden="true" />
-					</IconButton>
-				{/if}
-			</div>
+				</div>
 
-			{#if logged.length}
-				<ol class="logged" aria-label={m.card_logged_sets()}>
-					{#each logged as s (s.clientId)}
-						<li class:pending={s.status === 'pending'}>
-							{#if editable}
-								<!-- TASK-017: the whole line opens edit / delete (a scroll never clicks) -->
-								<button
-									type="button"
-									class="set-line"
-									aria-label={m.card_edit_set({ n: String(s.setIndex) })}
-									onclick={() => onedit?.(item, s)}
-								>
+				{#if logged.length}
+					<ol class="logged" aria-label={m.card_logged_sets()}>
+						{#each logged as s (s.clientId)}
+							<li class:pending={s.status === 'pending'}>
+								{#if editable}
+									<!-- TASK-017: the whole line opens edit / delete (a scroll never clicks) -->
+									<button
+										type="button"
+										class="set-line"
+										aria-label={m.card_edit_set({ n: String(s.setIndex) })}
+										onclick={() => onedit?.(item, s)}
+									>
+										{@render setLine(s)}
+									</button>
+								{:else}
 									{@render setLine(s)}
-								</button>
-							{:else}
-								{@render setLine(s)}
-							{/if}
-						</li>
-					{/each}
-				</ol>
-			{/if}
+								{/if}
+							</li>
+						{/each}
+					</ol>
+				{/if}
 
-			{#if holding !== null && training}
-				<!-- TASK-021: the hold's countdown (the app's timer); its end logs the round -->
-				<div class="rest hold" role="timer" aria-live="off">
-					<span class="rest-label">
-						{training.switchSides ? m.mobility_switch_sides() : m.mobility_hold()}
-					</span>
-					<span class="rest-clock">{formatClock(holding)}</span>
-					<button type="button" class="rest-btn" onclick={() => training?.stopHold()}>
-						{m.mobility_stop()}
-					</button>
-				</div>
-			{/if}
+				{#if holding !== null && training}
+					<!-- TASK-021: the hold's countdown (the app's timer); its end logs the round -->
+					<div class="rest hold" role="timer" aria-live="off">
+						<span class="rest-label">
+							{training.switchSides ? m.mobility_switch_sides() : m.mobility_hold()}
+						</span>
+						<span class="rest-clock">{formatClock(holding)}</span>
+						<button type="button" class="rest-btn" onclick={() => training?.stopHold()}>
+							{m.mobility_stop()}
+						</button>
+					</div>
+				{/if}
 
-			{#if resting !== null && training && !mobility}
-				<div class="rest" class:over={training.restDone} role="timer" aria-live="off">
-					<span class="rest-label">{m.card_rest()}</span>
-					<span class="rest-clock">{formatClock(resting)}</span>
-					<button type="button" class="rest-btn" onclick={() => training?.moreRest(15)}>
-						+15 s
-					</button>
-					<button type="button" class="rest-btn" onclick={() => training?.skipRest()}>
-						{m.card_rest_skip()}
-					</button>
-				</div>
-			{/if}
+				{#if resting !== null && training && !mobility}
+					<div class="rest" class:over={training.restDone} role="timer" aria-live="off">
+						<span class="rest-label">{m.card_rest()}</span>
+						<span class="rest-clock">{formatClock(resting)}</span>
+						<button type="button" class="rest-btn" onclick={() => training?.moreRest(15)}>
+							+15 s
+						</button>
+						<button type="button" class="rest-btn" onclick={() => training?.skipRest()}>
+							{m.card_rest_skip()}
+						</button>
+					</div>
+				{/if}
 
-			{#if mobility && logState === 'active'}
-				{#if skipped}
-					<p class="soon">{m.mobility_skipped()}</p>
-					<button type="button" class="link-btn" onclick={() => training?.unskip(item)}>
-						{m.mobility_unskip()}
-					</button>
-				{:else if roundsDone}
-					<p class="soon">{m.mobility_item_done()}</p>
-				{:else if card.unit === 'seconds'}
-					{#if holding === null}
-						<button
-							type="button"
-							class="log live"
-							disabled={Boolean(training?.rest?.kind === 'hold')}
-							onclick={() => training?.startHold(item)}
-						>
-							{m.mobility_start({ s: String(item.seconds_max ?? 0) })}
+				{#if mobility && logState === 'active'}
+					{#if skipped}
+						<p class="soon">{m.mobility_skipped()}</p>
+						<button type="button" class="link-btn" onclick={() => training?.unskip(item)}>
+							{m.mobility_unskip()}
+						</button>
+					{:else if roundsDone}
+						<p class="soon">{m.mobility_item_done()}</p>
+					{:else if card.unit === 'seconds'}
+						{#if holding === null}
+							<button
+								type="button"
+								class="log live"
+								disabled={Boolean(training?.rest?.kind === 'hold')}
+								onclick={() => training?.startHold(item)}
+							>
+								{m.mobility_start({ s: String(item.seconds_max ?? 0) })}
+							</button>
+						{/if}
+					{:else}
+						<button type="button" class="log live" onclick={() => training?.logMobility(item)}>
+							{m.mobility_done_round({ n: String(logged.length + 1) })}
 						</button>
 					{/if}
-				{:else}
-					<button type="button" class="log live" onclick={() => training?.logMobility(item)}>
-						{m.mobility_done_round({ n: String(logged.length + 1) })}
+				{:else if logState === 'active'}
+					<button type="button" class="log live" onclick={logSet}>
+						{card.isFinisher
+							? m.card_log_round({ n: String(logged.length + 1) })
+							: m.card_log_set({ n: String(logged.length + 1) })}
 					</button>
+				{:else if logState !== 'done' && (!card.isFinisher || logState !== 'none')}
+					<button type="button" class="log" disabled aria-describedby="log-soon-{item.id}">
+						{m.card_log_set({ n: String(logged.length + 1) })}
+					</button>
+					<p class="soon" id="log-soon-{item.id}">
+						{logState === 'future'
+							? m.card_log_future()
+							: logState === 'ready'
+								? m.card_log_start_first()
+								: m.card_log_from_today()}
+					</p>
 				{/if}
-			{:else if logState === 'active'}
-				<button type="button" class="log live" onclick={logSet}>
-					{card.isFinisher
-						? m.card_log_round({ n: String(logged.length + 1) })
-						: m.card_log_set({ n: String(logged.length + 1) })}
-				</button>
-			{:else if logState !== 'done' && (!card.isFinisher || logState !== 'none')}
-				<button type="button" class="log" disabled aria-describedby="log-soon-{item.id}">
-					{m.card_log_set({ n: String(logged.length + 1) })}
-				</button>
-				<p class="soon" id="log-soon-{item.id}">
-					{logState === 'future'
-						? m.card_log_future()
-						: logState === 'ready'
-							? m.card_log_start_first()
-							: m.card_log_from_today()}
-				</p>
-			{/if}
+			</div>
 		</article>
 
 		<!-- back -->
@@ -419,6 +461,18 @@
 				<IconButton label={m.card_flip_back()} bind:ref={backButton} onclick={() => flip(false)}>
 					<RotateCcw aria-hidden="true" />
 				</IconButton>
+				{#if !compact}
+					<!-- TASK-026: ⓘ stays in its corner: a second click closes the details -->
+					<IconButton
+						label={m.card_info()}
+						active
+						aria-expanded={flipped}
+						aria-controls={backId}
+						onclick={() => flip(false)}
+					>
+						<Info aria-hidden="true" />
+					</IconButton>
+				{/if}
 			</div>
 			<section>
 				<h3 class="eyebrow">{m.card_how_to()}</h3>
@@ -505,6 +559,7 @@
 		transition: transform var(--dur-flip) var(--ease);
 		transform-style: preserve-3d;
 		height: 100%;
+		position: relative;
 	}
 
 	.flipped .inner {
@@ -523,6 +578,14 @@
 		flex-direction: column;
 		gap: var(--space-3);
 		min-width: 0;
+	}
+
+	/* Only the visible face sets the card's height (TASK-026: on the PC too, so a card is its
+	   normal size again once its details are closed); the hidden face is laid over it. */
+	.face[inert] {
+		position: absolute;
+		inset: 0;
+		overflow: hidden;
 	}
 
 	.back {
@@ -641,6 +704,29 @@
 		gap: 6px;
 	}
 
+	/* the spacer of the card's column: the set bars, lines and button sit at its bottom, so the
+	   cards of a row (equal heights) line up */
+	.log-area {
+		margin-top: auto;
+		display: flex;
+		flex-direction: column;
+		gap: inherit;
+	}
+
+	.rounds {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 10px;
+	}
+
+	.rounds-note {
+		flex: 1;
+		text-align: center;
+		font-size: 14px;
+		color: var(--text-2);
+	}
+
 	.bar-row {
 		display: flex;
 		align-items: center;
@@ -656,7 +742,6 @@
 		background: var(--accent);
 		color: var(--on-accent);
 		font: 700 15px var(--font);
-		margin-top: auto;
 	}
 
 	.log:disabled {
@@ -879,18 +964,6 @@
 	}
 
 	/* --- compact (phone stack) -------------------------------------------------------- */
-
-	/* Phone stack: only the visible face sets the card height (no empty space under a short
-	   front such as the finisher's); the hidden face is laid over it. */
-	.compact .inner {
-		position: relative;
-	}
-
-	.compact .face[inert] {
-		position: absolute;
-		inset: 0;
-		overflow: hidden;
-	}
 
 	.compact .face {
 		border-radius: 16px;

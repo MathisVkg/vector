@@ -1,7 +1,7 @@
 # session.yaml – session structure, time budget and finisher
 # Source: docs/training-rules-v0.1.md §4, §4.1
 
-version: 0.7.1
+version: 0.8.0
 units: { duration: seconds, rest: seconds }
 
 # §4 – blocks in session order
@@ -17,7 +17,7 @@ blocks:
     duration: computed
   - name: finisher
     roles: [finisher]
-    duration: [300, 480]                  # 5–8 min, see finisher below
+    duration: [120, 480]                  # 2–8 rounds of 1 min, see finisher below
     optional: true
   - name: cooldown
     duration: 180                         # 3 min
@@ -51,6 +51,17 @@ reduction_order:
   - { step: 8, action: sets_delta,  role: main,      delta: -1, only_variants: [strength, hypertrophy], reason_code: time_budget_trim }
   - { step: 9, action: reject,      message_key: error.time_budget_too_short }
 
+# §4.4 (0.8.0, TASK-026) – the user's own pace. The ratio of the actual to the estimated duration
+# is the median over the last `sessions` completed training sessions (at least `min_sets_logged`
+# of their sets logged; no deload week, no mobility-only session), kept within `clamp`. Fewer than
+# `min_sessions` such sessions: no correction. The estimate shown and the time budget of a new
+# plan use it (a 60-min session plans about 60 real minutes); stored plans keep their estimate.
+time_correction:
+  sessions: 6
+  min_sessions: 3
+  min_sets_logged: 0.8
+  clamp: [0.7, 1.1]
+
 # §4 – main slots are never reduced below 2 sets
 main_min_sets: 2
 
@@ -72,7 +83,20 @@ finisher:
     general_fitness: auto
     climbing_complement: "off"      # climbing already provides intensity
   auto_min_remaining: 360           # auto: only when >= 6 min remain after all other blocks
-  duration: [300, 480]              # 5–8 min
+  duration: [120, 480]              # 2–8 min (0.8.0: the rounds below, one minute each)
+  # 0.8.0 (TASK-026): how many rounds. A first finisher starts at `start` (by level). When every
+  # round was completed in the last session with it, the next one has `step` more, up to `max`;
+  # fewer rounds logged (stopped early, or lowered on the card): the next one stays at the logged
+  # number. A deload week has `deload_factor` of the rounds (never below `min`) and doesn't count
+  # for the progression. A new block starts from the last completed rounds + `new_block_delta`,
+  # at least the start value.
+  rounds:
+    start: { beginner: 3, intermediate: 4 }
+    min: 2
+    max: 8
+    step: 1
+    deload_factor: 0.5
+    new_block_delta: -1
   formats:
     intervals: { work: 30, rest: 30 }
     emom: { interval: 60 }          # a set every minute on the minute
@@ -115,7 +139,7 @@ time_fill:
 
 # §4.3 (0.7.0, TASK-022) – long sessions (75 min). After the time fill, while a session is below
 # `target` × its length: rests to the top of the dose's range for `rest_roles` (no extra volume),
-# a longer conditioning finisher (up to finisher.duration max), then up to `extra_items` more
+# (before 0.8.0: a longer conditioning finisher), then up to `extra_items` more
 # accessories over max_items_per_session (`new_items` first, then time_fill.new_items), with
 # their sets. Never past a §6 cap or the time budget; never in a lighter week (§9, a goal's ramp);
 # `skip_goals` stay short by design. Changed items carry the time_fill reason code.
@@ -123,7 +147,7 @@ long_sessions:
   min_session_min: 70
   target: 0.87                      # about 65 of 75 minutes
   rest_roles: [main, secondary, accessory]
-  longer_finisher: true
+  longer_finisher: false            # 0.8.0: the finisher's rounds follow its progression (§4.1)
   extra_items: 1
   new_items:
     - { pattern: isolation, dosing: accessory }

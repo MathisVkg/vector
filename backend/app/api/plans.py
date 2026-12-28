@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app import clock
 from app.api import mobility as mobility_api
-from app.api.blocks import PlanOptions, check_goal_fields
+from app.api.blocks import PlanOptions, check_goal_fields, check_setup
 from app.config import get_settings
 from app.db import get_async_session
 from app.exercises import get_catalogue
@@ -142,6 +142,7 @@ class PlanRead(BaseModel):
     created_at: datetime
     activated_at: datetime | None
     setup_id: int | None
+    setup_name: str | None = None  # TASK-026: the subtitle's setup
     inputs: dict[str, Any]
     modifier: dict[str, Any] | None
     volume: dict[str, Any]
@@ -274,6 +275,7 @@ async def _read(session: AsyncSession, plan: Plan) -> PlanRead:
         created_at=plan.created_at,
         activated_at=plan.activated_at,
         setup_id=plan.setup_id,
+        setup_name=await store.setup_name(session, plan.setup_id),
         inputs=plan.inputs,
         modifier=plan.modifier,
         volume=plan.volume,
@@ -321,6 +323,7 @@ async def generate_plan(body: GenerateBody, user: CurrentUser, session: Session)
     (RulePlanner + validator, relaxed when it can't be planned), stored as a draft."""
     require_test_admin(user, body.test_skip_break)
     check_goal_fields(body)
+    await check_setup(session, user, body.setup_id)
     profile = await session.get(Profile, user.id)
     if profile is None:
         profile = default_profile(user)
@@ -380,6 +383,7 @@ async def estimate_plan(body: GenerateBody, user: CurrentUser, session: Session)
     """The Plan sheet's "about N min": the week planned in memory, never stored; the profile
     is not changed. A week that can't be planned answers 422 like /plans/generate."""
     check_goal_fields(body)
+    await check_setup(session, user, body.setup_id)
     profile = await session.get(Profile, user.id) or default_profile(user)
     options = jobs.options_from(body.model_dump(mode="json") | {"goal_mode": None})
     try:

@@ -9,7 +9,7 @@
 	import { resolve } from '$app/paths';
 	import { ChevronLeft, Trash2 } from '@lucide/svelte';
 	import { api } from '#lib/api/client.js';
-	import type { BlockRead, JobRead } from '#lib/api/types.js';
+	import type { BlockChange, BlockRead, JobRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
 	import JobProgress from '#lib/components/plan/JobProgress.svelte';
 	import PlanSheet from '#lib/components/plan/PlanSheet.svelte';
@@ -18,7 +18,7 @@
 	import Sheet from '#lib/components/ui/Sheet.svelte';
 	import { goalLabel, label, message } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
-	import { blockView, jobActive, type Report } from '#lib/plans/assistant.js';
+	import { blockChanges, blockView, jobActive, type Report } from '#lib/plans/assistant.js';
 	import { blockDeleteInfo } from '#lib/plans/delete.js';
 	import type { ModifierMessage } from '#lib/plans/modifier.js';
 	import { strategyLine } from '#lib/plans/strategy.js';
@@ -61,6 +61,14 @@
 			rounds: String(r.repairRounds),
 			fixes: String(r.fixes)
 		});
+	}
+
+	// TASK-026: what this block changed after the last one (stored with its first week)
+	const changes = $derived(data.block.ok ? blockChanges(data.block.data) : []);
+	function changeText(c: BlockChange): string {
+		const names = { name: c.name, from: c.replaces };
+		if (c.reason === 'setup_change') return m.block_new_setup(names);
+		return c.unused_equipment ? m.block_new_unused(names) : m.block_new_rotation(names);
 	}
 
 	// delete the block (and its weeks; with logged sessions the sheet shows the counts)
@@ -145,6 +153,11 @@
 					<Button variant="ghost" onclick={() => (editOpen = true)}>{m.block_change_goal()}</Button>
 				{/if}
 			</div>
+		{/if}
+		{#if changes.length}
+			<ul class="changes small">
+				{#each changes as c (c.slot)}<li>{changeText(c)}</li>{/each}
+			</ul>
 		{/if}
 	</header>
 
@@ -247,6 +260,15 @@
 		.more {
 			display: none;
 		}
+	}
+
+	.changes {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: grid;
+		gap: 4px;
+		color: var(--text-2);
 	}
 
 	.more {

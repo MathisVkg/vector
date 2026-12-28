@@ -22,6 +22,18 @@ export function sectionFrom<T extends string>(
 	return (ids as readonly string[]).includes(asked ?? '') ? (asked as T) : ids[0];
 }
 
+/** TASK-026: more sections than this are a scrollable row on the phone. */
+export const SWITCH_FIT = 4;
+
+/** Where a scrollable row must stand so that one of its items is in the middle (px). */
+export function centredScroll(
+	row: { clientWidth: number; scrollWidth: number },
+	item: { offsetLeft: number; offsetWidth: number }
+): number {
+	const wanted = item.offsetLeft - (row.clientWidth - item.offsetWidth) / 2;
+	return Math.max(0, Math.min(wanted, row.scrollWidth - row.clientWidth));
+}
+
 /** The link to a section of the same page (the default one without the parameter). */
 export function sectionHref<T extends string>(path: string, id: T, ids: readonly T[]): string {
 	return id === ids[0] ? path : `${path}?section=${encodeURIComponent(id)}`;

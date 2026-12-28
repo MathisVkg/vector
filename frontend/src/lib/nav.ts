@@ -54,10 +54,12 @@ export function tabOf(pathname: string): NavId | null {
 	return sectionOf(pathname);
 }
 
-/** Old routes that moved (bookmarks keep working): TASK-008 rules, TASK-014 admin. */
+/** Old routes that moved (bookmarks keep working): TASK-008 rules, TASK-014 admin, TASK-026
+ * setups (a section of Profile; the editor stays at /setups/<id>). */
 const MOVED: Record<string, string> = {
 	'/rules': '/system/rules',
-	'/admin': '/system'
+	'/admin': '/system',
+	'/setups': '/profile?section=setups'
 };
 
 export function movedTo(pathname: string): string | null {

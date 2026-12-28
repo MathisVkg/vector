@@ -23,7 +23,12 @@
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import { Training } from '#lib/training/controller.svelte.js';
-	import { setText, summary as finishSummary, type LocalSet } from '#lib/training/logic.js';
+	import {
+		setText,
+		summary as finishSummary,
+		withRounds,
+		type LocalSet
+	} from '#lib/training/logic.js';
 	import { label } from '#lib/i18n.js';
 	import { m } from '#lib/paraglide/messages.js';
 	import {
@@ -37,6 +42,7 @@
 		todayState,
 		weekStrip
 	} from '#lib/today.js';
+	import { planSubtitle } from '#lib/plans/subtitle.js';
 	import { dayMonth } from '#lib/plans/view.js';
 	import type { PageProps } from './$types';
 
@@ -125,7 +131,7 @@
 	const finishInfo = $derived(
 		trainingSession && training.session
 			? finishSummary(
-					trainingSession,
+					withRounds(trainingSession, training.rounds),
 					training.sets,
 					Date.parse(training.session.started_at),
 					training.now
@@ -250,6 +256,7 @@
 			<div class="hero-text">
 				<p class="overline">{longDate(today)}</p>
 				<h1>{m.plan_session({ name: s.template })}</h1>
+				<p class="muted small week-line">{planSubtitle(plan)}</p>
 				<div class="numbers">
 					<span><b>{sum.minutes}</b> {m.today_min()}</span>
 					<span><b>{sum.exercises}</b> {m.today_exercises()}</span>
@@ -271,6 +278,7 @@
 			<div class="hero-text">
 				<p class="overline">{longDate(today)} · {m.today_rest()}</p>
 				<h1>{m.mobility_session({ min: String(s.length_min ?? Math.round(s.estimated_min)) })}</h1>
+				<p class="muted small week-line">{planSubtitle(plan)}</p>
 				<div class="numbers">
 					<span><b>{s.items.length}</b> {m.mobility_items()}</span>
 				</div>
@@ -288,6 +296,7 @@
 			<div class="hero-text">
 				<p class="overline">{longDate(today)}</p>
 				<h1>{m.today_rest()}</h1>
+				<p class="muted small week-line">{planSubtitle(plan)}</p>
 				{#if view.next}
 					<p class="next">
 						{m.today_next({ day: longDate(view.next.date), name: view.next.template })}
@@ -530,6 +539,10 @@
 	}
 
 	.overline {
+		margin: 0;
+	}
+
+	.week-line {
 		margin: 0;
 	}
 

@@ -1,7 +1,7 @@
 # selection.yaml – exercise selection
 # Source: docs/training-rules-v0.1.md §10
 
-version: 0.7.1
+version: 0.8.0
 
 # §10.1 – filters, all [HARD]
 filters:
@@ -41,6 +41,22 @@ scoring:
   # (not_eligible: equipment, rules, dislike, pain) or a goal rule needs another item
   # (goal_rule). A user swap carries over (user_swap). No variety penalty across block weeks.
   block_stability: true
+
+# §10.5 (0.8.0, TASK-026) – a new block after a block of the same goal. Main and secondary
+# exercises stay (their progression continues). About `share` of the accessory and core slots
+# (rounded up, at least `min_slots`) get a new exercise of the same pattern, starting with the
+# exercises in place the longest: first one that uses equipment of the setup not used in the last
+# `unused_equipment_blocks` blocks (`ignore_equipment` doesn't count), else the best one not used
+# in the last block. Never a slot the user swapped by hand in the last block, nor an exercise a
+# goal rule names (the climbing dead hang). With another setup than the last block, an exercise
+# that can't be done there is replaced by the closest one (`setup_reason_code`).
+block_rotation:
+  share: 0.5
+  min_slots: 1
+  unused_equipment_blocks: 2
+  ignore_equipment: [mat, support]
+  reason_code: block_rotation
+  setup_reason_code: setup_change
 
 # §10.2 – load fit (score 0..1).
 # HEURISTIC: first estimates, to be tuned once set logs exist. Not derived from data yet.

@@ -2,7 +2,7 @@
 // the "Assistant report" of an old assistant week. Message keys are returned with their params; the
 // components translate them.
 
-import type { BlockRead, JobRead, OutlineWeek, PlannerMeta } from '../api/types.js';
+import type { BlockChange, BlockRead, JobRead, OutlineWeek, PlannerMeta } from '../api/types.js';
 import { message } from '../i18n.js';
 import { modifierMessage, type ModifierMessage } from './modifier.js';
 
@@ -168,4 +168,10 @@ export function blockView(block: BlockRead): { weeks: BlockWeekView[]; next: num
 		} satisfies BlockWeekView;
 	});
 	return { weeks, next };
+}
+
+/** TASK-026: the exercises this block changed after the last one (its first week's plan). */
+export function blockChanges(block: Pick<BlockRead, 'plans'>): BlockChange[] {
+	const first = block.plans.find((p) => p.week_index === 1);
+	return first?.planner_meta?.block_changes ?? [];
 }

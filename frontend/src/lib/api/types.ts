@@ -263,9 +263,14 @@ export interface SetupItem extends SetupItemIn {
 export interface Setup {
 	id: number;
 	name: string;
+	/** the default setup */
 	is_active: boolean;
 	created_at: string;
 	items: SetupItem[];
+	/** TASK-026: hidden from the pickers, kept for the plans that use it */
+	archived?: boolean;
+	/** TASK-026: a plan or block uses it: it can be archived, not deleted */
+	in_use?: boolean;
 }
 
 export interface LoadsRead {
@@ -461,6 +466,15 @@ export interface RulesContent {
 			default_by_mode: Record<GoalMode, string>;
 			auto_min_remaining: number;
 			duration: Range;
+			/** TASK-026: start by level, +step when completed, up to max. */
+			rounds: {
+				start: Record<Level, number>;
+				min: number;
+				max: number;
+				step: number;
+				deload_factor: number;
+				new_block_delta: number;
+			} | null;
 			formats: { intervals: { work: number; rest: number }; emom: { interval: number } };
 			examples: string[];
 		};
@@ -618,6 +632,8 @@ export interface PlanRead {
 	created_at: string;
 	activated_at: string | null;
 	setup_id: number | null;
+	/** TASK-026: the setup the plan was made for (its subtitle) */
+	setup_name?: string | null;
 	inputs: {
 		goal_mode: GoalMode;
 		level: Level;
@@ -748,6 +764,7 @@ export interface GenerateRequest extends GoalFields {
 	days?: Weekday[];
 	days_since_last_session?: number | 'unknown';
 	test_skip_break?: boolean; // TASK-012: admin test toggle
+	setup_id?: number | null; // TASK-026: null or absent = the default setup
 }
 
 // --- LLM assistant (TASK-009) ---------------------------------------------------------------
@@ -950,10 +967,21 @@ export interface PlannerMeta {
 	// TASK-013: block weeks of the strategist
 	week_focus_view?: WeekFocusView | null;
 	no_logs_last_week?: boolean;
+	/** TASK-026: what a new block changed (week 1): exercise, the one it replaces, why. */
+	block_changes?: BlockChange[];
 	relaxed?: string[];
 	// TASK-014: the strategy planned with (goal profile + form) and the goal tester's mark
 	strategy?: PlanStrategy;
 	goal_test?: { job_id: number; goal_id: string };
+}
+
+export interface BlockChange {
+	slot: string;
+	exercise_id: string;
+	name: string;
+	replaces: string;
+	reason: 'block_rotation' | 'setup_change';
+	unused_equipment: 'yes' | '';
 }
 
 /** What the plan page says about the week's focus (the outline's text, the preset, sets added). */
@@ -998,6 +1026,9 @@ export interface BlockRead {
 	logged_sets: number;
 	/** TASK-015: active or logged weeks a delete keeps as single weeks. */
 	kept_weeks: number;
+	/** TASK-026: the setup the block is planned for; its next weeks keep it */
+	setup_id?: number | null;
+	setup_name?: string | null;
 }
 
 export type JobStatus = 'queued' | 'running' | 'done' | 'failed' | 'stopped';
