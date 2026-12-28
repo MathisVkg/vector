@@ -995,6 +995,7 @@
 	   10 px between a label and its control */
 	.top {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr); /* a long setup name never widens it */
 		gap: 10px;
 		padding: 0 var(--sheet-pad, 18px) 20px;
 	}

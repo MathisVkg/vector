@@ -42,6 +42,58 @@ export interface BackupStatus {
 	last_manual_size?: number;
 	/** TASK-024: when it runs and what is kept (`known`: false = the defaults) */
 	schedule?: BackupSchedule;
+	/** TASK-027: the last restore check (null: none yet) */
+	restore_check?: RestoreCheck | null;
+}
+
+/** TASK-027: a backup restored into a temporary database, and its rows next to the live ones. */
+export interface RestoreCheck {
+	status: 'passed' | 'failed';
+	time: string | null;
+	file: string | null;
+	duration_s: number | null;
+	counts: Record<string, { backup: number | null; live: number | null }>;
+	error: string | null;
+}
+
+export type BackupKind = 'nightly' | 'weekly' | 'manual' | 'start';
+export type BackupAction = 'nightly' | 'backup' | 'delete' | 'restore_check';
+
+export interface BackupItem {
+	id: string;
+	kind: BackupKind;
+	created_at: string;
+	size: number;
+	ok: boolean;
+	note: string | null;
+	sha256: string | null;
+	duration_s: number | null;
+	error: string | null;
+	downloadable: boolean;
+	deletable: boolean;
+}
+
+export interface BackupsRead {
+	configured: boolean;
+	/** off: no actions (not set up, or an older backup image); silent: a request got no answer */
+	service: 'ok' | 'off' | 'silent';
+	status: BackupStatus | null;
+	items: BackupItem[];
+	/** the manual copies one more manual backup removes */
+	replaces: BackupItem[];
+	busy: {
+		state: 'waiting' | 'running';
+		action: BackupAction | null;
+		id: string | null;
+		since: string;
+	} | null;
+	last_request: {
+		id: string;
+		action: BackupAction | null;
+		ok: boolean;
+		time: string | null;
+		error: string | null;
+	} | null;
 }
 
 export interface BackupSchedule {

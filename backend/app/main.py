@@ -13,6 +13,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 from app.api import (
     admin,
     auth,
+    backups,
     blocks,
     catalogue,
     health,
@@ -195,6 +196,7 @@ def create_app() -> FastAPI:
     app.include_router(mobility.router)  # TASK-021; its router requires login itself
     app.include_router(llm.router, dependencies=logged_in)
     app.include_router(admin.router)  # admin only
+    app.include_router(backups.router)  # TASK-027; admin only
     return app
 
 

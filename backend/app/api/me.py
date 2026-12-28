@@ -294,7 +294,7 @@ async def export_zip_file(user: CurrentUser, session: Session) -> Response:
     )  # fmt: skip
 
 
-def _check_password(request: Request, user: User, manager: UserManager, password: str) -> None:
+def check_password(request: Request, user: User, manager: UserManager, password: str) -> None:
     """The current password, counted like a sign-in (per IP and account, TASK-020)."""
     keys = (ip_key(client_ip(request)), account_key(user.email))
     if wait := login_throttle.wait(*keys):
@@ -320,7 +320,7 @@ async def change_password(
     """TASK-023: change the password (current one needed). The user's other sessions are
     logged out; this one stays. Phase 2: a short notice by mail (when email is on)."""
     user, token = user_token
-    _check_password(request, user, manager, body.current_password)
+    check_password(request, user, manager, body.current_password)
     try:
         await manager.validate_password(body.new_password, user)
     except InvalidPasswordException as exc:
@@ -370,7 +370,7 @@ async def delete_account(
     logged out, no sign-in) and deleted for good with all its data after 7 days
     (app/profiles/purge.py); until then the admin can restore it. The last admin can't. Phase 2:
     the user gets the purge date by mail (when email is on)."""
-    _check_password(request, user, manager, body.password)
+    check_password(request, user, manager, body.password)
     if user.is_superuser and await active_admins(session) <= 1:
         raise HTTPException(status.HTTP_409_CONFLICT, detail="LAST_ADMIN")
     db_user = await session.get(User, user.id)

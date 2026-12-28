@@ -9,6 +9,7 @@
 	import AdminPanel from '#lib/components/system/AdminPanel.svelte';
 	import AssistantPanel from '#lib/components/system/AssistantPanel.svelte';
 	import BackupsPanel from '#lib/components/system/BackupsPanel.svelte';
+	import BackupsView from '#lib/components/system/BackupsView.svelte';
 	import EmailPanel from '#lib/components/system/EmailPanel.svelte';
 	import OverviewSection from '#lib/components/system/OverviewSection.svelte';
 	import ToolsSection from '#lib/components/system/ToolsSection.svelte';
@@ -39,6 +40,8 @@
 		}
 	]);
 	const current = $derived(sectionFrom(page.url, SYSTEM_SECTIONS));
+	// TASK-027: Services → Backups → Manage backups
+	const backups = $derived(page.url.searchParams.get('view') === 'backups');
 	const hrefOf = (id: SystemSection) => sectionHref(path, id, SYSTEM_SECTIONS);
 </script>
 
@@ -65,9 +68,13 @@
 	{:else if current === 'people'}
 		<AdminPanel invites={data.invites} users={data.users} />
 	{:else if current === 'services'}
-		<EmailPanel email={data.email} />
-		<AssistantPanel status={data.llm} calls={data.llmCalls} />
-		<BackupsPanel system={data.system} />
+		{#if backups}
+			<BackupsView backHref={hrefOf('services')} />
+		{:else}
+			<EmailPanel email={data.email} />
+			<AssistantPanel status={data.llm} calls={data.llmCalls} />
+			<BackupsPanel system={data.system} manageHref={`${hrefOf('services')}&view=backups`} />
+		{/if}
 	{:else}
 		<ToolsSection
 			rules={data.rules}

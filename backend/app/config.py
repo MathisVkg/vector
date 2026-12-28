@@ -85,6 +85,8 @@ class Settings(BaseSettings):
 
     # TASK-020: backups (read only: the status file the backup service writes) and the version.
     BACKUP_STATUS_FILE: Path | None = None
+    # TASK-027: where the app asks the backup service for work (System → Backups); empty = off
+    BACKUP_REQUEST_DIR: Path | None = None
     # First admin, created at startup only while the user table is empty. Remove the
     # password from the environment once the admin exists.
     BOOTSTRAP_ADMIN_EMAIL: str = ""
@@ -141,7 +143,7 @@ class Settings(BaseSettings):
             return "auto"
         return value.strip().lower() if isinstance(value, str) else value
 
-    @field_validator("BACKUP_STATUS_FILE", mode="before")
+    @field_validator("BACKUP_STATUS_FILE", "BACKUP_REQUEST_DIR", mode="before")
     @classmethod
     def _empty_path(cls, value: object) -> object:
         return None if isinstance(value, str) and not value.strip() else value

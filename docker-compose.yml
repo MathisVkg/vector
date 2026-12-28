@@ -66,6 +66,8 @@ services:
       REQUIRE_CLOUDFLARE: ${REQUIRE_CLOUDFLARE:-false}
       # the backup service's status file (the System page shows the last backup)
       BACKUP_STATUS_FILE: /backups/status.json
+      # TASK-027: System → Backups asks the backup service for work with small files in here
+      BACKUP_REQUEST_DIR: /backup-requests
       # TASK-023: the public address; invite and reset links start with it (empty = the browser's)
       PUBLIC_URL: ${PUBLIC_URL:-}
       # TASK-023: email through any SMTP server (Brevo); off while SMTP_HOST is empty
@@ -79,7 +81,8 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}   # remove after the first start
       ROOT_PATH: /api                          # served by `web` under /api (docs at /api/docs)
     volumes:
-      - ${BACKUP_PATH:-backups}:/backups:ro    # read only: status.json for the System page
+      - ${BACKUP_PATH:-backups}:/backups:ro    # read only: the System page's list and download
+      - backup_requests:/backup-requests       # its requests to the backup service
     # No published port: the backend is only reached through `web` at /api.
     # For debugging, publish it in a local docker-compose.override.yml (see README).
 
@@ -99,7 +102,8 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-8080}:80"
 
   # TASK-020: nightly pg_dump (custom format) at BACKUP_TIME, 7 daily + 4 weekly copies.
-  # Manual backup before an update:
+  # TASK-027: also the app's requests (System → Backups) and, on Sunday, a restore check into
+  # the temporary database vector_restore_check. Manual backup without the app:
   #   docker exec vector-backup-1 backup.sh run manual
   backup:
     build:
@@ -123,7 +127,9 @@ services:
     volumes:
       # BACKUP_PATH unset = the named volume `backups`; set it to a NAS folder (bind mount)
       - ${BACKUP_PATH:-backups}:/backups
+      - backup_requests:/backup-requests
 
 volumes:
   pgdata:
   backups:
+  backup_requests:

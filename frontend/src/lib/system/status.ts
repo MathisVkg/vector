@@ -2,6 +2,7 @@
 // on the cards: accent = OK, orange = warning, red = error, grey = off.
 import type {
 	BackupStatus,
+	BackupsRead,
 	DbSync,
 	EmailStatus,
 	Health,
@@ -49,7 +50,8 @@ export function catalogueTone(sync: DbSync | null): Tone {
 
 export function backupTone(backup: BackupStatus | null): Tone {
 	if (backup === null) return 'off';
-	if (backup.status === 'ok') return 'ok';
+	// TASK-027: a backup that can't be restored needs a look
+	if (backup.status === 'ok') return backup.restore_check?.status === 'failed' ? 'warn' : 'ok';
 	if (backup.status === 'none') return 'warn';
 	return 'error'; // error, unreadable
 }
@@ -77,6 +79,13 @@ export function size(bytes: number | undefined): string {
 	if (bytes < 1024) return `${bytes} B`;
 	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
 	return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** TASK-027: how the page's own request stands: still busy, its result, or gone (another
+ * request or a restarted service took its place). */
+export function requestState(id: string, read: BackupsRead): 'busy' | 'ok' | 'failed' | 'gone' {
+	if (read.last_request?.id === id) return read.last_request.ok ? 'ok' : 'failed';
+	return read.busy ? 'busy' : 'gone';
 }
 
 /** The invites list: Open (pending only, the default) or All. */

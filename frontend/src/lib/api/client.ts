@@ -3,6 +3,7 @@
 // The session is an HTTP-only cookie: same-origin requests send it automatically.
 
 import type {
+	BackupsRead,
 	AuthOptions,
 	EmailStatus,
 	Capabilities,
@@ -85,13 +86,14 @@ export class ApiError extends Error {
 
 export type Fetch = typeof fetch;
 
-async function request<T>(
+/** One request; an answer that isn't 2xx is thrown as an ApiError. */
+async function send(
 	method: string,
 	path: string,
 	body?: unknown,
 	fetchFn: Fetch = fetch,
 	signal?: AbortSignal
-): Promise<T> {
+): Promise<Response> {
 	const url = API_BASE + path;
 	const init: RequestInit = { method, headers: { accept: 'application/json' }, signal };
 	if (body !== undefined) {
@@ -116,11 +118,32 @@ async function request<T>(
 	if (!response.ok) {
 		throw new ApiError('http', url, response.status, await errorDetail(response));
 	}
+	return response;
+}
+
+async function request<T>(
+	method: string,
+	path: string,
+	body?: unknown,
+	fetchFn: Fetch = fetch,
+	signal?: AbortSignal
+): Promise<T> {
+	const response = await send(method, path, body, fetchFn, signal);
 	if (response.status === 204) return undefined as T;
 	try {
 		return (await response.json()) as T;
 	} catch {
-		throw new ApiError('parse', url, response.status);
+		throw new ApiError('parse', API_BASE + path, response.status);
+	}
+}
+
+/** TASK-027: a file as the answer (the download of a backup needs a POST with the password). */
+async function requestFile(path: string, body: unknown): Promise<Blob> {
+	const response = await send('POST', path, body);
+	try {
+		return await response.blob();
+	} catch {
+		throw new ApiError('network', API_BASE + path); // cut off on the way
 	}
 }
 
@@ -374,5 +397,15 @@ export const api = {
 	sendTestEmail: () => request<{ to: string }>('POST', '/admin/email/test'),
 	llmCalls: (limit = 20, f?: Fetch) => getJson<LlmCallRead[]>(`/admin/llm-calls?limit=${limit}`, f),
 	/** TASK-020: version, connection, Access, backup, sign-in locks, recent errors. */
-	system: (f?: Fetch) => getJson<SystemRead>('/admin/system', f)
+	system: (f?: Fetch) => getJson<SystemRead>('/admin/system', f),
+
+	// TASK-027: System → Backups; a backup's id is "<folder>/<name>"
+	backups: (f?: Fetch) => getJson<BackupsRead>('/admin/backups', f),
+	backUpNow: (note: string, replace: string[]) =>
+		request<{ id: string }>('POST', '/admin/backups', { note: note || null, replace }),
+	runRestoreCheck: () => request<{ id: string }>('POST', '/admin/backups/restore-check'),
+	deleteBackup: (id: string) =>
+		request<{ id: string }>('DELETE', `/admin/backups/${id.split('/').map(enc).join('/')}`),
+	downloadBackup: (id: string, password: string) =>
+		requestFile(`/admin/backups/${id.split('/').map(enc).join('/')}/download`, { password })
 };

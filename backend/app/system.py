@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from app.backups import restore_check
 from app.config import get_settings
 
 
@@ -53,6 +54,7 @@ def backup_status() -> dict[str, Any] | None:
         out.pop("last_manual_time", None)
         out.pop("last_manual_size", None)
     out["schedule"] = backup_schedule(data)
+    out["restore_check"] = restore_check()  # TASK-027
     return out
 
 

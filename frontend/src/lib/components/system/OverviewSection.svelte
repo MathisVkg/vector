@@ -148,6 +148,7 @@
 		backup === null
 			? m.system_backup_off_sub()
 			: [
+					backup.restore_check?.status === 'failed' ? m.system_backup_check_failed() : null,
 					backup.status === 'ok'
 						? size(backup.size_bytes)
 						: backup.status === 'error'

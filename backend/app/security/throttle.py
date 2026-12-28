@@ -154,3 +154,7 @@ forgot_per_address = RateLimit(3, 3600)
 
 # TASK-024: "Log out other devices": 10 an hour per account (then 429)
 logout_others_limit = RateLimit(10, 3600)
+
+# TASK-027, per admin and hour: backup downloads, and backups / restore checks started by hand
+backup_download_limit = RateLimit(10, 3600)
+backup_request_limit = RateLimit(20, 3600)

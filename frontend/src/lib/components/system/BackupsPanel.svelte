@@ -1,13 +1,16 @@
 <script lang="ts">
 	// TASK-024: System → Services → Backups (read only): the last backup, when it runs, what is
-	// kept and the last manual backup – from the backup service's status.json. No buttons.
+	// kept and the last manual backup – from the backup service's status.json. TASK-027: the
+	// list and the actions are in their own view (BackupsView).
+	import { ChevronRight } from '@lucide/svelte';
 	import type { Result } from '#lib/api/client.js';
 	import type { SystemRead } from '#lib/api/types.js';
 	import ErrorBox from '#lib/components/ErrorBox.svelte';
+	import RestoreCheckLine from '#lib/components/system/RestoreCheckLine.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { size } from '#lib/system/status.js';
 
-	let { system }: { system: Result<SystemRead> } = $props();
+	let { system, manageHref }: { system: Result<SystemRead>; manageHref: string } = $props();
 
 	const when = (iso: string | null | undefined) =>
 		iso
@@ -65,6 +68,10 @@
 					})}
 				</dd>
 			{/if}
+			{#if b.restore_check}
+				<dt>{m.backups_check()}</dt>
+				<dd><RestoreCheckLine check={b.restore_check} /></dd>
+			{/if}
 			<dt>{m.backups_last_manual()}</dt>
 			<dd>
 				{#if b.last_manual_time}
@@ -77,6 +84,10 @@
 		{#if plan && !plan.known}
 			<p class="muted small">{m.backups_defaults()}</p>
 		{/if}
+		<p class="manage">
+			<!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the page resolved it -->
+			<a href={manageHref}>{m.backups_manage()}<ChevronRight aria-hidden="true" /></a>
+		</p>
 	{/if}
 </section>
 
@@ -87,5 +98,22 @@
 
 	dd {
 		overflow-wrap: anywhere;
+	}
+
+	.manage {
+		margin: var(--space-3) 0 0;
+	}
+
+	.manage a {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		min-height: 44px;
+		font-weight: 600;
+	}
+
+	.manage :global(svg) {
+		width: 16px;
+		height: 16px;
 	}
 </style>
